@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 mod common;
 
 use std::sync::{Arc, Mutex};
@@ -10,8 +12,8 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep};
 use voco_adapter::{AdapterOptions, AdapterStt, AdapterTts};
 use voco_core::{
-    AudioFrame, CancelToken, Capabilities, Error, Event, Stt, SttEvent, Tts, TtsInput,
-    TtsOutput, TurnId,
+    AudioFrame, CancelToken, Capabilities, Error, Event, Stt, SttEvent, Tts, TtsInput, TtsOutput,
+    TurnId,
 };
 use voco_wire::Encoder;
 
@@ -170,7 +172,7 @@ async fn a_silent_child_does_not_time_out_while_input_is_still_flowing() {
 
 #[tokio::test(start_paused = true)]
 async fn every_stt_event_survives_the_wire() {
-    let script = vec![
+    let script = [
         SttEvent::SpeechStarted,
         SttEvent::Partial {
             text: "h\u{e9}llo \"w\"\n\u{1}".into(),
@@ -234,7 +236,8 @@ async fn large_tts_frames_arrive_bit_for_bit() {
     let peer = Peer::new(move |_, mut io: PeerIo| {
         let (first, second, samples) = (first.json.clone(), second.json.clone(), samples.clone());
         async move {
-            if io.hello("tts", tts_caps()).await.is_none() || io.reader.until("flush").await.is_none()
+            if io.hello("tts", tts_caps()).await.is_none()
+                || io.reader.until("flush").await.is_none()
             {
                 return;
             }
@@ -245,7 +248,12 @@ async fn large_tts_frames_arrive_bit_for_bit() {
         }
     });
     let tts = AdapterTts::start(peer, options()).await.unwrap();
-    let input = tts_input(vec![TtsInput::Text { delta: "hello".into() }, TtsInput::Flush]);
+    let input = tts_input(vec![
+        TtsInput::Text {
+            delta: "hello".into(),
+        },
+        TtsInput::Flush,
+    ]);
     let events: Vec<_> = tts.run(input, CancelToken::new()).collect().await;
     assert_eq!(events, vec![Ok(event), Ok(done)]);
 }
@@ -306,7 +314,12 @@ async fn tts_input_is_sent_as_text_flush_and_end() {
         }
     });
     let tts = AdapterTts::start(peer, options()).await.unwrap();
-    let input = tts_input(vec![TtsInput::Text { delta: "a\"b".into() }, TtsInput::Flush]);
+    let input = tts_input(vec![
+        TtsInput::Text {
+            delta: "a\"b".into(),
+        },
+        TtsInput::Flush,
+    ]);
     let events: Vec<_> = tts.run(input, CancelToken::new()).collect().await;
     assert!(events.is_empty(), "{events:?}");
     assert_eq!(
@@ -338,10 +351,10 @@ fn streaming_tts_peer(cancelled_at: oneshot::Sender<(Instant, serde_json::Value)
             }
             let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
             tokio::spawn(async move {
-                if let Some(message) = reader.until("cancel").await {
-                    if let Some(tx) = cancelled_at.lock().unwrap().take() {
-                        let _ = tx.send((Instant::now(), message));
-                    }
+                if let Some(message) = reader.until("cancel").await
+                    && let Some(tx) = cancelled_at.lock().unwrap().take()
+                {
+                    let _ = tx.send((Instant::now(), message));
                 }
                 let _ = stop_tx.send(());
             });
@@ -369,7 +382,9 @@ async fn a_cancel_token_ends_the_audio_and_sends_cancel_within_100_ms() {
     let input = stream::iter(vec![Event::new(
         TurnId(7),
         0,
-        TtsInput::Text { delta: "long".into() },
+        TtsInput::Text {
+            delta: "long".into(),
+        },
     )])
     .chain(stream::pending())
     .boxed();
@@ -378,7 +393,10 @@ async fn a_cancel_token_ends_the_audio_and_sends_cancel_within_100_ms() {
     for _ in 0..3 {
         assert!(matches!(
             events.next().await,
-            Some(Ok(Event { kind: TtsOutput::Audio { .. }, .. }))
+            Some(Ok(Event {
+                kind: TtsOutput::Audio { .. },
+                ..
+            }))
         ));
     }
     let cancelled = Instant::now();
@@ -399,7 +417,9 @@ async fn the_cancel_message_goes_out_even_if_the_stream_is_not_polled() {
     let input = stream::iter(vec![Event::new(
         TurnId(7),
         0,
-        TtsInput::Text { delta: "long".into() },
+        TtsInput::Text {
+            delta: "long".into(),
+        },
     )])
     .chain(stream::pending())
     .boxed();
@@ -421,13 +441,23 @@ async fn a_cancel_input_ends_the_audio_and_is_forwarded() {
         .unwrap();
     let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
     input_tx
-        .unbounded_send(Event::new(TurnId(7), 0, TtsInput::Text { delta: "long".into() }))
+        .unbounded_send(Event::new(
+            TurnId(7),
+            0,
+            TtsInput::Text {
+                delta: "long".into(),
+            },
+        ))
         .unwrap();
     let mut events = tts.run(input_rx.boxed(), CancelToken::new());
     assert!(events.next().await.is_some());
     let cancelled = Instant::now();
     input_tx
-        .unbounded_send(Event::new(TurnId(7), 1, TtsInput::Cancel { turn_id: TurnId(7) }))
+        .unbounded_send(Event::new(
+            TurnId(7),
+            1,
+            TtsInput::Cancel { turn_id: TurnId(7) },
+        ))
         .unwrap();
     while let Some(event) = events.next().await {
         assert!(event.is_ok());
@@ -482,19 +512,16 @@ async fn a_message_without_a_version_ends_the_run_with_an_error() {
 
 #[tokio::test(start_paused = true)]
 async fn an_unknown_event_kind_ends_the_run_with_an_error() {
-    let message = stt_error_from(
-        r#"{"v":1,"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"laugh"}}"#,
-    )
-    .await;
+    let message =
+        stt_error_from(r#"{"v":1,"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"laugh"}}"#)
+            .await;
     assert!(message.contains("laugh"), "{message}");
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_event_for_another_stage_ends_the_run_with_an_error() {
-    let message = stt_error_from(
-        r#"{"v":1,"stage":"tts","turn_id":0,"seq":0,"kind":{"type":"done"}}"#,
-    )
-    .await;
+    let message =
+        stt_error_from(r#"{"v":1,"stage":"tts","turn_id":0,"seq":0,"kind":{"type":"done"}}"#).await;
     assert!(message.contains("stage"), "{message}");
 }
 
@@ -534,9 +561,8 @@ async fn output_closed_before_the_input_ends_is_an_error() {
         if n == 0 {
             return;
         }
-        let PeerIo { mut reader, writer } = io;
-        drop(writer);
-        reader.until("end").await;
+        io.writer.close().await;
+        io.reader.until("end").await;
     });
     let stt = AdapterStt::start(peer, options()).await.unwrap();
     let events: Vec<_> = stt

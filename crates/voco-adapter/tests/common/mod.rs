@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::expect_used)]
+#![allow(dead_code, clippy::expect_used, clippy::panic)]
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -25,7 +25,8 @@ pub fn python() -> OsString {
                         .args(["-c", "import sys; print(sys.version_info[0])"])
                         .output()
                         .is_ok_and(|out| {
-                            out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "3"
+                            out.status.success()
+                                && String::from_utf8_lossy(&out.stdout).trim() == "3"
                         })
                 })
                 .map(OsString::from)
@@ -128,8 +129,10 @@ impl PeerReader {
         let mut bytes = vec![0; count as usize * 4];
         self.0.read_exact(&mut bytes).await.ok()?;
         let samples = bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
         Some((message, Some(samples)))
     }
@@ -153,6 +156,10 @@ impl PeerWriter {
 
     pub async fn send(&mut self, message: Value) {
         self.line(&message.to_string()).await;
+    }
+
+    pub async fn close(&mut self) {
+        let _ = self.0.shutdown().await;
     }
 
     pub async fn samples(&mut self, samples: &[f32]) {
