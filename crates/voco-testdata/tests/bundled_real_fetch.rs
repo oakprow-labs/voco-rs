@@ -23,7 +23,7 @@ fn real_store() -> Option<(MutexGuard<'static, ()>, Store<HttpFetcher>)> {
             Manifest::bundled().expect("bundled manifest parses"),
             cache,
             LicenseAllowList::default(),
-            HttpFetcher::from_env().with_timeout(Duration::from_secs(600)),
+            HttpFetcher::from_env().with_timeout(Duration::from_secs(180)),
         ),
     ))
 }
