@@ -102,6 +102,8 @@ jobs:
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
   c-abi:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
     strategy:
       fail-fast: false
       matrix:
