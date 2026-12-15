@@ -4,6 +4,7 @@ use std::time::Duration;
 use futures::channel::mpsc;
 use futures::{StreamExt, stream};
 use serde_json::Value;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use voco_core::{
     CancelTarget, CancelToken, Event, Mid, MidInput, MidOutput, TextKind, Tts, TtsInput, TtsOutput,
@@ -43,6 +44,7 @@ pub(crate) struct Session {
     tts_gate: TurnGate,
     turn: Option<Turn>,
     next_turn: u64,
+    changes: watch::Sender<u64>,
 }
 
 pub(crate) type SharedSession = Arc<Mutex<Session>>;
@@ -72,7 +74,17 @@ impl Session {
             tts_gate: TurnGate::new(),
             turn: None,
             next_turn: 0,
+            changes: watch::Sender::new(0),
         }
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn changed(&self) {
+        self.changes
+            .send_modify(|version| *version = version.wrapping_add(1));
     }
 
     pub(crate) fn state(&self) -> State {
@@ -116,6 +128,7 @@ impl Session {
 
     pub(crate) fn cancel(&mut self) -> Option<TurnId> {
         self.state = State::Cancelled;
+        self.changed();
         let turn = self.turn.take()?;
         turn.cancel.cancel();
         self.mid_gate.cancel(CancelTarget::Turn(turn.id));
@@ -147,6 +160,7 @@ impl Session {
         if self.turn.as_ref().is_some_and(|turn| turn.id == id) {
             self.turn = None;
             self.state = State::Idle;
+            self.changed();
         }
     }
 
@@ -165,6 +179,7 @@ impl Session {
             return false;
         };
         self.events.push(value);
+        self.changed();
         if let (GateOf::Mid, Some(turn)) = (kind, &mut self.turn) {
             turn.next_mid_seq = event.seq + 1;
         }
