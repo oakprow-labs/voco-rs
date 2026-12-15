@@ -1,7 +1,7 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
-use crate::ring::{Ring, lock};
+use crate::ring::Ring;
 use crate::{AudioDevice, AudioError, InputCallback, OutputCallback, PlaybackBuffer, Resampler};
 
 pub const CAPTURE_SAMPLE_RATE: u32 = 16_000;
@@ -37,7 +37,7 @@ impl Default for EngineConfig {
 #[derive(Debug)]
 pub struct AudioEngine {
     playback: PlaybackBuffer,
-    capture: Arc<Mutex<Ring>>,
+    capture: Arc<Ring>,
     dropped: Arc<AtomicU64>,
 }
 
@@ -56,7 +56,7 @@ impl AudioEngine {
         }
         let playback = PlaybackBuffer::new(config.playback_capacity_frames)?;
         let mut resampler = Resampler::new(device_config.sample_rate, CAPTURE_SAMPLE_RATE)?;
-        let capture = Arc::new(Mutex::new(Ring::new(config.capture_capacity_frames)));
+        let capture = Arc::new(Ring::new(config.capture_capacity_frames));
         let dropped = Arc::new(AtomicU64::new(0));
 
         let speaker = playback.clone();
@@ -72,7 +72,7 @@ impl AudioEngine {
             if resampler.process_into(samples, &mut resampled).is_err() {
                 return;
             }
-            let accepted = lock(&queue).push(&resampled);
+            let accepted = queue.push(&resampled);
             drops.fetch_add((resampled.len() - accepted) as u64, Ordering::Relaxed);
         });
 
@@ -89,7 +89,7 @@ impl AudioEngine {
     }
 
     pub fn read_capture(&mut self, out: &mut [f32]) -> usize {
-        lock(&self.capture).pop(out)
+        self.capture.pop(out)
     }
 
     pub fn capture_dropped(&self) -> u64 {
