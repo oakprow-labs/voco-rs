@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 use voco_agui::AguiEvent;
-use voco_core::{Event, MidOutput, ToolCall, TtsOutput, TurnId, Usage};
+use voco_core::{Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
 
 pub fn text(turn: u64, seq: u64, text: &str) -> Event<MidOutput> {
     Event::new(
@@ -57,6 +57,29 @@ pub fn tts_done(turn: u64, seq: u64) -> Event<TtsOutput> {
     Event::new(TurnId(turn), seq, TtsOutput::Done)
 }
 
+pub fn stt_final(turn: u64, seq: u64, text: &str) -> Event<SttEvent> {
+    Event::new(
+        TurnId(turn),
+        seq,
+        SttEvent::Final {
+            text: text.to_owned(),
+            start_ms: 0,
+            end_ms: 500,
+        },
+    )
+}
+
+pub fn stt_partial(turn: u64, seq: u64, text: &str) -> Event<SttEvent> {
+    Event::new(
+        TurnId(turn),
+        seq,
+        SttEvent::Partial {
+            text: text.to_owned(),
+            stable_prefix_len: 0,
+        },
+    )
+}
+
 pub fn json(events: &[AguiEvent]) -> Vec<Value> {
     events
         .iter()
@@ -88,6 +111,7 @@ fn fields(event_type: &str) -> (&'static [&'static str], &'static [&'static str]
         "TOOL_CALL_START" => (&["toolCallId", "toolCallName"], &["parentMessageId"]),
         "TOOL_CALL_ARGS" => (&["toolCallId", "delta"], &[]),
         "TOOL_CALL_END" => (&["toolCallId"], &[]),
+        "CUSTOM" => (&["name", "value"], &[]),
         other => panic!("{other} is not an AG-UI event type voco emits"),
     }
 }
@@ -109,7 +133,14 @@ fn check_fields(event: &Value) {
             "{event_type} has a field AG-UI does not describe: {name}"
         );
     }
-    for name in ["threadId", "runId", "messageId", "delta", "toolCallId"] {
+    for name in [
+        "threadId",
+        "runId",
+        "messageId",
+        "delta",
+        "toolCallId",
+        "name",
+    ] {
         if let Some(value) = object.get(name) {
             assert!(value.is_string(), "{event_type}.{name} is not a string");
         }
