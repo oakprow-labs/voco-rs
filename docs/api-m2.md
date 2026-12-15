@@ -39,3 +39,5 @@ Any other pair is `Error::InvalidTransition`. The manager applies each `Cancel` 
 ## Dependencies
 
 New dev-dependency only: `proptest` 1.12.0, MIT OR Apache-2.0, https://crates.io/crates/proptest (checked on crates.io 2026-12-15; rust-version 1.88). Used with `default-features = false, features = ["std"]`. Nothing new in `[dependencies]`.
+
+`current_turn()` is `None` while `Listening`, including after `AgentFinished`, and the turn's id in every other state. Rejected: keeping the finished turn's id, which would read as a live turn. Revisit if the engine needs the finished turn's id.
