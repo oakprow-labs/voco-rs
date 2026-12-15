@@ -2,111 +2,15 @@ mod common;
 
 use std::time::{Duration, Instant};
 
+use common::spec::*;
 use common::*;
 use futures::SinkExt;
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedSender;
 use voco_core::{
-    CancelTarget, CancelToken, Event, EventStream, Mid, MidInput, MidOutput, SpecId,
-    SpeculationAction, SpeculationConfig, SpeculationOutcome, Speculator, SttEvent, TextKind,
-    TurnId, Usage,
+    CancelToken, Event, Mid, MidInput, MidOutput, SpecId, SpeculationOutcome, TextKind, TurnId,
+    Usage,
 };
-use voco_mid_openai_compat::{OpenAiCompatConfig, OpenAiCompatMid};
+use voco_mid_openai_compat::OpenAiCompatConfig;
 use voco_test_sse::{FakeServer, Script, Step};
-
-const QUESTION: &str = "what time is it";
-
-fn speculating_mid(server: &FakeServer) -> OpenAiCompatMid {
-    let config =
-        OpenAiCompatConfig::new(format!("{}/v1", server.url()), "test-model").can_speculate(true);
-    OpenAiCompatMid::new(config).expect("build")
-}
-
-fn speculative(turn: u64, text: &str) -> Event<MidInput> {
-    Event::new(
-        TurnId(turn),
-        0,
-        MidInput::UserText {
-            kind: TextKind::Partial,
-            text: text.into(),
-            speculative: true,
-        },
-    )
-}
-
-fn final_text(turn: u64, text: &str) -> Event<MidInput> {
-    Event::new(
-        TurnId(turn),
-        0,
-        MidInput::UserText {
-            kind: TextKind::Final,
-            text: text.into(),
-            speculative: false,
-        },
-    )
-}
-
-fn discard(turn: u64, spec: u64) -> Event<MidInput> {
-    Event::new(
-        TurnId(turn),
-        1,
-        MidInput::Cancel(CancelTarget::Spec(SpecId(spec))),
-    )
-}
-
-fn answer() -> Vec<Step> {
-    vec![
-        chunk("It is "),
-        chunk("noon."),
-        Step::send(
-            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3}}\n\n",
-        ),
-        done(),
-    ]
-}
-
-async fn serve_each(scripts: Vec<Vec<Step>>) -> FakeServer {
-    FakeServer::start_each(scripts.into_iter().map(Script::sse).collect())
-        .await
-        .expect("server")
-}
-
-async fn drain(stream: EventStream<MidOutput>) -> Vec<Out> {
-    tokio::time::timeout(Duration::from_secs(5), stream.collect())
-        .await
-        .expect("stream did not end")
-}
-
-async fn run_one(mid: &OpenAiCompatMid, event: Event<MidInput>) -> Vec<Out> {
-    drain(mid.run(input(vec![event]), CancelToken::new())).await
-}
-
-fn open_run(
-    mid: &OpenAiCompatMid,
-    first: Event<MidInput>,
-) -> (UnboundedSender<Event<MidInput>>, EventStream<MidOutput>) {
-    let (tx, rx) = futures::channel::mpsc::unbounded();
-    tx.unbounded_send(first).expect("send");
-    (tx, mid.run(rx.boxed(), CancelToken::new()))
-}
-
-async fn next(stream: &mut EventStream<MidOutput>) -> Option<Out> {
-    tokio::time::timeout(Duration::from_secs(5), stream.next())
-        .await
-        .expect("timed out waiting for the stream")
-}
-
-fn kinds(out: &[Out]) -> Vec<MidOutput> {
-    out.iter()
-        .map(|e| e.as_ref().expect("ok").kind.clone())
-        .collect()
-}
-
-fn assert_closed_within_100ms(cancelled_at: Instant, closed_at: Option<Instant>) {
-    let closed_at = closed_at.expect("server saw the close");
-    let after = closed_at.saturating_duration_since(cancelled_at);
-    assert!(after < Duration::from_millis(100), "closed after {after:?}");
-}
 
 #[tokio::test]
 async fn speculation_is_off_by_default() {
@@ -272,28 +176,6 @@ async fn second_of_two_back_to_back_speculations_is_promoted_alone() {
     assert!(second_req.body.contains(&format!("\"{QUESTION}\"")));
 }
 
-fn speculator() -> Speculator {
-    let caps = OpenAiCompatConfig::new("http://127.0.0.1:1/v1", "m").can_speculate(true);
-    let caps = OpenAiCompatMid::new(caps).expect("build").capabilities();
-    Speculator::new(SpeculationConfig::default().enabled(true), &caps)
-}
-
-fn start_speculation(speculator: &mut Speculator, spec: SpecId) -> MidInput {
-    let partial = SttEvent::Partial {
-        text: QUESTION.into(),
-        stable_prefix_len: QUESTION.len(),
-    };
-    let mut actions = speculator.observe(Duration::ZERO, &partial);
-    actions.extend(speculator.observe(Duration::ZERO, &SttEvent::EndOfTurnHint { p: 0.9 }));
-    assert!(
-        actions
-            .iter()
-            .any(|a| matches!(a, SpeculationAction::Start { .. })),
-        "{actions:?}"
-    );
-    speculator.start(Duration::ZERO, spec).expect("start")
-}
-
 #[tokio::test]
 async fn failed_speculation_restarts_on_the_final_without_surfacing_its_error() {
     let server = FakeServer::start_each(vec![
@@ -308,7 +190,7 @@ async fn failed_speculation_restarts_on_the_final_without_surfacing_its_error() 
     let input = start_speculation(&mut speculator, spec);
 
     let failed = drain(mid.run(
-        futures::stream::iter([Event::new(TurnId(7), 0, input)]).boxed(),
+        common::input(vec![Event::new(TurnId(7), 0, input)]),
         CancelToken::new(),
     ))
     .await;
@@ -341,7 +223,7 @@ async fn successful_speculation_is_promoted_by_the_speculator() {
     let input = start_speculation(&mut speculator, spec);
 
     let out = drain(mid.run(
-        futures::stream::iter([Event::new(TurnId(7), 0, input)]).boxed(),
+        common::input(vec![Event::new(TurnId(7), 0, input)]),
         CancelToken::new(),
     ))
     .await;
