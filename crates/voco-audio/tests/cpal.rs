@@ -6,20 +6,22 @@ use std::time::Duration;
 
 use voco_audio::{AudioDevice, AudioError, CpalDevice};
 
-fn open() -> Option<CpalDevice> {
+fn open() -> Result<Option<CpalDevice>, AudioError> {
     match CpalDevice::new() {
-        Ok(device) => Some(device),
+        Ok(device) => Ok(Some(device)),
         Err(AudioError::Device(reason)) => {
             println!("skipping: no usable audio device ({reason})");
-            None
+            Ok(None)
         }
-        Err(other) => panic!("unexpected error: {other:?}"),
+        Err(other) => Err(other),
     }
 }
 
 #[test]
 fn config_reports_the_device_rate_and_the_default_buffer() {
-    let Some(device) = open() else { return };
+    let Some(device) = open().expect("opening the default devices") else {
+        return;
+    };
     let config = device.config();
     assert!(config.sample_rate > 0);
     assert_eq!(config.buffer_frames, 480);
@@ -27,13 +29,17 @@ fn config_reports_the_device_rate_and_the_default_buffer() {
 
 #[test]
 fn with_buffer_frames_changes_the_reported_buffer() {
-    let Some(device) = open() else { return };
+    let Some(device) = open().expect("opening the default devices") else {
+        return;
+    };
     assert_eq!(device.with_buffer_frames(960).config().buffer_frames, 960);
 }
 
 #[test]
 fn start_delivers_output_and_input_callbacks() {
-    let Some(mut device) = open() else { return };
+    let Some(mut device) = open().expect("opening the default devices") else {
+        return;
+    };
     let rendered = Arc::new(AtomicU64::new(0));
     let captured = Arc::new(AtomicU64::new(0));
     let (r, c) = (rendered.clone(), captured.clone());
@@ -58,7 +64,9 @@ fn start_delivers_output_and_input_callbacks() {
 
 #[test]
 fn a_second_start_is_a_device_error() {
-    let Some(mut device) = open() else { return };
+    let Some(mut device) = open().expect("opening the default devices") else {
+        return;
+    };
     let first = device.start(Box::new(|out| out.fill(0.0)), Box::new(|_| {}));
     if first.is_err() {
         println!("skipping: the device would not start");
