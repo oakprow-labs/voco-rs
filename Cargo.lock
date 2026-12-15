@@ -1386,8 +1386,14 @@ dependencies = [
 name = "voco-testdata"
 version = "0.1.0"
 dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rustls",
  "serde",
  "sha2",
+ "tokio",
  "toml",
 ]
 
