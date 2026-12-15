@@ -119,6 +119,11 @@ pub(crate) fn run<P: Protocol>(
 impl<P: Protocol> Run<P> {
     async fn next(&mut self) -> Option<Result<Event<MidOutput>, Error>> {
         loop {
+            if self.discarded() {
+                self.pending.clear();
+                self.finish();
+                return None;
+            }
             if let Some(out) = self.pending.pop_front() {
                 let seq = self.seq;
                 self.seq += 1;
@@ -133,6 +138,12 @@ impl<P: Protocol> Run<P> {
                 State::Streaming(..) => self.read().await,
             }
         }
+    }
+
+    fn discarded(&mut self) -> bool {
+        self.cancel.is_cancelled()
+            || (!self.pending.is_empty()
+                && cancel_message(&mut self.input).now_or_never().is_some())
     }
 
     fn finish(&mut self) {
