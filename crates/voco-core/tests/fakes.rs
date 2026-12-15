@@ -9,10 +9,7 @@ use voco_core::{
 const TURN: TurnId = TurnId(7);
 
 fn frame(value: f32) -> AudioFrame {
-    AudioFrame {
-        samples: vec![value; 4],
-        sample_rate: 16_000,
-    }
+    AudioFrame::new(vec![value; 4], 16_000)
 }
 
 fn input<T: Send + 'static>(items: Vec<T>) -> BoxStream<'static, Event<T>> {

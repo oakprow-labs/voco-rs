@@ -6,10 +6,7 @@ use voco_core::{
 
 fn mic(frames: usize) -> Vec<AudioFrame> {
     (0..frames)
-        .map(|i| AudioFrame {
-            samples: vec![i as f32 / 10.0; 160],
-            sample_rate: 16_000,
-        })
+        .map(|i| AudioFrame::new(vec![i as f32 / 10.0; 160], 16_000))
         .collect()
 }
 
