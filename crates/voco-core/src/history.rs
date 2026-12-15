@@ -3,6 +3,24 @@ use crate::types::{Error, TextRange};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PlayedUpTo(pub u64);
 
+impl PlayedUpTo {
+    pub fn from_device_frames(
+        device_frames: u64,
+        device_rate: u32,
+        tts_rate: u32,
+    ) -> Result<Self, Error> {
+        if device_rate == 0 || tts_rate == 0 {
+            return Err(Error::Unsupported(format!(
+                "cannot convert played frames from {device_rate} Hz to {tts_rate} Hz: a sample rate is zero"
+            )));
+        }
+        let (device_rate, tts_rate) = (u64::from(device_rate), u64::from(tts_rate));
+        let whole = (device_frames / device_rate).saturating_mul(tts_rate);
+        let part = device_frames % device_rate * tts_rate / device_rate;
+        Ok(Self(whole.saturating_add(part)))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HeardTextTracker {
     text: String,
