@@ -1,0 +1,5 @@
+## PR #9 — 2026-12-15
+
+Chosen: the HTTP client is hyper with hyper-rustls, using the platform's root certificates. Rejected: `reqwest` 0.13.5, which the spec names. Its rustls features pull in `webpki-root-certs` (CDLA-Permissive-2.0, not on deny.toml's allow list) through `rustls-platform-verifier`; its native-tls features need OpenSSL, which the spec excludes; and with no TLS feature it cannot do https. Sources: https://crates.io/crates/reqwest, plus `cargo metadata` on this branch. Also chosen: one SSE parser per crate rather than a shared internal crate, because a shared crate needs a name the docs don't give (the author's own choice). `anthropic-version` defaults to `2026-10-21`, the newest entry at https://platform.claude.com/docs/en/api/versioning (read 2026-12-15).
+
+Revisit: if `reqwest` can drop `webpki-root-certs`, or the owner adds CDLA-Permissive-2.0 to deny.toml. The client sits inside `src/run.rs` in each crate, so swapping it changes no public API and is cheap to reverse. Merge the two parsers into one internal crate once it has a name.
