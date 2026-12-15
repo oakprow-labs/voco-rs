@@ -284,6 +284,27 @@ OpenAI-compatible crate.
 **Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt" and
 "Mid crates"; M8b pull request; the OpenAI-compatible follow-up pull request.
 
+### The Anthropic Mid emits buffered output after a cancel
+
+**Limit.** `voco-mid-anthropic` parses every SSE event in a network frame
+before it emits the first, and checks for a cancel only while it waits on the
+network. After its `CancelToken` fires, or a `Cancel` arrives on its input, the
+run still emits the deltas, and possibly the `Done`, already read from that
+frame. `voco-mid-openai-compat` had the same limit and fixed it in PR #40.
+
+**When it matters.** When a provider or proxy packs several events into one
+frame and the caller cancels between them, for example a barge-in or a
+speculation discard: up to a frame of text from a cancelled run reaches the
+caller, which then has to drop it itself.
+
+**Options.** Check the token, and a `Cancel` waiting on the input, at the top
+of the run's `next()` before emitting buffered output, as the
+OpenAI-compatible crate now does (recommended, with the same one-frame tests);
+share one run loop between the two Mid crates, which would need a crate or
+module both depend on; leave it to callers to ignore output after they cancel.
+
+**Source.** PR #40 review; `crates/voco-mid-anthropic/src/run.rs`, `next()`.
+
 ### The speculator is not wired into the conversation
 
 **Limit.** `Speculator` sits beside `TurnManager`; the caller turns its
