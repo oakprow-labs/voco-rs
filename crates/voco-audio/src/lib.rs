@@ -1,6 +1,8 @@
 //! Audio engine of the voco-rs voice pipeline: device I/O, resampling and the
 //! playback buffer with its played-frame counter.
 
+#[cfg(any(feature = "cpal", test))]
+mod adapt;
 mod device;
 mod engine;
 mod error;
