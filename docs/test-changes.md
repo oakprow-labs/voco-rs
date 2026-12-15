@@ -19,3 +19,33 @@ decided clip source; that work is the later real-data milestone in
 [plan.md](plan.md) (GP, 2026-12-15: "split tests is fine"). A cargo feature was
 not used as the gate because CI runs `--all-features`, which would turn it on.
 The other three bundled tests stay in `bundled.rs`.
+
+## M7 part 1: tests revised after the implementation started
+
+These tests were committed failing and then changed on the same branch before
+the pull request opened. None of them had merged.
+
+- `crates/voco-audio/tests/far_end.rs`: the first version advanced the fake
+  device by `STEP * n`, which fires `n + 1` ticks, and expected the tap to
+  equal `device.output()`. The fake shows a buffer in `output()` only once the
+  next tick is due, while the tap sees it when the callback runs, so the tap
+  always held one buffer more. A `fire(device, ticks)` helper now fires
+  exactly `ticks` ticks. In `at_the_capture_rate_...` the equality became
+  `tapped.len() == 640`, `tapped[..480] == output`, `tapped[..400] == audio`
+  and `tapped[400..]` all zero, which still pins all 640 samples. In
+  `at_the_device_rate_...` a prefix and a length check first replaced the
+  equality; a later commit fires one more tick after draining so `output()`
+  holds every buffer the tap saw, and the test compares the whole tap again.
+- `crates/voco-core/tests/{barge_in,full_duplex,heard_text}.rs`: helpers that
+  unwrapped (`speaking`, `hello_world`, `tracker` and others) now return
+  `Result` and are renamed `*_or_error`. clippy.toml's
+  `allow-unwrap-in-tests` covers `#[test]` functions and `#[cfg(test)]`
+  modules, not free helper functions in an integration test file, so the
+  workspace's `unwrap_used = "deny"` refused them. Assertions are unchanged.
+- `crates/voco-core/tests/heard_text.rs`,
+  `a_chunk_of_zero_frames_is_heard_with_the_audio_before_it`: expected a
+  leading zero-frame chunk heard at `PlayedUpTo(0)`; it now expects nothing
+  there and the chunk heard at `PlayedUpTo(1)`. Nothing has played at sample
+  0, and `nothing_is_heard_at_sample_zero` already states that rule; review
+  found that the old expectation put unheard text into the history on an
+  interruption at sample 0.

@@ -1,4 +1,3 @@
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use crate::types::{CancelTarget, CancelToken, Error, Event, SpecId, TurnId};
@@ -47,21 +46,20 @@ impl TurnGate {
         }
     }
 
+    pub(crate) fn would_admit<T>(&self, event: &Event<T>) -> bool {
+        !self.cancelled_turns.contains(&event.turn_id)
+            && self
+                .last_seq
+                .get(&event.turn_id)
+                .is_none_or(|last| event.seq > *last)
+    }
+
     pub fn admit<T>(&mut self, event: &Event<T>) -> bool {
-        if self.cancelled_turns.contains(&event.turn_id) {
+        if !self.would_admit(event) {
             return false;
         }
-        match self.last_seq.entry(event.turn_id) {
-            Entry::Occupied(mut last) if event.seq > *last.get() => {
-                last.insert(event.seq);
-                true
-            }
-            Entry::Occupied(_) => false,
-            Entry::Vacant(slot) => {
-                slot.insert(event.seq);
-                true
-            }
-        }
+        self.last_seq.insert(event.turn_id, event.seq);
+        true
     }
 }
 

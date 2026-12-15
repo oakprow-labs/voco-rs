@@ -157,3 +157,40 @@ produce a second speech end.
   belongs to its own turn.
 
 **Source.** [api-m9.md](api-m9.md), "Repeated mark"; M9 part 1 pull request.
+
+## Full duplex
+
+### Truncation is chunk level
+
+**Limit.** After an interruption the history keeps the text of the TTS chunks
+whose last sample has played; a chunk cut off part way is dropped whole, so
+the agent may have said a few words more than the history shows.
+
+**When it matters.** With long TTS chunks (a whole sentence per chunk) and
+Mids that rely on the exact last words heard.
+
+**Options.** Use word timestamps where a TTS engine reports them, splitting
+each chunk's `covers_text_range` per word before it reaches
+`HeardTextTracker` (recommended; open question 4 asks which engines do);
+keep chunks short in the chunker; interpolate characters across a chunk
+(rejected: a guess, and it can count a word the user never heard).
+
+**Source.** [api-m7.md](api-m7.md), "Heard rule"; spec section 3.6 step 4.
+
+### PlayedUpTo carries no turn id
+
+**Limit.** `Conversation::played_up_to` ignores reports outside the agent's
+turn, but a report from a flushed turn that arrives after the next agent turn
+has started is taken as a position in the new turn.
+
+**When it matters.** When the host reads `played_frames()` on one thread and
+reports it on another with enough delay to straddle a user turn and the next
+agent reply, typically only under heavy load.
+
+**Options.** Add the turn id to the report (`played_up_to(TurnId,
+PlayedUpTo)`) and drop reports for other turns (recommended, when M7 part 2
+wires `Conversation` to the engine); clamp each report to the frames queued
+in the turn (rejected for now: a report taken before the turn's audio arrives
+would be lost).
+
+**Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
