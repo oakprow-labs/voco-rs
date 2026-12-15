@@ -72,9 +72,9 @@ minimum silence (320 ms) are starting points.
 
 **When it matters.** When the callback code changes, and before a release claims allocation-free callbacks.
 
-**Options.** Give voco-audio its own lint table with `unsafe_code = "deny"`, allowed only in a `tests/no_alloc.rs` test binary (recommended; the test is ready on branch `work/m3-rt-alloc-count`). Alternatively, a test-only workspace crate holding the allocator, which keeps voco-audio at `forbid`. Both change lint rules and wait on GP.
+**Options.** Give voco-audio its own lint table with `unsafe_code = "deny"`, allowed only in a `tests/no_alloc.rs` test binary (recommended; a draft test is on branch `work/m3-rt-alloc-count`, not yet compiled in the repo under the current lints). Alternatively, a test-only workspace crate holding the allocator, which keeps voco-audio at `forbid`. Both change lint rules and wait on GP.
 
-**Source.** The PR that split the callbacks; `crates/voco-audio/src/engine.rs`.
+**Source.** [PR #39](https://github.com/oakprow-labs/voco-rs/pull/39); `crates/voco-audio/src/engine.rs`.
 
 ### An underrun right after a flush may go uncounted
 
