@@ -4,7 +4,9 @@ on:
   merge_group:
   pull_request:
   push:
-    branches: [gpullela/dev, main]
+    # Bot branches get a reduced run on push (check, release, deny), skipped
+    # once the branch has an open PR, which runs it all.
+    branches: [gpullela/dev, main, 'work/**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -14,7 +16,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # A push to a bot branch that has an open PR is tested by the PR's run.
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.pr.outputs.run }}
+      full: ${{ steps.pr.outputs.full }}
+    steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true; full=true
+          if [ "${{ github.event_name }}" = push ] && [ "${GITHUB_REF_NAME#work/}" != "$GITHUB_REF_NAME" ]; then
+            full=false
+            open=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+                     -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq length || echo 0)
+            if [ "$open" != 0 ]; then
+              echo "Open PR for $GITHUB_REF_NAME: its run tests this commit."; run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +55,8 @@ jobs:
       - run: cargo test --workspace --all-features
 
   windows:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +65,8 @@ jobs:
       - run: cargo test --workspace --all-features
 
   test-release:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +76,8 @@ jobs:
       - run: cargo test --workspace --all-features --release
 
   cpal:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +95,8 @@ jobs:
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
   deny:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
