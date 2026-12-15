@@ -500,25 +500,24 @@ model load takes longer than a turn can wait, especially a TTS run per turn.
 
 **Source.** [api-m9a.md](api-m9a.md), "Child per run"; M9a part 1.
 
-### Out-of-process adapter: events from the child are buffered without limit
+### Out-of-process adapter: the read-ahead of child messages is bounded in messages, not bytes
 
-**Limit.** The adapter's reader task parses each message from the child into
-an unbounded channel. A child that writes events faster than the caller polls
-the run's stream grows memory without a bound, up to 2^24 samples (64 MiB) per
-audio frame, and the child never feels backpressure.
+**Limit.** The adapter's reader task holds at most six messages from the child
+(a channel of 4, one sender slot, one in hand) before it stops reading and the
+child blocks. The bound counts messages, so with frames at the reader's limit
+of 2^24 samples (64 MiB) it still allows about 384 MiB.
 
-**When it matters.** For a backend that produces audio much faster than real
-time while the pipeline is slow to consume it, or a caller that stops polling
-without cancelling or dropping the stream.
+**When it matters.** Only for a backend that sends very large audio frames
+while the caller is slow to poll; frames of 10 to 100 ms keep it under 128 KiB.
 
 **Options.**
 
-- A bounded channel for the child's messages only, kept apart from the
-  writer's notes so that a cancel still goes out while the stream is not
-  polled (recommended).
-- A cap on buffered samples that ends the run with an error when it is passed.
+- A byte budget on the read-ahead: the reader waits while the decoded samples
+  not yet taken pass a cap (recommended if large frames appear).
+- A lower limit on the frame size the reader accepts.
 
-**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; PR #42, whose bounded
+channel replaced the unbounded queue of M9a part 1.
 
 ### Out-of-process adapter: TTS input read during a blocked write is queued without limit
 

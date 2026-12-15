@@ -135,6 +135,17 @@ impl Trace {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
+
+    async fn wait_for_prefix(&self, prefix: &str, within: Duration) -> Vec<String> {
+        let begun = Instant::now();
+        loop {
+            let lines = self.lines();
+            if lines.iter().any(|l| l.starts_with(prefix)) || begun.elapsed() >= within {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
 }
 
 impl Drop for Trace {
@@ -626,4 +637,206 @@ async fn a_slow_reader_gets_all_queued_text_in_order() {
     }
     assert_eq!(events[1].kind, TtsOutput::Done);
     pid.assert_reaped(Duration::from_secs(1)).await;
+}
+
+const FLOOD_FRAMES: u64 = 1000;
+const FLOOD_SAMPLES: usize = 2400;
+const FLOOD_HELD_AT_MOST: usize = 64;
+const STALL: Duration = Duration::from_millis(300);
+
+fn flood_samples(index: u64) -> Vec<f32> {
+    (0..FLOOD_SAMPLES as u64)
+        .map(|i| ((index * 31 + i) % 1024) as f32 / 1024.0 - 0.5)
+        .collect()
+}
+
+fn frames_sent(trace: &Trace) -> usize {
+    trace
+        .lines()
+        .iter()
+        .filter(|l| l.starts_with("sent "))
+        .count()
+}
+
+async fn wait_for_the_flood_to_stall(trace: &Trace) -> usize {
+    let begun = Instant::now();
+    let mut sent = frames_sent(trace);
+    let mut since = Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let now = frames_sent(trace);
+        if now != sent {
+            sent = now;
+            since = Instant::now();
+        } else if since.elapsed() >= STALL {
+            return sent;
+        }
+        assert!(begun.elapsed() < GUARD, "the flood never stalled");
+    }
+}
+
+fn assert_flood_frame(event: Option<Result<Event<TtsOutput>, Error>>, index: u64) {
+    let event = event
+        .unwrap_or_else(|| panic!("the run ended before frame {index}"))
+        .unwrap();
+    assert_eq!((event.turn_id, event.seq), (TurnId(4), index));
+    let TtsOutput::Audio { frame, .. } = event.kind else {
+        panic!("frame {index}: expected audio, got {:?}", event.kind);
+    };
+    assert_eq!(frame.sample_rate, 48_000);
+    let got: Vec<u32> = frame.samples.iter().map(|s| s.to_bits()).collect();
+    let want: Vec<u32> = flood_samples(index).iter().map(|s| s.to_bits()).collect();
+    assert!(got == want, "frame {index} differs");
+}
+
+async fn start_flood(name: &str) -> (AdapterTts, Trace, PidFile) {
+    let trace = Trace::new(name);
+    let pid = PidFile::new(name);
+    let tts = AdapterTts::start(
+        pid.command("tts", "flood").env("VOCO_TEST_TRACE", &trace.0),
+        options(),
+    )
+    .await
+    .unwrap();
+    trace.clear();
+    (tts, trace, pid)
+}
+
+#[tokio::test]
+async fn a_flooding_child_blocks_while_the_stream_is_not_polled_and_then_delivers_every_frame() {
+    let (tts, trace, _pid) = start_flood("flood-resume").await;
+    let mut events = tts.run(tts_text("x", stream::pending().boxed()), CancelToken::new());
+    assert_flood_frame(tokio::time::timeout(GUARD, events.next()).await.unwrap(), 0);
+    let sent = wait_for_the_flood_to_stall(&trace).await;
+    assert!(
+        sent <= FLOOD_HELD_AT_MOST,
+        "the child wrote {sent} of {FLOOD_FRAMES} frames while the stream was not polled"
+    );
+    for index in 1..FLOOD_FRAMES {
+        assert_flood_frame(
+            tokio::time::timeout(GUARD, events.next()).await.unwrap(),
+            index,
+        );
+    }
+    let done = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    assert!(
+        matches!(
+            done,
+            Some(Ok(Event {
+                kind: TtsOutput::Done,
+                ..
+            }))
+        ),
+        "{done:?}"
+    );
+    assert_eq!(frames_sent(&trace), FLOOD_FRAMES as usize);
+}
+
+async fn flood_then_cancel(by_input: bool) {
+    let (tts, trace, pid) = start_flood(if by_input {
+        "flood-cancel-input"
+    } else {
+        "flood-cancel-token"
+    })
+    .await;
+    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+    let cancel = CancelToken::new();
+    let mut events = tts.run(tts_text("x", input_rx.boxed()), cancel.clone());
+    assert_flood_frame(tokio::time::timeout(GUARD, events.next()).await.unwrap(), 0);
+    let sent = wait_for_the_flood_to_stall(&trace).await;
+    assert!(sent <= FLOOD_HELD_AT_MOST, "the child wrote {sent} frames");
+    let cancelled_at = unix_seconds(SystemTime::now());
+    if by_input {
+        input_tx
+            .unbounded_send(Event::new(
+                TurnId(4),
+                1,
+                TtsInput::Cancel { turn_id: TurnId(4) },
+            ))
+            .unwrap();
+    } else {
+        cancel.cancel();
+    }
+    let lines = trace
+        .wait_for_prefix("cancel ", Duration::from_secs(2))
+        .await;
+    let seen: f64 = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("cancel "))
+        .unwrap_or_else(|| panic!("the child never saw a cancel: {lines:?}"))
+        .parse()
+        .unwrap();
+    assert!(
+        seen - cancelled_at < CANCEL_BOUND.as_secs_f64(),
+        "the child saw the cancel {:.3} s after it",
+        seen - cancelled_at
+    );
+    let polled = Instant::now();
+    let rest = collect(events).await;
+    let ended = polled.elapsed();
+    assert!(rest.is_empty(), "{} events after the cancel", rest.len());
+    assert!(
+        ended < CANCEL_BOUND,
+        "the run ended {ended:?} after the poll"
+    );
+    pid.assert_reaped(Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn a_cancel_token_ends_a_run_whose_channel_is_full_within_100_ms() {
+    flood_then_cancel(false).await;
+}
+
+#[tokio::test]
+async fn a_cancel_input_ends_a_run_whose_channel_is_full_within_100_ms() {
+    flood_then_cancel(true).await;
+}
+
+async fn closed_input_run(pid: &PidFile) -> Vec<Result<Event<TtsOutput>, Error>> {
+    let tts = AdapterTts::start(pid.command("tts", "close_stdin"), options())
+        .await
+        .unwrap();
+    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+    let mut events = tts.run(tts_text("x", input_rx.boxed()), CancelToken::new());
+    let first = events.next().await.unwrap();
+    input_tx
+        .unbounded_send(Event::new(
+            TurnId(4),
+            1,
+            TtsInput::Text { delta: "y".into() },
+        ))
+        .unwrap();
+    let mut all = vec![first];
+    all.extend(events.collect::<Vec<_>>().await);
+    pid.assert_reaped(Duration::from_secs(5)).await;
+    all
+}
+
+#[test]
+fn a_child_that_closes_its_input_early_still_delivers_its_output() {
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let pid = PidFile::new("closed-input");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _ = done_tx.send(runtime.block_on(closed_input_run(&pid)));
+    });
+    let events = done_rx
+        .recv_timeout(GUARD)
+        .expect("the run must end and the child be reaped");
+    let kinds: Vec<_> = events
+        .iter()
+        .map(|e| {
+            e.as_ref()
+                .map(|e| (e.seq, matches!(e.kind, TtsOutput::Done)))
+        })
+        .collect();
+    assert_eq!(events.len(), 4, "{events:?}");
+    assert!(
+        matches!(kinds[..3], [Ok((0, false)), Ok((1, false)), Ok((2, true))]),
+        "{events:?}"
+    );
+    assert!(backend_message(&events[3]).contains("closed its output"));
 }
