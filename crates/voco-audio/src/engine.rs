@@ -69,45 +69,46 @@ impl AudioEngine {
             ));
         }
         let playback = PlaybackBuffer::new(config.playback_capacity_frames)?;
-        let mut resampler = Resampler::new(device_config.sample_rate, CAPTURE_SAMPLE_RATE)?;
+        let chunk = device_config.buffer_frames;
         let capture = Arc::new(Ring::new(config.capture_capacity_frames));
         let dropped = Arc::new(AtomicU64::new(0));
+        let mut capture_stage = ResampleToQueue::new(
+            device_config.sample_rate,
+            chunk,
+            Arc::clone(&capture),
+            Arc::clone(&dropped),
+        )?;
 
         let far_end = Arc::new(Ring::new(config.far_end_capacity_frames));
         let far_end_dropped = Arc::new(AtomicU64::new(0));
+        let mut far_stage = ResampleToQueue::new(
+            device_config.sample_rate,
+            chunk,
+            Arc::clone(&far_end),
+            Arc::clone(&far_end_dropped),
+        )?;
 
         let speaker = playback.clone();
-        let mut far_resampler = Resampler::new(device_config.sample_rate, CAPTURE_SAMPLE_RATE)?;
-        let far_queue = Arc::clone(&far_end);
-        let far_drops = Arc::clone(&far_end_dropped);
-        let mut sent = Vec::with_capacity(device_config.buffer_frames);
-        let mut far_resampled = Vec::with_capacity(device_config.buffer_frames);
+        let mut sent = Vec::with_capacity(chunk);
         let output: OutputCallback = Box::new(move |out| {
             let audible = speaker.render_audible(out);
-            sent.clear();
-            sent.extend_from_slice(&out[..audible]);
-            sent.resize(out.len(), 0.0);
-            far_resampled.clear();
-            if far_resampler
-                .process_into(&sent, &mut far_resampled)
-                .is_err()
-            {
-                return;
+            for (start, piece) in (0..).step_by(chunk).zip(out.chunks(chunk)) {
+                let heard = audible.saturating_sub(start).min(piece.len());
+                sent.clear();
+                sent.extend_from_slice(&piece[..heard]);
+                sent.resize(piece.len(), 0.0);
+                if far_stage.push(&sent).is_err() {
+                    return;
+                }
             }
-            let accepted = far_queue.push(&far_resampled);
-            far_drops.fetch_add((far_resampled.len() - accepted) as u64, Ordering::Relaxed);
         });
 
-        let queue = Arc::clone(&capture);
-        let drops = Arc::clone(&dropped);
-        let mut resampled = Vec::with_capacity(device_config.buffer_frames);
         let input: InputCallback = Box::new(move |samples| {
-            resampled.clear();
-            if resampler.process_into(samples, &mut resampled).is_err() {
-                return;
+            for piece in samples.chunks(chunk) {
+                if capture_stage.push(piece).is_err() {
+                    return;
+                }
             }
-            let accepted = queue.push(&resampled);
-            drops.fetch_add((resampled.len() - accepted) as u64, Ordering::Relaxed);
         });
 
         device.start(output, input)?;
@@ -138,5 +139,42 @@ impl AudioEngine {
 
     pub fn far_end_dropped(&self) -> u64 {
         self.far_end_dropped.load(Ordering::Relaxed)
+    }
+}
+
+/// Resamples device audio to [`CAPTURE_SAMPLE_RATE`] into a bounded queue,
+/// with every buffer reserved up front for inputs of at most `max_input`
+/// samples, so that `push` never allocates.
+struct ResampleToQueue {
+    resampler: Resampler,
+    resampled: Vec<f32>,
+    queue: Arc<Ring>,
+    dropped: Arc<AtomicU64>,
+}
+
+impl ResampleToQueue {
+    fn new(
+        from_hz: u32,
+        max_input: usize,
+        queue: Arc<Ring>,
+        dropped: Arc<AtomicU64>,
+    ) -> Result<Self, AudioError> {
+        let mut resampler = Resampler::new(from_hz, CAPTURE_SAMPLE_RATE)?;
+        let resampled = Vec::with_capacity(resampler.reserve(max_input));
+        Ok(Self {
+            resampler,
+            resampled,
+            queue,
+            dropped,
+        })
+    }
+
+    fn push(&mut self, input: &[f32]) -> Result<(), AudioError> {
+        self.resampled.clear();
+        self.resampler.process_into(input, &mut self.resampled)?;
+        let accepted = self.queue.push(&self.resampled);
+        self.dropped
+            .fetch_add((self.resampled.len() - accepted) as u64, Ordering::Relaxed);
+        Ok(())
     }
 }

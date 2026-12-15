@@ -138,6 +138,24 @@ impl Resampler {
         Ok(out)
     }
 
+    /// Reserves the filter's pending input so that `process_into` never
+    /// allocates for an input of up to `max_input` samples, and returns the
+    /// most samples such a call can append to its output.
+    pub(crate) fn reserve(&mut self, max_input: usize) -> usize {
+        match &mut self.mode {
+            Mode::Passthrough => max_input,
+            Mode::Filter(filter) => {
+                let (from, to) = (filter.from as usize, filter.to as usize);
+                let backlog = filter.taps + from.div_ceil(to) + 1;
+                let capacity = backlog + max_input + filter.taps;
+                filter
+                    .pending
+                    .reserve(capacity.saturating_sub(filter.pending.len()));
+                ((max_input + filter.taps + 1) * to).div_ceil(from) + 2
+            }
+        }
+    }
+
     pub(crate) fn process_into(
         &mut self,
         input: &[f32],
