@@ -246,11 +246,13 @@ wiring in the engine only.
 
 **Source.** [api-m8b.md](api-m8b.md); M8b pull request.
 
-### Matching ignores punctuation, including a question mark
+### Matching ignores sentence punctuation, including a question mark
 
-**Limit.** Matching drops case and punctuation, so a speculation on "you are
-leaving" is promoted for the final "You are leaving?", though the question
-may want another answer.
+**Limit.** Matching drops case and the sentence punctuation and quotes at the
+edges of each word, so a speculation on "you are leaving" is promoted for the
+final "You are leaving?", though the question may want another answer.
+Symbols inside a word or before it (`3.5`, `1,000`, `-5`, `C++`, `$5`) are
+kept and do count.
 
 **When it matters.** For STTs whose partials carry no punctuation but whose
 finals do, on short turns whose meaning rests on intonation.
