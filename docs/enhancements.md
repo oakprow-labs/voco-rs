@@ -66,16 +66,6 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [api-m4.md](api-m4.md), "Config".
 
-### The input callback may still allocate
-
-**Limit.** The capture path takes no lock, but `Resampler::process_into` extends `Vec`s (the output and the filter's pending input). If a callback delivers more samples than the reserved capacity, the allocator runs inside the real-time callback, and some allocators take a lock.
-
-**When it matters.** On devices whose callback size varies or exceeds `buffer_frames`, and under memory pressure.
-
-**Options.** Preallocate the pending and output buffers for the largest callback the device can report, and refuse or split larger ones (recommended). Alternatively, resample outside the callback, on the reader's side.
-
-**Source.** [PR #11](https://github.com/oakprow-labs/voco-rs/pull/11); `crates/voco-audio/src/engine.rs`, `resample.rs`.
-
 ### An underrun right after a flush may go uncounted
 
 **Limit.** If a flush overlaps a render, `starving` can stay set, so the next short render is not counted as a new underrun episode. The played and dropped counts stay exact.
