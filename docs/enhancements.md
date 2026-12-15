@@ -7,18 +7,69 @@ first, and where it came from. Remove an entry when a milestone takes it up.
 
 ## Turn handling
 
-### Timeout resume of an unconfirmed interruption
+### Gain ducking instead of pausing
 
-**Limit.** An interruption that is confirmed but followed by no words within a
-timeout should resume playback from the unplayed text (spec section 3.6, step
-5). M2 does not do it: it needs the chunker and the playback position.
+**Limit.** Speech over the agent pauses playback (M8); the spec also allows
+ducking, lowering the volume while the overlap is classified.
 
-**When it matters.** Once playback and false-interruption recovery exist.
+**When it matters.** When pauses on coughs and backchannels sound choppy in
+user tests.
 
-**Options.** Implement it with M7/M8, which bring playback position and the
-overlap classifier (recommended).
+**Options.** Add a gain to `PlaybackBuffer` and a duck action, and decide
+whether audio played while ducked counts as heard (recommended only after
+user tests); keep pausing (current).
 
-**Source.** [api-m2.md](api-m2.md), "Not in M2".
+**Source.** [api-m8.md](api-m8.md), "Duck"; spec section 3.6 step 1.
+
+### A short word whose transcript arrives after the speech stops
+
+**Limit.** A wordless sound shorter than `min_speech_ms` is noise as soon as
+the VAD reports the stop, and playback resumes. If the STT then delivers a
+short word for it ("stop"), `Conversation::overlap` ignores it, because the
+pause is over.
+
+**When it matters.** With an STT whose transcript lags the VAD stop by more
+than a few tens of milliseconds.
+
+**Options.** Wait a short grace time after the stop for words before calling
+a short sound noise (recommended, once STT lag is measured in M6/M9); treat a
+late transcript in `AgentSpeaking` as a new overlap; keep the current rule.
+
+**Source.** [api-m8.md](api-m8.md), "Rules".
+
+### Smart Turn backend for the end-of-turn model
+
+**Limit.** M8a part 1 has the `TurnEndModel` trait and the hold logic but no
+model backend, so the hybrid endpointer runs on silence and the text cue only.
+
+**When it matters.** For the M8a acceptance check (false cut-offs and recall
+against silence-only on a labelled clip set), and whenever the transcript has
+no punctuation.
+
+**Options.** A Smart Turn v3.2 backend through `ort`, pinned exactly, behind a
+feature, once the owner accepts the pre-release `ort` (open question 8) and the
+training-data licence question is closed or recorded (open question 11)
+(recommended); a pure-Rust ONNX runtime such as `tract`, if it runs the model
+(unchecked); Kyutai STT's semantic VAD as the signal instead (strategy 2,
+1B model only).
+
+**Source.** [api-m8a.md](api-m8a.md), "Not in this part"; spec sections 3.3,
+6.2 and 6.7.
+
+### End-of-turn hold defaults not yet measured
+
+**Limit.** The hold defaults (200 ms, 600 ms, 3 s, safety 5 s) and the 0.5
+thresholds come from Pipecat's documentation and Smart Turn's reference
+script, not from our clips. The text cue knows English conjunctions only.
+
+**When it matters.** For the M8a acceptance check, and for non-English
+transcripts without punctuation.
+
+**Options.** Tune them on the M8a labelled clip set together with the
+endpointer's 320 ms minimum silence (recommended); add conjunction lists per
+language when a non-English STT backend lands.
+
+**Source.** [api-m8a.md](api-m8a.md), "Defaults" and "Text cue".
 
 ## Voice activity detection
 
@@ -49,15 +100,15 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [api-m4.md](api-m4.md), "Config".
 
-### The input callback may still allocate
+### No end-to-end allocation count on the callbacks
 
-**Limit.** The capture path takes no lock, but `Resampler::process_into` extends `Vec`s (the output and the filter's pending input). If a callback delivers more samples than the reserved capacity, the allocator runs inside the real-time callback, and some allocators take a lock.
+**Limit.** The callbacks split input into `buffer_frames` chunks and resample into buffers reserved at `start`, and tests check that those buffers never move or grow. No test counts allocations on the callbacks themselves, so a new allocation elsewhere in the callback path (a temporary `Vec`, a clone) would pass. A counting `#[global_allocator]` needs `unsafe impl GlobalAlloc`, which the workspace's `unsafe_code = "forbid"` refuses in voco-audio's tests.
 
-**When it matters.** On devices whose callback size varies or exceeds `buffer_frames`, and under memory pressure.
+**When it matters.** When the callback code changes, and before a release claims allocation-free callbacks.
 
-**Options.** Preallocate the pending and output buffers for the largest callback the device can report, and refuse or split larger ones (recommended). Alternatively, resample outside the callback, on the reader's side.
+**Options.** Give voco-audio its own lint table with `unsafe_code = "deny"`, allowed only in a `tests/no_alloc.rs` test binary (recommended; a draft test is on branch `work/m3-rt-alloc-count`, not yet compiled in the repo under the current lints). Alternatively, a test-only workspace crate holding the allocator, which keeps voco-audio at `forbid`. Both change lint rules and wait on GP.
 
-**Source.** [PR #11](https://github.com/oakprow-labs/voco-rs/pull/11); `crates/voco-audio/src/engine.rs`, `resample.rs`.
+**Source.** [PR #39](https://github.com/oakprow-labs/voco-rs/pull/39); `crates/voco-audio/src/engine.rs`.
 
 ### An underrun right after a flush may go uncounted
 
@@ -141,3 +192,356 @@ timeout. Edinburgh's AMI server answered 503 to most requests on 2026-12-15.
 that resets on every received frame.
 
 **Source.** M4b part 1 (#26).
+
+## Latency benchmark: no hardware label, text Mids only
+
+**Limit.** `run_benchmark` replays scripted turns through the fake backends
+with scripted stage delays. `run_benchmark_with` adds a speculation option and
+`BenchmarkRun::speculation` says whether a run speculated, but the report has
+no label for the hardware, and it refuses speech-to-speech Mids.
+
+**When it matters.** For the M9 acceptance check, which reports p50 and p90 on
+named hardware, with and without speculation, over the same recorded
+conversations.
+
+**Options.**
+
+- Add a hardware label to `BenchmarkOptions` and `BenchmarkRun` when the real
+  backends land (recommended).
+- Keep the report bare and let the CLI print the label.
+
+**Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request;
+the speculation label came with M8b part 2.
+
+## Latency tracer: the first speech end of a turn is kept
+
+**Limit.** `TurnTrace` keeps the first time of each mark. If the user pauses,
+the endpointer starts speculating, and the user resumes within the same turn
+(spec section 3.5, Speculating back to UserSpeaking), the second speech end is
+ignored, so the Endpointing and Total rows count the pause as latency.
+
+**When it matters.** Once the engine records marks from a live conversation
+with speculation (M8b and the later M9 parts). The replay benchmark cannot
+produce a second speech end.
+
+**Options.**
+
+- Make `SpeechEnd` last-wins (and clear the marks that follow it) while the
+  turn has not reached its endpoint decision (recommended).
+- Have the turn manager start a new turn id on resume, so each speech end
+  belongs to its own turn.
+
+**Source.** [api-m9.md](api-m9.md), "Repeated mark"; M9 part 1 pull request.
+
+## Full duplex
+
+### Truncation is chunk level
+
+**Limit.** After an interruption the history keeps the text of the TTS chunks
+whose last sample has played; a chunk cut off part way is dropped whole, so
+the agent may have said a few words more than the history shows.
+
+**When it matters.** With long TTS chunks (a whole sentence per chunk) and
+Mids that rely on the exact last words heard.
+
+**Options.** Use word timestamps where a TTS engine reports them, splitting
+each chunk's `covers_text_range` per word before it reaches
+`HeardTextTracker` (recommended; open question 4 asks which engines do);
+keep chunks short in the chunker; interpolate characters across a chunk
+(rejected: a guess, and it can count a word the user never heard).
+
+**Source.** [api-m7.md](api-m7.md), "Heard rule"; spec section 3.6 step 4.
+
+### PlayedUpTo carries no turn id
+
+**Limit.** `Conversation::played_up_to` ignores reports outside the agent's
+turn, but a report from a flushed turn that arrives after the next agent turn
+has started is taken as a position in the new turn.
+
+**When it matters.** When the host reads `played_frames()` on one thread and
+reports it on another with enough delay to straddle a user turn and the next
+agent reply, typically only under heavy load.
+
+**Options.** Add the turn id to the report (`played_up_to(TurnId,
+PlayedUpTo)`) and drop reports for other turns (recommended, when M7 part 2
+wires `Conversation` to the engine); clamp each report to the frames queued
+in the turn (rejected for now: a report taken before the turn's audio arrives
+would be lost).
+
+**Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
+
+## Speculative generation
+
+### Speculative TTS is not built
+
+**Limit.** `speculative_tts` (spec section 3.4 item 3) is not implemented: a
+promoted speculation starts TTS only at the end of the turn.
+
+**When it matters.** When TTS first audio dominates the latency after a hit.
+
+**Options.** Add `speculative_tts` to `SpeculationConfig` (off by default)
+with a private audio buffer released on promotion and dropped on discard, and
+count its wasted audio (recommended, once a real TTS backend exists); leave
+speculation text-only.
+
+**Source.** [api-m8b.md](api-m8b.md), "Not in M8b"; M8b pull request.
+
+### The Mid crates do not answer speculative partials
+
+**Limit.** `voco-mid-anthropic` makes no request for a `Partial` and does not
+declare `can_speculate`, so with it speculation does not run.
+`voco-mid-openai-compat` answers `UserText{speculative: true}` when its config
+sets `can_speculate(true)` (off by default). Neither crate sends history or
+tools, so the prefix-cache-friendly order of section 3.4 item 7 has nothing to
+order yet.
+
+**When it matters.** For speculation with Anthropic models, and for the M9 run
+with speculation on them.
+
+**Options.** Make `voco-mid-anthropic` answer `UserText{speculative: true}`
+behind the same opt-in `can_speculate` setter as `voco-mid-openai-compat`, and
+when either crate takes history and tools, build each request as tools,
+system, history, then the user text, with the cache breakpoint before the user
+text (recommended); keep speculation to in-process Mids and the
+OpenAI-compatible crate.
+
+**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt" and
+"Mid crates"; M8b pull request; the OpenAI-compatible follow-up pull request.
+Checked again in M8b part 2: both crates still send only `[system?, user]`, so
+the order is left for the change that gives them history and tools.
+
+### The Anthropic Mid emits buffered output after a cancel
+
+**Limit.** `voco-mid-anthropic` parses every SSE event in a network frame
+before it emits the first, and checks for a cancel only while it waits on the
+network. After its `CancelToken` fires, or a `Cancel` arrives on its input, the
+run still emits the deltas, and possibly the `Done`, already read from that
+frame. `voco-mid-openai-compat` had the same limit and fixed it in PR #40.
+
+**When it matters.** When a provider or proxy packs several events into one
+frame and the caller cancels between them, for example a barge-in or a
+speculation discard: up to a frame of text from a cancelled run reaches the
+caller, which then has to drop it itself.
+
+**Options.** Check the token, and a `Cancel` waiting on the input, at the top
+of the run's `next()` before emitting buffered output, as the
+OpenAI-compatible crate now does (recommended, with the same one-frame tests);
+share one run loop between the two Mid crates, which would need a crate or
+module both depend on; leave it to callers to ignore output after they cancel.
+
+**Source.** PR #40 review; `crates/voco-mid-anthropic/src/run.rs`, `next()`.
+
+### Matching ignores sentence punctuation, including a question mark
+
+**Limit.** Matching drops case and the sentence punctuation and quotes at the
+edges of each word, so a speculation on "you are leaving" is promoted for the
+final "You are leaving?", though the question may want another answer.
+Symbols inside a word or before it (`3.5`, `1,000`, `-5`, `C++`, `$5`) are
+kept and do count.
+
+**When it matters.** For STTs whose partials carry no punctuation but whose
+finals do, on short turns whose meaning rests on intonation.
+
+**Options.** Keep it, and measure how often promoted answers are wrong
+(recommended until there is data); treat a final ending in "?" as a mismatch
+unless the speculated text ends in "?"; send the final's punctuation to the
+Mid with the promotion.
+
+**Source.** [api-m8b.md](api-m8b.md), "Match"; M8b pull request.
+
+## Agent integrations
+
+### MCP events are polled
+
+**Limit.** `stream_events` returns what is recorded and does not wait, so a
+client polls it until the state is `idle`.
+
+**When it matters.** With a real model and long turns, where polling wastes
+requests or adds up to one poll interval of delay.
+
+**Options.** An optional `wait_ms` argument that holds the call until a new
+event or the timeout (recommended: additive, works with every client); MCP
+progress notifications on the `send_text` call; a resource per session with
+subscriptions. The last two depend on client support.
+
+**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Streaming".
+
+### Cancelled MCP sessions are kept
+
+**Limit.** A cancelled session stays in the server with its events so a
+client can still read them; nothing removes it until the server exits.
+
+**When it matters.** A long-running server that starts and cancels many
+sessions.
+
+**Options.** Drop a cancelled session once its events are read to the end, or
+after a timeout (recommended); a cap on retained sessions, oldest first.
+
+**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
+
+### TTS errors are not recorded in MCP sessions
+
+**Limit.** An `Err` from the TTS stream ends the turn without an event: the
+M3b wire format has no TTS error variant.
+
+**When it matters.** With a real TTS backend that can fail.
+
+**Options.** Add `tts` `error{message}` to the wire format in its next version
+(recommended); record it as a Mid error (rejected: wrong stage).
+
+**Source.** M5a part 1.
+
+### AG-UI carries no audio, transcript or heard-text events
+
+**Limit.** `voco-agui` maps text, tool calls and the run lifecycle only. Audio
+frames, Stt transcripts and the heard text after an interruption are not
+mapped; an interrupted turn's message keeps the full generated text, not what
+was played.
+
+**When it matters.** A UI that shows the user's transcript, a speaking
+indicator, or the reply cut at the point the user interrupted (M7, M8).
+
+**Options.** Namespaced `CUSTOM` events (`voco.transcript`, `voco.playback`)
+beside the standard ones, and a `MESSAGES_SNAPSHOT` restating the assistant
+message as heard after a cancel (recommended: both are additive); user
+messages as `TEXT_MESSAGE_START` with `role` `user` from Stt finals.
+
+**Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped".
+
+### AG-UI mapper remembers every closed turn
+
+**Limit.** `AguiMapper` keeps the id of every closed turn so late events of a
+turn are dropped; the set grows by one id per turn.
+
+**When it matters.** A session with very many turns (8 bytes per turn).
+
+**Options.** Keep only the highest closed id, if turn ids become strictly
+increasing per session (recommended once the engine guarantees it); cap the
+set, oldest first.
+
+**Source.** M5a part 2.
+
+### AG-UI is not yet served
+
+**Limit.** `voco-agui` is a library mapping; neither `voco-mcp` nor any other
+crate serves AG-UI events to a client yet.
+
+**When it matters.** For a UI to consume a voco session over AG-UI.
+
+**Options.** An HTTP endpoint with server-sent events, AG-UI's common
+transport (recommended, with the framework adapters); an `agui` format option
+on the MCP `stream_events` tool.
+
+**Source.** M5a part 2.
+
+### Conversation does not own a speculation's cancel token
+
+**Limit.** `Conversation` returns `Cancel(Spec(id))` for a discarded or
+interrupted speculation, but holds no `CancelToken` for it: the caller must
+stop that Mid stream and free it.
+
+**When it matters.** In the async engine, where a forgotten cancel leaves a
+Mid request running and billing tokens.
+
+**Options.** Let the engine task own one `CancelToken` per speculation and
+fire it on `Cancel(Spec)` (recommended, when the async engine lands); have
+`Conversation` hold the tokens itself, which ties a synchronous state machine
+to the runtime.
+
+**Source.** M8b part 2 (PR #36).
+
+### The benchmark never reaches `max_speech_duration`
+
+**Limit.** `run_benchmark_with` applies a turn's STT events at the turn's
+start, so a turn is never long enough to hit `max_speech_duration`; that cap
+is only covered by the `Conversation` tests.
+
+**When it matters.** For a benchmark of long turns, where the skip changes
+the latency with speculation on.
+
+**Options.** Replay STT events at their scripted times (recommended, with the
+hardware label below); add a benchmark-only duration field to `BenchTurn`.
+
+**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
+
+### Benchmark speculation counts and multi-final turns
+
+**Limit.** The fakes take no time, so a speculation's whole output is read
+when it starts: `wasted_tokens` counts every delta of a discarded
+speculation, more than a real stream cut short would. A turn with several
+finals is sent as one request (finals joined with spaces) with speculation
+on, but final by final without it.
+
+**When it matters.** When comparing `wasted_tokens`, or the two modes, on
+scripts with several finals per turn.
+
+**Options.** Pace the fake Mid's output with the clock and cut it at the
+cancel (recommended, with real backends); send finals one by one in both
+modes.
+
+**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
+
+### Out-of-process adapter: a fresh child per run
+
+**Limit.** `AdapterStt` and `AdapterTts` launch a new child for every `run`,
+plus one at `start` to read the capabilities. A backend that loads a model at
+start pays that load on every run.
+
+**When it matters.** For real STT and TTS backends behind the adapter whose
+model load takes longer than a turn can wait, especially a TTS run per turn.
+
+**Options.**
+
+- Keep one child per adapter and run turns on it, with a session id in the
+  wire format and a restart when the child dies (recommended, with M9a's
+  WebSocket part, which needs sessions too).
+- Keep a pool of warm children that have done the handshake, started ahead of
+  each run.
+
+**Source.** [api-m9a.md](api-m9a.md), "Child per run"; M9a part 1.
+
+### Out-of-process adapter: events from the child are buffered without limit
+
+**Limit.** The adapter's reader task parses each message from the child into
+an unbounded channel. A child that writes events faster than the caller polls
+the run's stream grows memory without a bound, up to 2^24 samples (64 MiB) per
+audio frame, and the child never feels backpressure.
+
+**When it matters.** For a backend that produces audio much faster than real
+time while the pipeline is slow to consume it, or a caller that stops polling
+without cancelling or dropping the stream.
+
+**Options.**
+
+- A bounded channel for the child's messages only, kept apart from the
+  writer's notes so that a cancel still goes out while the stream is not
+  polled (recommended).
+- A cap on buffered samples that ends the run with an error when it is passed.
+
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
+
+### Out-of-process adapter: TTS input read during a blocked write is queued without limit
+
+**Limit.** While a write to the child is in flight, an `AdapterTts` run keeps
+reading its input so that a `TtsInput::Cancel` behind the write is seen. Every
+other item read then goes into an unbounded queue, to be sent once the write
+finishes. A child that stops reading no longer slows the producer, so a fast
+producer grows memory without a bound until the child reads again, the run is
+cancelled or the stream is dropped. The reply timeout does not cover this: it
+starts only after a `flush` or the `end`.
+
+**When it matters.** For a TTS child that stalls while the caller keeps
+producing text faster than an LLM writes it, for a long time and without a
+flush. TTS input is text, so this takes far longer than with audio.
+
+**Options.**
+
+- Cap the queue (by bytes) and stop reading ahead at the cap, so the producer
+  feels backpressure again (recommended). Its cost: a `TtsInput::Cancel`
+  behind a full queue waits for the write again, while the `CancelToken`
+  still cuts it off at once.
+- A separate cancel channel next to the input, so the writer never has to
+  read text to find a cancel. This changes how `Tts::run` takes a cancel, so
+  it touches the core trait.
+
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; review of PR #41.

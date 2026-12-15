@@ -1,0 +1,629 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use common::{faulty, python, sample, sample_path};
+use futures::stream::BoxStream;
+use futures::{StreamExt, stream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use voco_adapter::{AdapterOptions, AdapterStt, AdapterTts, ChildCommand};
+use voco_core::{
+    AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Stt, SttEvent, Tts, TtsInput,
+    TtsOutput, TurnId,
+};
+
+const GUARD: Duration = Duration::from_secs(20);
+const CANCEL_BOUND: Duration = Duration::from_millis(100);
+
+fn options() -> AdapterOptions {
+    AdapterOptions::default()
+        .reply_timeout(Duration::from_secs(10))
+        .exit_grace(Duration::from_millis(200))
+}
+
+async fn collect<T: Send + 'static>(events: EventStream<T>) -> Vec<Result<Event<T>, Error>> {
+    tokio::time::timeout(GUARD, events.collect())
+        .await
+        .expect("the run must not hang")
+}
+
+fn backend_message<T: std::fmt::Debug>(result: &Result<T, Error>) -> String {
+    match result {
+        Err(Error::Backend(message)) => message.clone(),
+        other => panic!("expected a backend error, got {other:?}"),
+    }
+}
+
+fn tts_text(
+    text: &str,
+    then: BoxStream<'static, Event<TtsInput>>,
+) -> BoxStream<'static, Event<TtsInput>> {
+    stream::iter(vec![Event::new(
+        TurnId(4),
+        0,
+        TtsInput::Text { delta: text.into() },
+    )])
+    .chain(then)
+    .boxed()
+}
+
+struct PidFile(PathBuf);
+
+impl PidFile {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("voco-adapter-{name}-{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+
+    fn command(&self, role: &str, fault: &str) -> ChildCommand {
+        faulty(role, fault).env("VOCO_TEST_PID_FILE", &self.0)
+    }
+
+    async fn assert_reaped(&self, within: Duration) {
+        let pid = std::fs::read_to_string(&self.0).expect("the child wrote its pid");
+        let pid = pid.trim();
+        let begun = Instant::now();
+        while present(pid) {
+            assert!(
+                begun.elapsed() < within,
+                "child {pid} still present after {within:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn present(pid: &str) -> bool {
+    PathBuf::from("/proc").join(pid).exists()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn present(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(windows)]
+fn present(pid: &str) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .expect("tasklist runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    !text.trim().is_empty() && !text.contains("INFO:")
+}
+
+struct Trace(PathBuf);
+
+impl Trace {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("voco-adapter-{name}-{}.trace", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+
+    fn clear(&self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+
+    fn lines(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.0)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    async fn wait_for(&self, line: &str, within: Duration) -> Vec<String> {
+        let begun = Instant::now();
+        loop {
+            let lines = self.lines();
+            if lines.iter().any(|l| l == line) || begun.elapsed() >= within {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+impl Drop for Trace {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+fn unix_seconds(time: SystemTime) -> f64 {
+    time.duration_since(UNIX_EPOCH).unwrap().as_secs_f64()
+}
+
+impl Drop for PidFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[tokio::test]
+async fn the_sample_stt_runs_as_a_subprocess() {
+    let stt = AdapterStt::start(sample("stt.py"), options())
+        .await
+        .unwrap();
+    assert_eq!(
+        stt.capabilities(),
+        Capabilities::default()
+            .takes_audio(true)
+            .emits_text(true)
+            .sample_rates(vec![16000])
+    );
+    let frames = vec![
+        AudioFrame::new(vec![0.5; 1600], 16000),
+        AudioFrame::new(vec![-0.25; 1600], 16000),
+    ];
+    let events = collect(stt.run(stream::iter(frames).boxed(), CancelToken::new())).await;
+    let kinds: Vec<SttEvent> = events.into_iter().map(|e| e.unwrap().kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SttEvent::SpeechStarted,
+            SttEvent::Partial {
+                text: "frames=1".into(),
+                stable_prefix_len: 0
+            },
+            SttEvent::Partial {
+                text: "frames=2".into(),
+                stable_prefix_len: 0
+            },
+            SttEvent::SpeechStopped,
+            SttEvent::Final {
+                text: "samples=3200 sum=400.000".into(),
+                start_ms: 0,
+                end_ms: 200
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_sample_stt_takes_large_frames() {
+    let stt = AdapterStt::start(sample("stt.py"), options())
+        .await
+        .unwrap();
+    let samples: Vec<f32> = (0..480_000).map(|i| (i % 4) as f32 * 0.25).collect();
+    let frames = vec![AudioFrame::new(samples, 48_000)];
+    let events = collect(stt.run(stream::iter(frames).boxed(), CancelToken::new())).await;
+    let last = events.last().unwrap().as_ref().unwrap();
+    assert_eq!(
+        last.kind,
+        SttEvent::Final {
+            text: "samples=480000 sum=180000.000".into(),
+            start_ms: 0,
+            end_ms: 10_000
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_sample_tts_runs_as_a_subprocess() {
+    let tts = AdapterTts::start(sample("tts.py"), options())
+        .await
+        .unwrap();
+    assert_eq!(
+        tts.capabilities(),
+        Capabilities::default()
+            .takes_text(true)
+            .emits_audio(true)
+            .sample_rates(vec![16000])
+    );
+    let input = tts_text(
+        "h\u{e9}",
+        stream::iter(vec![Event::new(TurnId(4), 1, TtsInput::Flush)]).boxed(),
+    );
+    let events = collect(tts.run(input, CancelToken::new())).await;
+    let events: Vec<Event<TtsOutput>> = events.into_iter().map(Result::unwrap).collect();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert!(events.iter().all(|e| e.turn_id == TurnId(4)));
+    assert_eq!(
+        events.iter().map(|e| e.seq).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    let ranges: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            TtsOutput::Audio {
+                frame,
+                covers_text_range,
+            } => {
+                assert_eq!((frame.samples.len(), frame.sample_rate), (160, 16000));
+                Some(covers_text_range.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ranges, vec![0..1, 1..3]);
+    assert_eq!(events[2].kind, TtsOutput::Done);
+}
+
+async fn audio_then_cancel(cancel_by_input: bool) {
+    let trace = Trace::new(if cancel_by_input {
+        "by-input"
+    } else {
+        "by-token"
+    });
+    let tts = AdapterTts::start(
+        sample("tts.py").env("VOCO_SAMPLE_TRACE", &trace.0),
+        options(),
+    )
+    .await
+    .unwrap();
+    trace.clear();
+    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+    let cancel = CancelToken::new();
+    let mut events = tts.run(tts_text(&"x".repeat(500), input_rx.boxed()), cancel.clone());
+    for _ in 0..3 {
+        let event = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+        assert!(matches!(
+            event,
+            Some(Ok(Event {
+                kind: TtsOutput::Audio { .. },
+                ..
+            }))
+        ));
+    }
+    let cancelled = Instant::now();
+    let cancelled_at = unix_seconds(SystemTime::now());
+    if cancel_by_input {
+        input_tx
+            .unbounded_send(Event::new(
+                TurnId(4),
+                1,
+                TtsInput::Cancel { turn_id: TurnId(4) },
+            ))
+            .unwrap();
+    } else {
+        cancel.cancel();
+    }
+    let rest = collect(events).await;
+    let silent = cancelled.elapsed();
+    assert!(
+        rest.iter().all(|e| matches!(
+            e,
+            Ok(Event {
+                kind: TtsOutput::Audio { .. },
+                ..
+            })
+        )),
+        "{rest:?}"
+    );
+    assert!(
+        silent < CANCEL_BOUND,
+        "audio ran {silent:?} after the cancel"
+    );
+    let lines = trace.wait_for("exit", Duration::from_secs(2)).await;
+    let seen: f64 = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("cancel "))
+        .unwrap_or_else(|| panic!("the child never saw a cancel: {lines:?}"))
+        .parse()
+        .unwrap();
+    assert!(
+        seen - cancelled_at < CANCEL_BOUND.as_secs_f64(),
+        "the child stopped {:.3} s after the cancel",
+        seen - cancelled_at
+    );
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("exit"),
+        "the child must exit by itself, not be killed: {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_token_stops_the_sample_tts_within_100_ms() {
+    audio_then_cancel(false).await;
+}
+
+#[tokio::test]
+async fn a_cancel_input_stops_the_sample_tts_within_100_ms() {
+    audio_then_cancel(true).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_child_is_reaped() {
+    let pid = PidFile::new("cancelled");
+    let tts = AdapterTts::start(pid.command("tts", "ignore_cancel"), options())
+        .await
+        .unwrap();
+    let cancel = CancelToken::new();
+    let mut events = tts.run(tts_text("x", stream::pending().boxed()), cancel.clone());
+    let _ = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    cancel.cancel();
+    let _ = collect(events).await;
+    pid.assert_reaped(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn a_child_killed_mid_turn_does_not_hang_the_turn() {
+    for role in ["stt", "tts"] {
+        let pid = PidFile::new(&format!("killed-{role}"));
+        let command = pid.command(role, "die_mid_turn");
+        let begun = Instant::now();
+        let events = if role == "stt" {
+            let stt = AdapterStt::start(command, options()).await.unwrap();
+            let events = collect(stt.run(stream::pending().boxed(), CancelToken::new())).await;
+            events
+                .into_iter()
+                .map(|e| e.map(|_| ()))
+                .collect::<Vec<_>>()
+        } else {
+            let tts = AdapterTts::start(command, options()).await.unwrap();
+            let events =
+                collect(tts.run(tts_text("x", stream::pending().boxed()), CancelToken::new()))
+                    .await;
+            events
+                .into_iter()
+                .map(|e| e.map(|_| ()))
+                .collect::<Vec<_>>()
+        };
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        assert_eq!(events.len(), 2, "{role}: {events:?}");
+        assert!(events[0].is_ok(), "{role}: {events:?}");
+        let message = backend_message(&events[1]);
+        assert!(message.contains("closed its output"), "{role}: {message}");
+        pid.assert_reaped(Duration::from_secs(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_child_that_exits_at_start_fails_the_start() {
+    let message = backend_message(
+        &AdapterStt::start(faulty("stt", "exit_at_start"), options())
+            .await
+            .map(|_| ()),
+    );
+    assert!(message.contains("closed its output"), "{message}");
+}
+
+#[tokio::test]
+async fn a_child_with_an_unknown_wire_version_fails_the_start() {
+    let message = backend_message(
+        &AdapterTts::start(faulty("tts", "bad_version"), options())
+            .await
+            .map(|_| ()),
+    );
+    assert!(message.contains("version 2"), "{message}");
+}
+
+#[tokio::test]
+async fn a_child_that_writes_malformed_json_fails_the_run() {
+    let stt = AdapterStt::start(faulty("stt", "malformed"), options())
+        .await
+        .unwrap();
+    let events = collect(stt.run(stream::pending().boxed(), CancelToken::new())).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(backend_message(&events[0]).contains("malformed"));
+}
+
+#[tokio::test]
+async fn a_child_that_never_answers_times_out() {
+    let timeout = Duration::from_millis(300);
+    let begun = Instant::now();
+    let started =
+        AdapterStt::start(faulty("stt", "silent"), options().reply_timeout(timeout)).await;
+    let elapsed = begun.elapsed();
+    assert!(backend_message(&started.map(|_| ())).contains("timed out"));
+    assert!(elapsed >= timeout, "{elapsed:?}");
+    assert!(elapsed < timeout + Duration::from_secs(5), "{elapsed:?}");
+}
+
+#[tokio::test]
+async fn a_child_that_hangs_after_the_input_ends_times_out_and_is_killed() {
+    let pid = PidFile::new("hang");
+    let stt = AdapterStt::start(
+        pid.command("stt", "hang_after_end"),
+        options().reply_timeout(Duration::from_millis(300)),
+    )
+    .await
+    .unwrap();
+    let begun = Instant::now();
+    let events = collect(stt.run(stream::empty().boxed(), CancelToken::new())).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(backend_message(&events[0]).contains("timed out"));
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    pid.assert_reaped(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn output_closed_while_input_is_open_ends_the_turn() {
+    let pid = PidFile::new("closed");
+    let tts = AdapterTts::start(pid.command("tts", "close_stdout"), options())
+        .await
+        .unwrap();
+    let begun = Instant::now();
+    let events =
+        collect(tts.run(tts_text("x", stream::pending().boxed()), CancelToken::new())).await;
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(backend_message(&events[1]).contains("closed its output"));
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    pid.assert_reaped(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn a_clean_run_leaves_no_zombie() {
+    let pid = PidFile::new("clean");
+    let stt = AdapterStt::start(pid.command("stt", "clean"), options())
+        .await
+        .unwrap();
+    let events = collect(stt.run(stream::empty().boxed(), CancelToken::new())).await;
+    assert!(events.is_empty(), "{events:?}");
+    pid.assert_reaped(Duration::ZERO).await;
+}
+
+async fn sample_exit_status(name: &str, lines: &[&str]) -> std::process::ExitStatus {
+    let mut child = tokio::process::Command::new(python())
+        .arg("-B")
+        .arg(sample_path(name))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    for line in lines {
+        stdin.write_all(line.as_bytes()).await.unwrap();
+        stdin.write_all(b"\n").await.unwrap();
+    }
+    stdin.flush().await.unwrap();
+    let mut output = Vec::new();
+    tokio::time::timeout(GUARD, stdout.read_to_end(&mut output))
+        .await
+        .expect("the sample must exit")
+        .unwrap();
+    let status = tokio::time::timeout(GUARD, child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(stdin);
+    status
+}
+
+const TTS_HELLO: &str = r#"{"v":1,"type":"hello","role":"tts"}"#;
+const TTS_TEXT: &str = r#"{"v":1,"type":"text","turn_id":4,"seq":0,"delta":"xxxxx"}"#;
+const STT_HELLO: &str = r#"{"v":1,"type":"hello","role":"stt"}"#;
+const END: &str = r#"{"v":1,"type":"end"}"#;
+const CANCEL: &str = r#"{"v":1,"type":"cancel","turn_id":4}"#;
+
+#[tokio::test]
+async fn the_samples_exit_with_status_0_after_end_and_after_cancel_with_stdin_open() {
+    let flush = r#"{"v":1,"type":"flush","turn_id":4,"seq":1}"#;
+    for (name, lines) in [
+        ("tts.py", vec![TTS_HELLO, TTS_TEXT, flush, END]),
+        ("tts.py", vec![TTS_HELLO, TTS_TEXT, CANCEL]),
+        ("stt.py", vec![STT_HELLO, END]),
+        ("stt.py", vec![STT_HELLO, r#"{"v":1,"type":"cancel"}"#]),
+    ] {
+        let status = sample_exit_status(name, &lines).await;
+        assert!(status.success(), "{name} {lines:?}: {status:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_during_a_blocked_write_kills_the_child_at_once() {
+    let pid = PidFile::new("blocked");
+    let stt = AdapterStt::start(
+        pid.command("stt", "stop_reading"),
+        options().exit_grace(Duration::from_secs(2)),
+    )
+    .await
+    .unwrap();
+    let frame = AudioFrame::new(vec![0.5; 4_000_000], 16000);
+    let input = stream::iter(vec![frame]).chain(stream::pending()).boxed();
+    let cancel = CancelToken::new();
+    let mut events = stt.run(input, cancel.clone());
+    let first = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    assert!(matches!(first, Some(Ok(_))), "{first:?}");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let cancelled = Instant::now();
+    cancel.cancel();
+    let rest = collect(events).await;
+    assert!(rest.is_empty(), "{rest:?}");
+    assert!(cancelled.elapsed() < CANCEL_BOUND);
+    pid.assert_reaped(Duration::from_secs(1)).await;
+}
+
+const MORE_THAN_A_PIPE: usize = 1 << 20;
+
+async fn blocked_tts_then_cancel(by_input: bool) {
+    let pid = PidFile::new(if by_input {
+        "blocked-tts-input"
+    } else {
+        "blocked-tts-token"
+    });
+    let tts = AdapterTts::start(
+        pid.command("tts", "stop_reading"),
+        options().exit_grace(Duration::from_secs(2)),
+    )
+    .await
+    .unwrap();
+    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+    let cancel = CancelToken::new();
+    let input = tts_text(&"x".repeat(MORE_THAN_A_PIPE), input_rx.boxed());
+    let mut events = tts.run(input, cancel.clone());
+    let first = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    assert!(matches!(first, Some(Ok(_))), "{first:?}");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let cancelled = Instant::now();
+    if by_input {
+        input_tx
+            .unbounded_send(Event::new(
+                TurnId(4),
+                1,
+                TtsInput::Cancel { turn_id: TurnId(4) },
+            ))
+            .unwrap();
+    } else {
+        cancel.cancel();
+    }
+    let rest = collect(events).await;
+    assert!(rest.is_empty(), "{rest:?}");
+    let ended = cancelled.elapsed();
+    assert!(
+        ended < CANCEL_BOUND,
+        "the run ended {ended:?} after the cancel"
+    );
+    pid.assert_reaped(Duration::from_secs(1)).await;
+}
+
+#[tokio::test]
+async fn a_cancel_input_during_a_blocked_write_ends_the_run_and_kills_the_child() {
+    blocked_tts_then_cancel(true).await;
+}
+
+#[tokio::test]
+async fn a_cancel_token_during_a_blocked_tts_write_ends_the_run_and_kills_the_child() {
+    blocked_tts_then_cancel(false).await;
+}
+
+#[tokio::test]
+async fn a_slow_reader_gets_all_queued_text_in_order() {
+    const DELTAS: u64 = 256;
+    const DELTA: usize = 1024;
+    let pid = PidFile::new("slow-reader");
+    let tts = AdapterTts::start(pid.command("tts", "slow_reader"), options())
+        .await
+        .unwrap();
+    let input = (0..DELTAS)
+        .map(|seq| {
+            let digit = char::from(b'0' + (seq % 10) as u8);
+            Event::new(
+                TurnId(4),
+                seq,
+                TtsInput::Text {
+                    delta: digit.to_string().repeat(DELTA),
+                },
+            )
+        })
+        .chain([Event::new(TurnId(4), DELTAS, TtsInput::Flush)])
+        .collect::<Vec<_>>();
+    let events = collect(tts.run(stream::iter(input).boxed(), CancelToken::new())).await;
+    let events: Vec<Event<TtsOutput>> = events.into_iter().map(Result::unwrap).collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    match &events[0].kind {
+        TtsOutput::Audio {
+            covers_text_range, ..
+        } => assert_eq!(*covers_text_range, 0..DELTAS as usize * DELTA),
+        other => panic!("expected audio, got {other:?}"),
+    }
+    assert_eq!(events[1].kind, TtsOutput::Done);
+    pid.assert_reaped(Duration::from_secs(1)).await;
+}

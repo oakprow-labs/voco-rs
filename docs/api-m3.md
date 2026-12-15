@@ -23,6 +23,7 @@ Status: M3, implemented. Spec sections 3.1, 3.2, 6.1 and 7 give the data flow (d
 | Engine | `AudioEngine::start(&mut impl AudioDevice, EngineConfig) -> Result<AudioEngine, AudioError>`, `playback() -> PlaybackBuffer`, `read_capture(&mut self, &mut [f32]) -> usize`, `capture_dropped() -> u64`, `CAPTURE_SAMPLE_RATE = 16_000` | The engine owning the device: the fake's virtual clock must be driven by the test, so the engine does not hold it. |
 | Engine config | `EngineConfig { playback_capacity_frames, capture_capacity_frames }`, `Default` 48000 and 32000 | A 16000 default (1 s of capture): the fake fires a tick at exactly 1.000 s, so 1 s plus one device buffer needs headroom. 32000 holds 1 s plus at least one device buffer. |
 | Capture | The input callback resamples device rate to 16 kHz and pushes into a bounded queue; when it is full the new frames are dropped and counted, never blocked (spec 3.2) | Growing the queue: unbounded memory when the consumer stalls. |
+| Callback size | Both callbacks split their input into chunks of at most `buffer_frames` and resample each chunk into buffers reserved at `start` for that size, so they reuse the same memory whatever size the driver delivers (tested: the reserved buffers never move or grow; no test counts allocations yet, see enhancements.md). The resampled output is bit-identical to one `Resampler::process` over the same samples, and a full queue drops the same frames | Sizing the buffers to the largest callback seen: the first oversized callback allocates in the real-time thread. Resampling on the reader's side: moves work out of the callback but changes when capture frames count as dropped. |
 | Errors | `AudioError { InvalidConfig(String), Resample(String), Device(String) }`, `#[non_exhaustive]`, own type | Reusing `voco_core::Error`: its variants are about pipeline roles, and the crate has no core dependency. |
 
 ## Feature and dependencies
@@ -59,6 +60,8 @@ Tests that need no sound card run everywhere: the channel conversion, buffer cla
 ## Acceptance (spec section 8, M3)
 
 "Loopback recording shows no underruns over 10 minutes; counter matches samples played within one buffer" needs hardware. The tests run it on the fake device's virtual clock: 10 simulated minutes of capture, 48 kHz to 16 kHz and back, into the playback buffer; `underruns() == 0` at the end, and at every step `|played_frames() - device.frames_played()| <= buffer_frames`. A hardware run stays a manual check for the `cpal` backend: see the steps above.
+
+Update (2026-12-15): `tests/loopback.rs` adds 10-minute runs at 44.1 kHz with 512-frame buffers and at 48 kHz with 1024-frame buffers, polled at intervals that do not line up with the device period, and a stall at the exact queue boundary (no underrun) and one period past it (exactly one). The `loopback` example runs the check on either device. The hardware run is deferred to a validation day by GP's decision; [manual-validation.md](manual-validation.md) replaces the steps above.
 
 ## Test changes
 

@@ -1,4 +1,5 @@
 use std::future::ready;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
@@ -109,6 +110,79 @@ impl Mid for EchoMid {
                 done(),
             ],
             _ => vec![],
+        })
+    }
+}
+
+type Reply = dyn Fn(&str) -> Vec<String> + Send + Sync;
+
+pub struct ScriptedMid {
+    reply: Arc<Reply>,
+    requests: Arc<Mutex<Vec<MidInput>>>,
+}
+
+impl ScriptedMid {
+    pub fn new(reply: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) -> Self {
+        Self {
+            reply: Arc::new(reply),
+            requests: Arc::default(),
+        }
+    }
+
+    pub fn requests(&self) -> Vec<MidInput> {
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Mid for ScriptedMid {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+            .takes_text(true)
+            .emits_text(true)
+            .can_speculate(true)
+    }
+
+    fn run(
+        &self,
+        input: BoxStream<'static, Event<MidInput>>,
+        cancel: CancelToken,
+    ) -> EventStream<MidOutput> {
+        let reply = Arc::clone(&self.reply);
+        let requests = Arc::clone(&self.requests);
+        run_mid(input, cancel, move |item| {
+            let Some(item) = item else {
+                return vec![];
+            };
+            requests
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(item.clone());
+            match item {
+                MidInput::UserText {
+                    kind: TextKind::Final,
+                    text,
+                    ..
+                }
+                | MidInput::UserText {
+                    kind: TextKind::Partial,
+                    text,
+                    speculative: true,
+                } => {
+                    let deltas = reply(&text);
+                    let tokens = deltas.len() as u64;
+                    deltas
+                        .into_iter()
+                        .map(|text| MidOutput::TextDelta { text })
+                        .chain([MidOutput::Done {
+                            usage: Usage::new(0, tokens),
+                        }])
+                        .collect()
+                }
+                _ => vec![],
+            }
         })
     }
 }

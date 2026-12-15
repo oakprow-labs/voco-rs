@@ -25,10 +25,16 @@ impl Ring {
         self.slots.len()
     }
 
+    /// A `tail` read after `head` may include frames pushed into space freed
+    /// by pops since, so the pair only counts if `head` has not moved.
     pub(crate) fn len(&self) -> usize {
-        let head = self.head.load(Ordering::Acquire);
-        let tail = self.tail.load(Ordering::Acquire);
-        (tail - head) as usize
+        loop {
+            let head = self.head.load(Ordering::Acquire);
+            let tail = self.tail.load(Ordering::Acquire);
+            if self.head.load(Ordering::Acquire) == head {
+                return (tail - head) as usize;
+            }
+        }
     }
 
     /// Producer side: only one thread at a time may call this.

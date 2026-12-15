@@ -1,4 +1,4 @@
-//! A scripted fake SSE server for tests. Listens on 127.0.0.1, serves one connection.
+//! A scripted fake SSE server for tests. Listens on 127.0.0.1 and serves one connection per script.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -69,8 +69,17 @@ impl CapturedRequest {
 
 #[derive(Default)]
 struct State {
-    request: Option<CapturedRequest>,
-    closed_at: Option<Instant>,
+    requests: Vec<Option<CapturedRequest>>,
+    closed_at: Vec<Option<Instant>>,
+}
+
+impl State {
+    fn slot(&mut self, n: usize) {
+        if self.requests.len() <= n {
+            self.requests.resize(n + 1, None);
+            self.closed_at.resize(n + 1, None);
+        }
+    }
 }
 
 pub struct FakeServer {
@@ -81,14 +90,21 @@ pub struct FakeServer {
 
 impl FakeServer {
     pub async fn start(script: Script) -> std::io::Result<Self> {
+        Self::start_each(vec![script]).await
+    }
+
+    pub async fn start_each(scripts: Vec<Script>) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let state = Arc::new(Mutex::new(State::default()));
         let changed = Arc::new(Notify::new());
         let (st, ch) = (state.clone(), changed.clone());
         tokio::spawn(async move {
-            if let Ok((socket, _)) = listener.accept().await {
-                serve(socket, script, st, ch).await;
+            for (n, script) in scripts.into_iter().enumerate() {
+                let Ok((socket, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(serve(socket, script, n, st.clone(), ch.clone()));
             }
         });
         Ok(Self {
@@ -103,11 +119,19 @@ impl FakeServer {
     }
 
     pub async fn request(&self) -> Option<CapturedRequest> {
-        self.wait(|s| s.request.clone()).await
+        self.request_nth(0).await
     }
 
     pub async fn closed_at(&self) -> Option<Instant> {
-        self.wait(|s| s.closed_at).await
+        self.closed_at_nth(0).await
+    }
+
+    pub async fn request_nth(&self, n: usize) -> Option<CapturedRequest> {
+        self.wait(|s| s.requests.get(n).cloned().flatten()).await
+    }
+
+    pub async fn closed_at_nth(&self, n: usize) -> Option<Instant> {
+        self.wait(|s| s.closed_at.get(n).copied().flatten()).await
     }
 
     async fn wait<T>(&self, pick: impl Fn(&State) -> Option<T>) -> Option<T> {
@@ -124,12 +148,22 @@ impl FakeServer {
     }
 }
 
-async fn serve(socket: TcpStream, script: Script, state: Arc<Mutex<State>>, changed: Arc<Notify>) {
+async fn serve(
+    socket: TcpStream,
+    script: Script,
+    n: usize,
+    state: Arc<Mutex<State>>,
+    changed: Arc<Notify>,
+) {
     let (mut rd, mut wr) = socket.into_split();
     let Some((request, _)) = read_request(&mut rd).await else {
         return;
     };
-    state.lock().await.request = Some(request);
+    {
+        let mut state = state.lock().await;
+        state.slot(n);
+        state.requests[n] = Some(request);
+    }
     changed.notify_waiters();
 
     let (closed_tx, closed_rx) = oneshot::channel::<()>();
@@ -137,7 +171,10 @@ async fn serve(socket: TcpStream, script: Script, state: Arc<Mutex<State>>, chan
     tokio::spawn(async move {
         let mut buf = [0u8; 256];
         while matches!(rd.read(&mut buf).await, Ok(n) if n > 0) {}
-        st.lock().await.closed_at = Some(Instant::now());
+        let mut state = st.lock().await;
+        state.slot(n);
+        state.closed_at[n] = Some(Instant::now());
+        drop(state);
         ch.notify_waiters();
         let _ = closed_tx.send(());
     });

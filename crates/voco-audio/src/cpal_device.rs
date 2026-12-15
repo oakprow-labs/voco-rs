@@ -53,6 +53,8 @@ impl Side {
     }
 }
 
+/// Default input and output devices through `cpal`. Experimental, not yet
+/// validated on hardware.
 pub struct CpalDevice {
     output: Side,
     input: Side,

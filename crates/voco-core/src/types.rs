@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::stream::BoxStream;
 
+use crate::latency::TraceError;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TurnId(pub u64);
 
@@ -49,6 +51,13 @@ pub enum Error {
     Unsupported(String),
     Backend(String),
     InvalidTransition(String),
+    Trace(TraceError),
+}
+
+impl From<TraceError> for Error {
+    fn from(error: TraceError) -> Self {
+        Error::Trace(error)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
