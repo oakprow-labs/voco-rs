@@ -333,3 +333,33 @@ fn wrong_bytes_from_the_server_are_rejected_and_not_cached() {
     let (dataset, clip) = manifest.clip("burst-a").expect("clip");
     assert!(!Cache::new(dir.path()).clip_path(dataset, clip).exists());
 }
+
+#[test]
+fn real_hub_download_over_https_follows_the_cdn_redirect() {
+    if std::env::var_os("VOCO_REAL_DATA").is_none() {
+        eprintln!("skipped: needs the network; set VOCO_REAL_DATA=1 to run");
+        return;
+    }
+    let manifest = Manifest::parse(&manifest_text(
+        &dataset_toml(
+            "musan-noise",
+            "CC0-1.0",
+            &clip_toml(
+                "n0",
+                "noise/free-sound/noise-free-sound-0006.wav",
+                &sha256_of(b"x"),
+            ),
+        )
+        .replace("example/musan-noise", "bilguun/musan-noise")
+        .replace(REVISION, "d179de7b0c6adf58bf295495b481386b8fdb97c1"),
+    ))
+    .expect("manifest");
+    let bytes = fetch_clip_id(&HttpFetcher::from_env(), &manifest, "n0").expect("download");
+    assert_eq!(bytes.len(), 248_690);
+    assert_eq!(&bytes[..4], b"RIFF");
+}
+
+fn fetch_clip_id(fetcher: &HttpFetcher, manifest: &Manifest, id: &str) -> Result<Vec<u8>, Error> {
+    let (dataset, clip) = manifest.clip(id).expect("clip");
+    fetcher.fetch(dataset, clip)
+}
