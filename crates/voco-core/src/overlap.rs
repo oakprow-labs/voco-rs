@@ -1,6 +1,6 @@
-const DEFAULT_BACKCHANNELS: [&str; 13] = [
-    "mm-hm", "mhm", "mm", "hmm", "uh-huh", "yeah", "yep", "yes", "ok", "okay", "right", "sure",
-    "aha",
+const DEFAULT_BACKCHANNELS: [&str; 15] = [
+    "mm-hm", "mm-hmm", "mhm", "mhmm", "mm", "hmm", "uh-huh", "yeah", "yep", "yes", "ok", "okay",
+    "right", "sure", "aha",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,14 +92,32 @@ impl OverlapConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct OverlapClassifier {
     config: OverlapConfig,
+    backchannel_keys: Vec<String>,
+}
+
+impl Default for OverlapClassifier {
+    fn default() -> Self {
+        Self::new(OverlapConfig::default())
+    }
+}
+
+fn key(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 impl OverlapClassifier {
     pub fn new(config: OverlapConfig) -> Self {
-        Self { config }
+        let backchannel_keys = config.backchannels.iter().map(|word| key(word)).collect();
+        Self {
+            config,
+            backchannel_keys,
+        }
     }
 
     pub fn config(&self) -> &OverlapConfig {
@@ -110,47 +128,50 @@ impl OverlapClassifier {
         &self,
         text: &str,
         speech_ms: u64,
-        silence_ms: Option<u64>,
+        stopped: bool,
+        since_confirmed_ms: u64,
     ) -> Option<OverlapClass> {
         let words: Vec<String> = text
             .split_whitespace()
-            .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+            .map(key)
             .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
             .collect();
-        let confirmed = speech_ms >= self.config.min_speech_ms;
         if words.len() >= self.config.min_words {
             return Some(OverlapClass::Interruption);
         }
-        let backchannel = words
-            .iter()
-            .all(|word| self.config.backchannels.contains(word));
-        if !backchannel && (confirmed || silence_ms.is_some()) {
+        let confirmed = speech_ms >= self.config.min_speech_ms;
+        if !self.is_backchannel(&words) && (confirmed || stopped) {
             return Some(OverlapClass::Interruption);
         }
-        let silence_ms = silence_ms?;
         if !words.is_empty() {
-            Some(OverlapClass::Backchannel)
-        } else if !confirmed || silence_ms >= self.config.resume_timeout_ms {
-            Some(OverlapClass::Noise)
-        } else {
-            None
+            return stopped.then_some(OverlapClass::Backchannel);
         }
+        if !confirmed {
+            return stopped.then_some(OverlapClass::Noise);
+        }
+        (since_confirmed_ms >= self.config.resume_timeout_ms).then_some(OverlapClass::Noise)
+    }
+
+    fn is_backchannel(&self, words: &[String]) -> bool {
+        let known = |word: &str| self.backchannel_keys.iter().any(|known| known == word);
+        words.iter().all(|word| known(word)) || known(&words.concat())
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OverlapTracker {
+    min_speech_ms: u64,
     now_ms: u64,
     voiced_ms: u64,
     segment_start_ms: Option<u64>,
-    stopped_at_ms: Option<u64>,
+    confirmed_at_ms: Option<u64>,
     text: String,
 }
 
 impl OverlapTracker {
-    pub(crate) fn start() -> Self {
+    pub(crate) fn start(min_speech_ms: u64) -> Self {
         Self {
+            min_speech_ms,
             segment_start_ms: Some(0),
             ..Self::default()
         }
@@ -162,13 +183,12 @@ impl OverlapTracker {
             OverlapInput::SpeechStarted => {
                 if self.segment_start_ms.is_none() {
                     self.segment_start_ms = Some(self.now_ms);
-                    self.stopped_at_ms = None;
                 }
             }
             OverlapInput::SpeechStopped => {
+                self.confirmed_at_ms = self.confirmed_at();
                 if let Some(start) = self.segment_start_ms.take() {
-                    self.voiced_ms = self.voiced_ms.saturating_add(self.now_ms - start);
-                    self.stopped_at_ms = Some(self.now_ms);
+                    self.voiced_ms += self.now_ms - start;
                 }
             }
             OverlapInput::Transcript { text } => self.text = text,
@@ -178,7 +198,21 @@ impl OverlapTracker {
 
     pub(crate) fn classify(&self, classifier: &OverlapClassifier) -> Option<OverlapClass> {
         let speaking = self.segment_start_ms.map_or(0, |start| self.now_ms - start);
-        let silence = self.stopped_at_ms.map(|stopped| self.now_ms - stopped);
-        classifier.classify(&self.text, self.voiced_ms.saturating_add(speaking), silence)
+        let since_confirmed = self.confirmed_at().map_or(0, |at| self.now_ms - at);
+        classifier.classify(
+            &self.text,
+            self.voiced_ms + speaking,
+            self.segment_start_ms.is_none(),
+            since_confirmed,
+        )
+    }
+
+    fn confirmed_at(&self) -> Option<u64> {
+        if self.confirmed_at_ms.is_some() {
+            return self.confirmed_at_ms;
+        }
+        let start = self.segment_start_ms?;
+        let needed = self.min_speech_ms.checked_sub(self.voiced_ms)?;
+        (self.now_ms - start >= needed).then_some(start + needed)
     }
 }

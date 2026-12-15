@@ -93,7 +93,7 @@ impl Conversation {
             signal == TurnSignal::SpeechStarted && self.state() == TurnState::AgentSpeaking;
         let actions = self.manager.handle(signal)?;
         if pausing {
-            self.overlap = OverlapTracker::start();
+            self.overlap = OverlapTracker::start(self.classifier.config().min_speech_ms());
         }
         let mut mid_input = Vec::new();
         match signal {
