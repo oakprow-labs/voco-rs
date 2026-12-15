@@ -20,14 +20,20 @@ impl HookedDevice {
         }
     }
 
-    fn input(&mut self, samples: &[f32]) {
-        let (_, input) = self.callbacks.as_mut().expect("engine started");
-        input(samples);
+    fn callbacks(&mut self) -> Result<&mut (OutputCallback, InputCallback), AudioError> {
+        self.callbacks
+            .as_mut()
+            .ok_or_else(|| AudioError::Device("not started".into()))
     }
 
-    fn output(&mut self, out: &mut [f32]) {
-        let (output, _) = self.callbacks.as_mut().expect("engine started");
-        output(out);
+    fn input(&mut self, samples: &[f32]) -> Result<(), AudioError> {
+        (self.callbacks()?.1)(samples);
+        Ok(())
+    }
+
+    fn output(&mut self, out: &mut [f32]) -> Result<(), AudioError> {
+        (self.callbacks()?.0)(out);
+        Ok(())
     }
 }
 
@@ -98,7 +104,7 @@ fn capture_through_engine(
     let mut captured = Vec::new();
     for &n in sizes {
         let samples = signal(fed.len(), n);
-        device.input(&samples);
+        device.input(&samples)?;
         fed.extend_from_slice(&samples);
         captured.extend(drain(|out| engine.read_capture(out)));
     }
@@ -139,7 +145,7 @@ fn a_buffer_smaller_than_the_filter_splits_callbacks_mid_filter() -> Result<(), 
 fn an_empty_callback_adds_nothing() -> Result<(), AudioError> {
     let mut device = HookedDevice::new(48_000, 480);
     let mut engine = AudioEngine::start(&mut device, big_queues())?;
-    device.input(&[]);
+    device.input(&[])?;
     assert!(drain(|out| engine.read_capture(out)).is_empty());
     assert_eq!(engine.capture_dropped(), 0);
     let (with_empties, expected) = capture_through_engine(48_000, 480, &[480, 0, 0, 480, 0])?;
@@ -154,7 +160,7 @@ fn an_oversized_callback_into_a_full_queue_drops_the_same_frames_as_before()
     let config = EngineConfig::default().with_capture_capacity_frames(100);
     let mut engine = AudioEngine::start(&mut device, config)?;
     let samples = signal(0, 10 * 480);
-    device.input(&samples);
+    device.input(&samples)?;
     let expected = Resampler::new(48_000, CAPTURE_SAMPLE_RATE)?.process(&samples)?;
     let captured = drain(|out| engine.read_capture(out));
     assert_eq!(bits(&captured), bits(&expected[..100]));
@@ -175,7 +181,7 @@ fn far_end_is_bit_identical_to_one_resampler_call_for_every_callback_size() -> R
             for (i, n) in sizes_around(buffer_frames).into_iter().enumerate() {
                 playback.push(&signal(rendered.len(), n / 2 + i % 3));
                 let mut out = vec![0.0f32; n];
-                device.output(&mut out);
+                device.output(&mut out)?;
                 rendered.extend_from_slice(&out);
                 far.extend(drain(|o| engine.read_far_end(o)));
             }
