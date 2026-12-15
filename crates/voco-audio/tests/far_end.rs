@@ -98,16 +98,16 @@ fn at_the_device_rate_the_tap_is_resampled_to_the_capture_rate() {
     engine.playback().push(&ramp(1000));
     fire(&mut device, 5);
     let tapped = drain(&mut engine);
+    fire(&mut device, 6);
 
-    assert_eq!(device.output().len(), 4 * buffer);
+    assert_eq!(device.output().len(), 5 * buffer);
     let mut expected = Vec::new();
     let mut resampler = Resampler::new(rate, CAPTURE_SAMPLE_RATE).unwrap();
     for chunk in device.output().chunks(buffer) {
         expected.extend(resampler.process(chunk).unwrap());
     }
     assert!(!expected.is_empty());
-    assert!(tapped.len() > expected.len());
-    assert_eq!(tapped[..expected.len()], expected[..]);
+    assert_eq!(tapped, expected);
 }
 
 #[test]
