@@ -1,6 +1,12 @@
 use std::time::Duration;
 
-use crate::{Audio, Error, Segment};
+use crate::{Audio, Error, Segment, SegmentLabel};
+
+const NOISE_AMPLITUDE: f32 = 0.002;
+const BURST_AMPLITUDE: f32 = 0.25;
+const FUNDAMENTAL_HZ: f32 = 150.0;
+const HARMONIC_WEIGHTS: [f32; 3] = [1.0, 0.5, 0.33];
+const FADE_SECONDS: f32 = 0.01;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -38,6 +44,79 @@ pub struct Synth {
     pub segments: Vec<Segment>,
 }
 
-pub fn synthesize(_spec: &SynthSpec) -> Result<Synth, Error> {
-    Err(Error::NotImplemented)
+pub fn synthesize(spec: &SynthSpec) -> Result<Synth, Error> {
+    if spec.sample_rate == 0 {
+        return Err(invalid("sample rate is zero"));
+    }
+    for &(start, end) in &spec.speech {
+        if start >= end || end > spec.total {
+            return Err(invalid("speech range must satisfy start < end <= total"));
+        }
+    }
+    let rate = f64::from(spec.sample_rate);
+    let index = |at: Duration| (at.as_secs_f64() * rate).round() as usize;
+    let mut rng = XorShift::new(spec.seed);
+    let mut samples: Vec<f32> = (0..index(spec.total))
+        .map(|_| NOISE_AMPLITUDE * rng.next_signed())
+        .collect();
+    for &(start, end) in &spec.speech {
+        let (first, last) = (index(start), index(end).min(samples.len()));
+        for (n, sample) in samples[first..last].iter_mut().enumerate() {
+            *sample += burst(n, last - first, spec.sample_rate);
+        }
+    }
+    for sample in &mut samples {
+        *sample = sample.clamp(-1.0, 1.0);
+    }
+    Ok(Synth {
+        audio: Audio {
+            sample_rate: spec.sample_rate,
+            samples,
+        },
+        segments: spec
+            .speech
+            .iter()
+            .map(|&(start, end)| Segment {
+                label: SegmentLabel::Speech,
+                start,
+                end,
+            })
+            .collect(),
+    })
+}
+
+fn burst(n: usize, len: usize, sample_rate: u32) -> f32 {
+    let rate = sample_rate as f32;
+    let t = n as f32 / rate;
+    let fade_len = (FADE_SECONDS * rate).max(1.0);
+    let envelope = ((n as f32 + 1.0) / fade_len)
+        .min((len - n) as f32 / fade_len)
+        .min(1.0);
+    let tone: f32 = HARMONIC_WEIGHTS
+        .iter()
+        .zip(1u8..)
+        .map(|(weight, k)| {
+            weight * (std::f32::consts::TAU * FUNDAMENTAL_HZ * f32::from(k) * t).sin()
+        })
+        .sum();
+    BURST_AMPLITUDE * envelope * tone
+}
+
+struct XorShift(u64);
+
+impl XorShift {
+    fn new(seed: u64) -> Self {
+        Self(seed ^ 0x9e37_79b9_7f4a_7c15)
+    }
+
+    fn next_signed(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
+    }
+}
+
+fn invalid(reason: &str) -> Error {
+    Error::InvalidSynth(reason.into())
 }
