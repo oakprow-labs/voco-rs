@@ -17,8 +17,13 @@ env:
 
 jobs:
   # A push to a bot branch that has an open PR is tested by the PR's run.
+  # Required checks are named check and deny; on a push they are named
+  # "push check" and "push deny", so a push run skipped for an open PR never
+  # stands in for the PR's own.
   gate:
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
     outputs:
       run: ${{ steps.pr.outputs.run }}
       full: ${{ steps.pr.outputs.full }}
@@ -31,7 +36,8 @@ jobs:
           if [ "${{ github.event_name }}" = push ] && [ "${GITHUB_REF_NAME#work/}" != "$GITHUB_REF_NAME" ]; then
             full=false
             open=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
-                     -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq length || echo 0)
+                     -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq length)
+            case $open in ''|*[!0-9]*) echo "::error::cannot list the open PRs: $open"; exit 1;; esac
             if [ "$open" != 0 ]; then
               echo "Open PR for $GITHUB_REF_NAME: its run tests this commit."; run=false
             fi
@@ -40,6 +46,7 @@ jobs:
           echo "full=$full" >> "$GITHUB_OUTPUT"
 
   check:
+    name: ${{ github.event_name == 'push' && 'push check' || 'check' }}
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
@@ -95,6 +102,7 @@ jobs:
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
   deny:
+    name: ${{ github.event_name == 'push' && 'push deny' || 'deny' }}
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
