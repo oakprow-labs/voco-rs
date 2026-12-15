@@ -1,0 +1,8 @@
+{"v":1,"stage":"stt","turn_id":1,"seq":0,"kind":{"type":"speech_started"}}
+{"v":1,"stage":"stt","turn_id":1,"seq":1,"kind":{"type":"partial","text":"hello th","stable_prefix_len":5}}
+{"v":1,"stage":"stt","turn_id":1,"seq":2,"kind":{"type":"final","text":"hello there","start_ms":0,"end_ms":900}}
+{"v":1,"stage":"stt","turn_id":1,"seq":3,"kind":{"type":"speech_stopped"}}
+{"v":1,"stage":"mid","turn_id":1,"seq":0,"kind":{"type":"text_delta","text":"echo: hello there"}}
+{"v":1,"stage":"mid","turn_id":1,"seq":1,"kind":{"type":"done","input_tokens":0,"output_tokens":0}}
+{"v":1,"stage":"tts","turn_id":1,"seq":0,"kind":{"type":"audio","audio":{"id":0,"sample_rate":16000,"samples":272},"covers_text_range":[0,17]}}
+{"v":1,"stage":"tts","turn_id":1,"seq":1,"kind":{"type":"done"}}
