@@ -7,18 +7,35 @@ first, and where it came from. Remove an entry when a milestone takes it up.
 
 ## Turn handling
 
-### Timeout resume of an unconfirmed interruption
+### Gain ducking instead of pausing
 
-**Limit.** An interruption that is confirmed but followed by no words within a
-timeout should resume playback from the unplayed text (spec section 3.6, step
-5). M2 does not do it: it needs the chunker and the playback position.
+**Limit.** Speech over the agent pauses playback (M8); the spec also allows
+ducking, lowering the volume while the overlap is classified.
 
-**When it matters.** Once playback and false-interruption recovery exist.
+**When it matters.** When pauses on coughs and backchannels sound choppy in
+user tests.
 
-**Options.** Implement it with M7/M8, which bring playback position and the
-overlap classifier (recommended).
+**Options.** Add a gain to `PlaybackBuffer` and a duck action, and decide
+whether audio played while ducked counts as heard (recommended only after
+user tests); keep pausing (current).
 
-**Source.** [api-m2.md](api-m2.md), "Not in M2".
+**Source.** [api-m8.md](api-m8.md), "Duck"; spec section 3.6 step 1.
+
+### A short word whose transcript arrives after the speech stops
+
+**Limit.** A wordless sound shorter than `min_speech_ms` is noise as soon as
+the VAD reports the stop, and playback resumes. If the STT then delivers a
+short word for it ("stop"), `Conversation::overlap` ignores it, because the
+pause is over.
+
+**When it matters.** With an STT whose transcript lags the VAD stop by more
+than a few tens of milliseconds.
+
+**Options.** Wait a short grace time after the stop for words before calling
+a short sound noise (recommended, once STT lag is measured in M6/M9); treat a
+late transcript in `AgentSpeaking` as a new overlap; keep the current rule.
+
+**Source.** [api-m8.md](api-m8.md), "Rules".
 
 ## Voice activity detection
 

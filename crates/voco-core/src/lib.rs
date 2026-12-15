@@ -6,6 +6,7 @@ mod fakes;
 mod harness;
 mod history;
 mod latency;
+mod overlap;
 mod turns;
 mod types;
 
@@ -18,6 +19,7 @@ pub use latency::{
     Clock, LatencyReport, LatencyRow, LatencyTracer, ManualClock, Mark, MonotonicClock, RowSummary,
     TraceError, TurnTrace, percentile,
 };
+pub use overlap::{OverlapClass, OverlapClassifier, OverlapConfig, OverlapCounts, OverlapInput};
 pub use turns::{EventBus, TurnAction, TurnGate, TurnManager, TurnSignal, TurnState};
 pub use types::{
     AudioFrame, CancelTarget, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput,

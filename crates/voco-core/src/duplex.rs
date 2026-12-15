@@ -1,4 +1,7 @@
 use crate::history::{HeardTextTracker, History, HistoryEntry, PlayedUpTo};
+use crate::overlap::{
+    OverlapClass, OverlapClassifier, OverlapConfig, OverlapCounts, OverlapInput, OverlapTracker,
+};
 use crate::turns::{TurnAction, TurnGate, TurnManager, TurnSignal, TurnState};
 use crate::types::{CancelToken, Error, Event, MidInput, TtsOutput, TurnId};
 
@@ -7,6 +10,7 @@ use crate::types::{CancelToken, Error, Event, MidInput, TtsOutput, TurnId};
 pub struct ConversationStep {
     pub actions: Vec<TurnAction>,
     pub mid_input: Vec<MidInput>,
+    pub overlap: Option<OverlapClass>,
 }
 
 #[derive(Debug, Default)]
@@ -16,11 +20,51 @@ pub struct Conversation {
     tracker: HeardTextTracker,
     history: History,
     played: PlayedUpTo,
+    classifier: OverlapClassifier,
+    overlap: OverlapTracker,
+    counts: OverlapCounts,
 }
 
 impl Conversation {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_overlap_config(config: OverlapConfig) -> Self {
+        Self {
+            classifier: OverlapClassifier::new(config),
+            ..Self::default()
+        }
+    }
+
+    pub fn overlap_config(&self) -> &OverlapConfig {
+        self.classifier.config()
+    }
+
+    pub fn overlap_counts(&self) -> OverlapCounts {
+        self.counts
+    }
+
+    pub fn overlap(&mut self, at_ms: u64, input: OverlapInput) -> Result<ConversationStep, Error> {
+        if self.state() != TurnState::AgentPaused {
+            return Ok(ConversationStep::default());
+        }
+        self.overlap.observe(at_ms, input);
+        let Some(class) = self.overlap.classify(&self.classifier) else {
+            return Ok(ConversationStep::default());
+        };
+        let signal = match class {
+            OverlapClass::Interruption => TurnSignal::InterruptionConfirmed,
+            _ => TurnSignal::BackchannelOrNoise,
+        };
+        let mut step = self.handle(signal)?;
+        match class {
+            OverlapClass::Noise => self.counts.noise += 1,
+            OverlapClass::Backchannel => self.counts.backchannel += 1,
+            OverlapClass::Interruption => self.counts.interruption += 1,
+        }
+        step.overlap = Some(class);
+        Ok(step)
     }
 
     pub fn state(&self) -> TurnState {
@@ -45,7 +89,12 @@ impl Conversation {
 
     pub fn handle(&mut self, signal: TurnSignal) -> Result<ConversationStep, Error> {
         let heard = self.heard_text().to_owned();
+        let pausing =
+            signal == TurnSignal::SpeechStarted && self.state() == TurnState::AgentSpeaking;
         let actions = self.manager.handle(signal)?;
+        if pausing {
+            self.overlap = OverlapTracker::start(self.classifier.config().min_speech_ms());
+        }
         let mut mid_input = Vec::new();
         match signal {
             TurnSignal::AgentFinished => {
@@ -74,7 +123,11 @@ impl Conversation {
         if signal == TurnSignal::AgentFinished {
             self.reset_playback();
         }
-        Ok(ConversationStep { actions, mid_input })
+        Ok(ConversationStep {
+            actions,
+            mid_input,
+            overlap: None,
+        })
     }
 
     pub fn user_text(&mut self, text: &str) -> Result<(), Error> {
