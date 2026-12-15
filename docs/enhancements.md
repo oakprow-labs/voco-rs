@@ -472,38 +472,28 @@ without cancelling or dropping the stream.
 
 **Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
 
-### Out-of-process adapter: a `TtsInput::Cancel` waits behind a blocked write
+### Out-of-process adapter: TTS input read during a blocked write is queued without limit
 
-**Limit.** The writer reads the next input only after the previous write has
-finished. If the child stops reading stdin and the pipe is full, a
-`TtsInput::Cancel` that follows in the input stream is not seen until the
-write ends, so neither the cancel line nor the end of the run happens. A
-`CancelToken` is not affected: it cuts the write off at once.
+**Limit.** While a write to the child is in flight, an `AdapterTts` run keeps
+reading its input so that a `TtsInput::Cancel` behind the write is seen. Every
+other item read then goes into an unbounded queue, to be sent once the write
+finishes. A child that stops reading no longer slows the producer, so a fast
+producer grows memory without a bound until the child reads again, the run is
+cancelled or the stream is dropped. The reply timeout does not cover this: it
+starts only after a `flush` or the `end`.
 
-**When it matters.** For a TTS child that stops reading while the parent has
-more text queued than the pipe holds (64 KiB on Linux), and a caller that
-cancels through the input rather than the token.
+**When it matters.** For a TTS child that stalls while the caller keeps
+producing text faster than an LLM writes it, for a long time and without a
+flush. TTS input is text, so this takes far longer than with audio.
 
 **Options.**
 
-- Read the input while a write is in flight and treat a `TtsInput::Cancel`
-  like the token (recommended).
-- Document that callers should cancel through the token.
+- Cap the queue (by bytes) and stop reading ahead at the cap, so the producer
+  feels backpressure again (recommended). Its cost: a `TtsInput::Cancel`
+  behind a full queue waits for the write again, while the `CancelToken`
+  still cuts it off at once.
+- A separate cancel channel next to the input, so the writer never has to
+  read text to find a cancel. This changes how `Tts::run` takes a cancel, so
+  it touches the core trait.
 
-**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
-
-### No test pins a reply exactly at the adapter's timeout
-
-**Limit.** `voco-adapter` treats a reply that arrives exactly at
-`reply_timeout` as a timeout (`Instant::now() >= deadline` in `run.rs`), but
-no test tells `>=` from `>`: under tokio's paused clock the timeout timer wins
-the tie at the deadline either way.
-
-**When it matters.** Only if the check is later changed: the rule would then
-hold by scheduling order rather than by the code.
-
-**Options.** A unit test that calls the deadline check directly with an
-injected clock (recommended: small, pins the rule); accept the gap, since the
-timer already enforces it.
-
-**Source.** M9a part 1 (PR #37).
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; review of PR #41.

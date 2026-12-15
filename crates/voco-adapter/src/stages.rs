@@ -52,7 +52,13 @@ impl Stt for AdapterStt {
                 mark: Mark::Plain,
             })
             .boxed();
-        run::run(self.launcher.clone(), self.options.clone(), input, cancel)
+        run::run(
+            self.launcher.clone(),
+            self.options.clone(),
+            input,
+            false,
+            cancel,
+        )
     }
 }
 
@@ -111,6 +117,12 @@ impl Tts for AdapterTts {
         cancel: CancelToken,
     ) -> EventStream<TtsOutput> {
         let input = input.filter_map(|event| ready(tts_message(event))).boxed();
-        run::run(self.launcher.clone(), self.options.clone(), input, cancel)
+        run::run(
+            self.launcher.clone(),
+            self.options.clone(),
+            input,
+            true,
+            cancel,
+        )
     }
 }

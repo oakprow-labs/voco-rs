@@ -540,3 +540,90 @@ async fn a_cancel_during_a_blocked_write_kills_the_child_at_once() {
     assert!(cancelled.elapsed() < CANCEL_BOUND);
     pid.assert_reaped(Duration::from_secs(1)).await;
 }
+
+const MORE_THAN_A_PIPE: usize = 1 << 20;
+
+async fn blocked_tts_then_cancel(by_input: bool) {
+    let pid = PidFile::new(if by_input {
+        "blocked-tts-input"
+    } else {
+        "blocked-tts-token"
+    });
+    let tts = AdapterTts::start(
+        pid.command("tts", "stop_reading"),
+        options().exit_grace(Duration::from_secs(2)),
+    )
+    .await
+    .unwrap();
+    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+    let cancel = CancelToken::new();
+    let input = tts_text(&"x".repeat(MORE_THAN_A_PIPE), input_rx.boxed());
+    let mut events = tts.run(input, cancel.clone());
+    let first = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    assert!(matches!(first, Some(Ok(_))), "{first:?}");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let cancelled = Instant::now();
+    if by_input {
+        input_tx
+            .unbounded_send(Event::new(
+                TurnId(4),
+                1,
+                TtsInput::Cancel { turn_id: TurnId(4) },
+            ))
+            .unwrap();
+    } else {
+        cancel.cancel();
+    }
+    let rest = collect(events).await;
+    assert!(rest.is_empty(), "{rest:?}");
+    let ended = cancelled.elapsed();
+    assert!(
+        ended < CANCEL_BOUND,
+        "the run ended {ended:?} after the cancel"
+    );
+    pid.assert_reaped(Duration::from_secs(1)).await;
+}
+
+#[tokio::test]
+async fn a_cancel_input_during_a_blocked_write_ends_the_run_and_kills_the_child() {
+    blocked_tts_then_cancel(true).await;
+}
+
+#[tokio::test]
+async fn a_cancel_token_during_a_blocked_tts_write_ends_the_run_and_kills_the_child() {
+    blocked_tts_then_cancel(false).await;
+}
+
+#[tokio::test]
+async fn a_slow_reader_gets_all_queued_text_in_order() {
+    const DELTAS: u64 = 256;
+    const DELTA: usize = 1024;
+    let pid = PidFile::new("slow-reader");
+    let tts = AdapterTts::start(pid.command("tts", "slow_reader"), options())
+        .await
+        .unwrap();
+    let input = (0..DELTAS)
+        .map(|seq| {
+            let digit = char::from(b'0' + (seq % 10) as u8);
+            Event::new(
+                TurnId(4),
+                seq,
+                TtsInput::Text {
+                    delta: digit.to_string().repeat(DELTA),
+                },
+            )
+        })
+        .chain([Event::new(TurnId(4), DELTAS, TtsInput::Flush)])
+        .collect::<Vec<_>>();
+    let events = collect(tts.run(stream::iter(input).boxed(), CancelToken::new())).await;
+    let events: Vec<Event<TtsOutput>> = events.into_iter().map(Result::unwrap).collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    match &events[0].kind {
+        TtsOutput::Audio {
+            covers_text_range, ..
+        } => assert_eq!(*covers_text_range, 0..DELTAS as usize * DELTA),
+        other => panic!("expected audio, got {other:?}"),
+    }
+    assert_eq!(events[1].kind, TtsOutput::Done);
+    pid.assert_reaped(Duration::from_secs(1)).await;
+}
