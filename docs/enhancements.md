@@ -118,3 +118,22 @@ Taken up by M4b in [plan.md](plan.md); remove this entry when M4b lands.
 
 **Source.** [api-m4a.md](api-m4a.md), "hf-hub is blocked" and "The bundled
 manifest has no data yet"; M4a pull request.
+
+## Full duplex
+
+### Truncation is chunk level
+
+**Limit.** After an interruption the history keeps the text of the TTS chunks
+whose last sample has played; a chunk cut off part way is dropped whole, so
+the agent may have said a few words more than the history shows.
+
+**When it matters.** With long TTS chunks (a whole sentence per chunk) and
+Mids that rely on the exact last words heard.
+
+**Options.** Use word timestamps where a TTS engine reports them, splitting
+each chunk's `covers_text_range` per word before it reaches
+`HeardTextTracker` (recommended; open question 4 asks which engines do);
+keep chunks short in the chunker; interpolate characters across a chunk
+(rejected: a guess, and it can count a word the user never heard).
+
+**Source.** [api-m7.md](api-m7.md), "Heard rule"; spec section 3.6 step 4.
