@@ -1,12 +1,15 @@
 """Misbehaving adapter children for the voco-adapter tests.
 
 argv[1] is the role (stt or tts), argv[2] the fault. If VOCO_TEST_PID_FILE
-is set, the process writes its pid there first.
+is set, the process writes its pid there first. If VOCO_TEST_TRACE is set,
+the flood fault appends "sent <n>" after each frame it has written and
+"cancel <unix time>" when it reads a cancel.
 """
 
 import os
 import signal
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "samples"))
@@ -62,6 +65,49 @@ def read_slowly():
             events.emit(message["turn_id"], {"type": "done"})
 
 
+FLOOD_FRAMES = 1000
+FLOOD_SAMPLES = 2400
+
+
+def trace(line):
+    path = os.environ.get("VOCO_TEST_TRACE")
+    if path:
+        with open(path, "a") as handle:
+            handle.write(line + "\n")
+
+
+def flood_samples(index):
+    return [((index * 31 + i) % 1024) / 1024 - 0.5 for i in range(FLOOD_SAMPLES)]
+
+
+def watch_for_cancel():
+    while True:
+        message, _ = proto.receive()
+        if message is None:
+            os._exit(0)
+        if message["type"] == "cancel":
+            trace(f"cancel {time.time():.6f}")
+            os._exit(0)
+
+
+def flood():
+    """Once the first text arrives, write FLOOD_FRAMES audio frames as fast
+    as the pipe takes them, then done, while a helper thread reads stdin."""
+    message = wait_for("text")
+    if message is None:
+        return
+    threading.Thread(target=watch_for_cancel, daemon=True).start()
+    events = proto.Events("tts")
+    turn = message["turn_id"]
+    for index in range(FLOOD_FRAMES):
+        kind = {"type": "audio", "audio": None, "covers_text_range": [0, 1]}
+        events.emit(turn, kind, flood_samples(index), 48000)
+        trace(f"sent {index}")
+    events.emit(turn, {"type": "done"})
+    time.sleep(60)
+    os._exit(0)
+
+
 def main():
     pid_file = os.environ.get("VOCO_TEST_PID_FILE")
     if pid_file:
@@ -105,6 +151,9 @@ def main():
         return
     if FAULT == "slow_reader":
         read_slowly()
+        return
+    if FAULT == "flood":
+        flood()
         return
     if FAULT == "hang_after_end":
         wait_for("end")
