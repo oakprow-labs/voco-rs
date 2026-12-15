@@ -292,6 +292,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-testdata"
+version = "0.1.0"
+
+[[package]]
 name = "voco-vad"
 version = "0.1.0"
 dependencies = [
