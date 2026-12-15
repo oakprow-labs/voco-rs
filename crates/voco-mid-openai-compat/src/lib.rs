@@ -48,10 +48,8 @@ pub struct OpenAiCompatMid {
 
 impl OpenAiCompatMid {
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, Error> {
-        Ok(Self {
-            config,
-            client: run::client()?,
-        })
+        let client = run::client(&config.base_url)?;
+        Ok(Self { config, client })
     }
 
     pub fn config(&self) -> &OpenAiCompatConfig {

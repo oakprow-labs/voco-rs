@@ -65,10 +65,8 @@ pub struct AnthropicMid {
 
 impl AnthropicMid {
     pub fn new(config: AnthropicConfig) -> Result<Self, Error> {
-        Ok(Self {
-            config,
-            client: run::client()?,
-        })
+        let client = run::client(&config.base_url)?;
+        Ok(Self { config, client })
     }
 
     pub fn config(&self) -> &AnthropicConfig {

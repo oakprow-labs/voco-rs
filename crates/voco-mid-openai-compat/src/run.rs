@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::error::Error as StdError;
 use std::future::{Future, pending};
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::stream::BoxStream;
@@ -13,6 +14,8 @@ use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client as HyperClient;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
+use rustls::crypto::aws_lc_rs::default_provider;
+use rustls::{ClientConfig, RootCertStore};
 use voco_core::{
     CancelToken, Error, Event, EventStream, MidInput, MidOutput, TextKind, TurnId, Usage,
 };
@@ -26,13 +29,25 @@ pub(crate) type Client = HyperClient<HttpsConnector<HttpConnector>, Full<Bytes>>
 type Input = BoxStream<'static, Event<MidInput>>;
 type Build = Box<dyn FnOnce(String) -> Request + Send>;
 
-pub(crate) fn client() -> Result<Client, Error> {
-    let connector = HttpsConnectorBuilder::new()
-        .with_native_roots()
-        .map_err(|e| Error::Backend(format!("loading root certificates: {e}")))?
-        .https_or_http()
-        .enable_http1()
-        .build();
+pub(crate) fn client(base_url: &str) -> Result<Client, Error> {
+    let builder = HttpsConnectorBuilder::new();
+    let builder = if base_url
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("http://")
+    {
+        let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| Error::Backend(format!("building TLS configuration: {e}")))?
+            .with_root_certificates(RootCertStore::empty())
+            .with_no_client_auth();
+        builder.with_tls_config(config)
+    } else {
+        builder
+            .with_native_roots()
+            .map_err(|e| Error::Backend(format!("loading root certificates: {e}")))?
+    };
+    let connector = builder.https_or_http().enable_http1().build();
     Ok(HyperClient::builder(TokioExecutor::new()).build(connector))
 }
 
