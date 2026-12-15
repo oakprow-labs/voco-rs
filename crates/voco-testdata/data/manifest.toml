@@ -383,3 +383,233 @@ segment = [
     { label = "speech", start_ms = 832994, end_ms = 833811 },
     { label = "speech", start_ms = 850432, end_ms = 851848 },
 ]
+
+# LibriSpeech, LJSpeech and MUSAN files come from third-party Hugging Face
+# repositories at pinned commits. Each pinned file was checked once, byte for
+# byte, against the matching member of its upstream archive, so the upstream
+# licence governs (see docs/decisions for the M4b part 3 pull request).
+[[dataset]]
+id = "librispeech"
+name = "LibriSpeech ASR corpus, test-clean"
+license = "CC-BY-4.0"
+license_url = "https://www.openslr.org/12/"
+source_url = "https://www.openslr.org/12/"
+repo = "JinchuanTian/librispeech-test-clean-plain-tts"
+revision = "4ce3c2c3808c492a9b0761f7cd704b74e7c494f7"
+attribution = "LibriSpeech ASR corpus by Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur, CC BY 4.0 (https://www.openslr.org/12/). Files served by the Hugging Face repository JinchuanTian/librispeech-test-clean-plain-tts and checked byte for byte against test-clean.tar.gz from OpenSLR."
+
+[[dataset.clip]]
+id = "ls-1089-134686-0000"
+path = "audio/1089/134686/1089-134686-0000.flac"
+sha256 = "30885601173f96b0d8ddd020dc959b055c6c1582b85a33e3fcab8c4b08ed94c2"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-1284-1180-0000"
+path = "audio/1284/1180/1284-1180-0000.flac"
+sha256 = "1b76cef86ab0f918aac7f576be7398f29bfa968e6c78bdf024c335faedd378f1"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-2094-142345-0000"
+path = "audio/2094/142345/2094-142345-0000.flac"
+sha256 = "557af1a29773cd4d78e62aa9e1ad55e2e46db5cde88b7a84c4692427df765279"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-2830-3979-0000"
+path = "audio/2830/3979/2830-3979-0000.flac"
+sha256 = "b21719bb12120d2ec798c65e4b251c3dca7a002d2c5fda59859524b171fa9d5c"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-3729-6852-0000"
+path = "audio/3729/6852/3729-6852-0000.flac"
+sha256 = "3fa96f8e0276d79ec027bb1595215a8bbeb488cefcc1702ff798e91ec8504403"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-4970-29093-0000"
+path = "audio/4970/29093/4970-29093-0000.flac"
+sha256 = "3363aa2d8feb8e22bc904cc55da031b8f61b6f443c37f942955e688ff7c8b40c"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-5639-40744-0000"
+path = "audio/5639/40744/5639-40744-0000.flac"
+sha256 = "5f25c4ad283ffb96549c83498dd4255ec20fd1470c7e4041d5c5b3ac86e62606"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-6829-68769-0000"
+path = "audio/6829/68769/6829-68769-0000.flac"
+sha256 = "2f5d7ee4899ac1ba7bd170757a30b3679aad182830b0900d27967761e6f60826"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-7176-88083-0000"
+path = "audio/7176/88083/7176-88083-0000.flac"
+sha256 = "bf4b56c5f7dc90dd70d7b7322155286d8c092010f9891269601f899c95f1b73b"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-8455-210777-0000"
+path = "audio/8455/210777/8455-210777-0000.flac"
+sha256 = "7c018f36736c01becb5371dbcf0f41d3394d651a62c4121e60914a5312e04eb0"
+sample_rate = 16000
+
+[[dataset]]
+id = "ljspeech"
+name = "The LJ Speech Dataset 1.1"
+license = "LicenseRef-PublicDomain"
+license_url = "https://keithito.com/LJ-Speech-Dataset/"
+source_url = "https://keithito.com/LJ-Speech-Dataset/"
+repo = "flexthink/ljspeech"
+revision = "7367bcc33648be329bbef057cc97d0b83cadee11"
+attribution = "The LJ Speech Dataset by Keith Ito and Linda Johnson, public domain (https://keithito.com/LJ-Speech-Dataset/). Files served by the Hugging Face repository flexthink/ljspeech and checked byte for byte against LJSpeech-1.1.tar.bz2."
+
+[[dataset.clip]]
+id = "lj-lj001-0001"
+path = "wavs/LJ001-0001.wav"
+sha256 = "4d2bd83ff0f7fe33491b03193abdf623f1b4cc2d8103972b33638d3607d86dc5"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj005-0192"
+path = "wavs/LJ005-0192.wav"
+sha256 = "8b834486dbc689552f7b0f22037cae4f5bf56b770aaf48cc99072339b1c1b499"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj010-0030"
+path = "wavs/LJ010-0030.wav"
+sha256 = "dc4bdfcc13306d5c5ace873203b09981e8219b936fcc61b82130c163606698e0"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj014-0167"
+path = "wavs/LJ014-0167.wav"
+sha256 = "ec2bd16b29a16a9c97d41842138633668b30181b181d52056af520f053f954a2"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj018-0104"
+path = "wavs/LJ018-0104.wav"
+sha256 = "4c70f934df3909aa2c83f9324b3bdf819cf1647675d3b1d2a0b65610def3c751"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj023-0097"
+path = "wavs/LJ023-0097.wav"
+sha256 = "b86c12e3c3ee24210cd774bae9b3fbb15b992eea55522d612048f38609815abc"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj029-0084"
+path = "wavs/LJ029-0084.wav"
+sha256 = "84ea3df8c9f0ae867a3ba2adc164270147872f9f0023d60710073258bd7cc292"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj034-0205"
+path = "wavs/LJ034-0205.wav"
+sha256 = "98bd750c6096a8f8ed6fef4d96056b95b13c69b29d3a66df2247e65f29a9fa1d"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj040-0047"
+path = "wavs/LJ040-0047.wav"
+sha256 = "35fdd83578bcebfd5a50d974b9741cd1227254fb774cf7b51c8a759aef84bd27"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj045-0240"
+path = "wavs/LJ045-0240.wav"
+sha256 = "c930ebf4432770721046d26f9e446fb4c957897573da27048e7dc2ebda693e1f"
+sample_rate = 22050
+
+# MUSAN noise/free-sound, per-file licence: MUSAN's noise/free-sound/LICENSE
+# (byte for byte the same in musan.tar.gz from https://www.openslr.org/17/ and in
+# the mirror) says "All selected recordings were marked as in the Public Domain
+# on Free Sound (url: https://www.freesound.org/)". It covers every file below;
+# MUSAN lists no per-file source URL for this folder. The sound-bible folder,
+# whose files carry mixed licences, is not used.
+[[dataset]]
+id = "musan"
+name = "MUSAN, noise/free-sound"
+license = "CC-BY-4.0"
+license_url = "https://www.openslr.org/17/"
+source_url = "https://www.openslr.org/17/"
+repo = "0x3/musan-noise"
+revision = "5a3a0ec8b8c531cb9002523809706b6386aa505f"
+attribution = "MUSAN: A Music, Speech, and Noise Corpus by David Snyder, Guoguo Chen and Daniel Povey, CC BY 4.0 (https://www.openslr.org/17/); the noise/free-sound recordings are marked public domain on Freesound (MUSAN's noise/free-sound/LICENSE). Files served by the Hugging Face repository 0x3/musan-noise and checked byte for byte against musan.tar.gz from OpenSLR."
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0000"
+path = "noise/free-sound/noise-free-sound-0000.wav"
+sha256 = "38624671753649af38f97b5872463017badcb3e29411787a95f6f2beb9edbfec"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 17658 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0085"
+path = "noise/free-sound/noise-free-sound-0085.wav"
+sha256 = "ca4dab50bb37fc571c5e3f9ea4213c372c963a96562fc556fde2158b62052c88"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 4671 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0170"
+path = "noise/free-sound/noise-free-sound-0170.wav"
+sha256 = "069b70fecee689f50ca6486d2b4564529cae3f1f229b89085b94cd5f63f96c46"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 5290 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0232"
+path = "noise/free-sound/noise-free-sound-0232.wav"
+sha256 = "be147d201bc97d3456ada4b08806ca6aa6b133fedb80d1b96f7e3aca2083a764"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 44289 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0255"
+path = "noise/free-sound/noise-free-sound-0255.wav"
+sha256 = "ccaa2d79f67a811eda59d4fc1c0cd38f28593a7ffba959a0f9da51c86e81f584"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 5537 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0340"
+path = "noise/free-sound/noise-free-sound-0340.wav"
+sha256 = "9a6a40e0222efc339956b997ba260cf23c9046a71bce17322af2319e58d811c6"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 33672 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0425"
+path = "noise/free-sound/noise-free-sound-0425.wav"
+sha256 = "e68154fba7bdf44cfa74f90909aa333f018314957ba8bc9e2124961ec1e4cbb2"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 1410 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0510"
+path = "noise/free-sound/noise-free-sound-0510.wav"
+sha256 = "d6a851ba6ff60020f16d54737b372e133c936703e0eaaf1b74ecd694b7adc2b6"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 19845 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0595"
+path = "noise/free-sound/noise-free-sound-0595.wav"
+sha256 = "55f5ef35eded44c134b79c7d077828f46823433f0d503a68ede9ec4acd88365c"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 26898 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0680"
+path = "noise/free-sound/noise-free-sound-0680.wav"
+sha256 = "b72177b7c43e564ba2df9c96de686a5ff0e267abf5e53f79b34116b0554db20d"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 14568 }]
