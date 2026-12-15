@@ -180,18 +180,31 @@ manual command only.
 
 **Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
 
-### Retry-After and stalled downloads
+### Stalled downloads
 
-**Limit.** `HttpFetcher` retries with its own doubling delay and ignores a
-`Retry-After` header; a transfer that stalls is cut only by the per-attempt
-timeout. Edinburgh's AMI server answered 503 to most requests on 2026-12-15.
+**Limit.** A transfer that stalls is cut only by `HttpFetcher`'s per-attempt
+timeout (60 s by default), however long the body has already been flowing.
 
-**When it matters.** If a host asks for a longer wait, or stalls often.
+**When it matters.** If a host stalls often in the middle of a large clip.
 
-**Options.** Honour `Retry-After` up to a cap (recommended); an idle timeout
-that resets on every received frame.
+**Options.** An idle timeout that resets on every received frame
+(recommended); a lower per-attempt timeout.
 
-**Source.** M4b part 1 (#26).
+**Source.** M4b part 1 (#26); narrowed when the Retry-After follow-up took up
+the other half.
+
+### Retry-After as an HTTP date
+
+**Limit.** `HttpFetcher` honours `Retry-After` on a 429 or 503 only in its
+delay-seconds form; an HTTP-date value falls back to the doubling delay.
+
+**When it matters.** If a host we fetch from sends dates rather than seconds.
+
+**Options.** Parse the IMF-fixdate form ourselves, about thirty lines, and
+measure the wait against the system clock (recommended); add a date crate
+such as `httpdate`.
+
+**Source.** The Retry-After follow-up to M4b part 1.
 
 ## Latency benchmark: no hardware label, text Mids only
 
