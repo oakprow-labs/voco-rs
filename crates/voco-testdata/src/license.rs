@@ -7,7 +7,17 @@ pub struct LicenseAllowList {
 
 impl Default for LicenseAllowList {
     fn default() -> Self {
-        Self::new(Vec::<String>::new())
+        Self::new([
+            "CC-BY-4.0",
+            "CC0-1.0",
+            "Apache-2.0",
+            "MIT",
+            "BSD-2-Clause",
+            "BSD-3-Clause",
+            "ISC",
+            "Zlib",
+            "LicenseRef-PublicDomain",
+        ])
     }
 }
 
@@ -22,12 +32,20 @@ impl LicenseAllowList {
         }
     }
 
-    pub fn allows(&self, _license: &str) -> bool {
-        false
+    pub fn allows(&self, license: &str) -> bool {
+        self.allowed
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(license))
     }
 
     pub fn check(&self, dataset: &str, license: &str) -> Result<(), Error> {
-        let _ = (dataset, license);
-        Err(Error::NotImplemented)
+        if self.allows(license) {
+            Ok(())
+        } else {
+            Err(Error::LicenseNotAllowed {
+                dataset: dataset.into(),
+                license: license.into(),
+            })
+        }
     }
 }
