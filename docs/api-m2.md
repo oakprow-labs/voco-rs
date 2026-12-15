@@ -41,3 +41,7 @@ Any other pair is `Error::InvalidTransition`. The manager applies each `Cancel` 
 New dev-dependency only: `proptest` 1.12.0, MIT OR Apache-2.0, https://crates.io/crates/proptest (checked on crates.io 2026-12-15; rust-version 1.88). Used with `default-features = false, features = ["std"]`. Nothing new in `[dependencies]`.
 
 `current_turn()` is `None` while `Listening`, including after `AgentFinished`, and the turn's id in every other state. Rejected: keeping the finished turn's id, which would read as a live turn. Revisit if the engine needs the finished turn's id.
+
+Seq is monotonic per turn within one stream: each stage numbers its own output from 0, as in M1. So a `TurnGate` (and `TurnManager::admit`) filters one stream; STT, Mid and TTS output each need their own gate. Rejected: one gate over all streams, which would drop a later stage's events as stale; and restamping every event on a shared bus, which needs the engine (M3 onwards).
+
+Not in M2: the timeout resume of section 3.6 step 5 (an interruption confirmed but no words within a timeout resumes from the unplayed text). It needs the chunker and playback position, so it comes with M7/M8.
