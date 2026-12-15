@@ -119,3 +119,46 @@ fn render_keeps_going_while_the_control_side_hammers_the_buffer() -> Result<(), 
     assert_eq!(completed, RENDERS);
     Ok(())
 }
+
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn len_and_free_stay_within_capacity_while_both_ends_move() -> Result<(), AudioError> {
+    const CAPACITY: usize = 4;
+    const RUN: Duration = Duration::from_secs(3);
+    let buffer = PlaybackBuffer::new(CAPACITY)?;
+    let stop = AtomicBool::new(false);
+    let worst = thread::scope(|s| {
+        s.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                buffer.push(&[1.0]);
+            }
+        });
+        s.spawn(|| {
+            let mut out = [0.0f32; 1];
+            while !stop.load(Ordering::Relaxed) {
+                buffer.render(&mut out);
+            }
+        });
+        let _stop = StopOnDrop(&stop);
+        let started = Instant::now();
+        let mut worst = 0;
+        while started.elapsed() < RUN {
+            let len = buffer.len();
+            worst = worst.max(len);
+            if len > CAPACITY {
+                break;
+            }
+            let _ = buffer.free();
+        }
+        worst
+    });
+    assert!(worst <= CAPACITY, "len read {worst} > capacity {CAPACITY}");
+    Ok(())
+}
