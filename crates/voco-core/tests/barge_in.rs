@@ -14,20 +14,20 @@ fn audio(turn: u64, seq: u64, frames: usize, range: TextRange) -> Event<TtsOutpu
     )
 }
 
-fn speaking(user: &str, agent: &str) -> Conversation {
+fn speaking_or_error(user: &str, agent: &str) -> Result<Conversation, Error> {
     let mut conversation = Conversation::new();
-    conversation.handle(TurnSignal::SpeechStarted).unwrap();
-    conversation.user_text(user).unwrap();
-    conversation.handle(TurnSignal::EndOfTurn).unwrap();
-    conversation.agent_text(agent).unwrap();
-    conversation
+    conversation.handle(TurnSignal::SpeechStarted)?;
+    conversation.user_text(user)?;
+    conversation.handle(TurnSignal::EndOfTurn)?;
+    conversation.agent_text(agent)?;
+    Ok(conversation)
 }
 
-fn hello_world() -> Conversation {
-    let mut conversation = speaking("hi", "hello world");
-    assert!(conversation.agent_audio(&audio(0, 0, 100, 0..6)).unwrap());
-    assert!(conversation.agent_audio(&audio(0, 1, 100, 6..11)).unwrap());
-    conversation
+fn hello_world_or_error() -> Result<Conversation, Error> {
+    let mut conversation = speaking_or_error("hi", "hello world")?;
+    assert!(conversation.agent_audio(&audio(0, 0, 100, 0..6))?);
+    assert!(conversation.agent_audio(&audio(0, 1, 100, 6..11))?);
+    Ok(conversation)
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn an_illegal_signal_is_refused_and_changes_nothing() {
 
 #[test]
 fn a_finished_turn_keeps_the_whole_agent_text() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     conversation.played_up_to(PlayedUpTo(50));
     let step = conversation.handle(TurnSignal::AgentFinished).unwrap();
     assert_eq!(step, ConversationStep::default());
@@ -74,7 +74,7 @@ fn a_finished_turn_keeps_the_whole_agent_text() {
 
 #[test]
 fn speech_over_the_agent_pauses_and_records_nothing_yet() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     let step = conversation.handle(TurnSignal::SpeechStarted).unwrap();
     assert_eq!(step.actions, [TurnAction::PausePlayback]);
     assert_eq!(conversation.state(), TurnState::AgentPaused);
@@ -83,7 +83,7 @@ fn speech_over_the_agent_pauses_and_records_nothing_yet() {
 
 #[test]
 fn an_interruption_keeps_only_the_played_text() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     conversation.played_up_to(PlayedUpTo(150));
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     let step = conversation
@@ -116,7 +116,7 @@ fn an_interruption_keeps_only_the_played_text() {
 
 #[test]
 fn an_interruption_without_pause_also_truncates() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     conversation.played_up_to(PlayedUpTo(200));
     let step = conversation
         .handle(TurnSignal::InterruptionConfirmed)
@@ -135,7 +135,7 @@ fn an_interruption_without_pause_also_truncates() {
 
 #[test]
 fn an_interruption_before_any_audio_played_adds_no_agent_entry() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     let step = conversation
         .handle(TurnSignal::InterruptionConfirmed)
         .unwrap();
@@ -150,7 +150,7 @@ fn an_interruption_before_any_audio_played_adds_no_agent_entry() {
 
 #[test]
 fn the_latest_played_position_is_used() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     conversation.played_up_to(PlayedUpTo(99));
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     conversation.handle(TurnSignal::BackchannelOrNoise).unwrap();
@@ -168,7 +168,7 @@ fn the_latest_played_position_is_used() {
 
 #[test]
 fn a_lower_played_position_does_not_move_back() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     conversation.played_up_to(PlayedUpTo(100));
     conversation.played_up_to(PlayedUpTo(99));
     assert_eq!(conversation.heard_text(), "hello ");
@@ -176,7 +176,7 @@ fn a_lower_played_position_does_not_move_back() {
 
 #[test]
 fn late_audio_of_the_cancelled_turn_is_not_played() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     conversation
         .handle(TurnSignal::InterruptionConfirmed)
         .unwrap();
@@ -193,7 +193,7 @@ fn late_audio_of_the_cancelled_turn_is_not_played() {
 
 #[test]
 fn audio_of_another_turn_is_not_played() {
-    let mut conversation = speaking("hi", "hello");
+    let mut conversation = speaking_or_error("hi", "hello").unwrap();
     assert!(!conversation.agent_audio(&audio(5, 0, 10, 0..5)).unwrap());
     conversation.played_up_to(PlayedUpTo(10));
     assert_eq!(conversation.heard_text(), "");
@@ -201,7 +201,7 @@ fn audio_of_another_turn_is_not_played() {
 
 #[test]
 fn duplicate_and_reordered_audio_is_not_played() {
-    let mut conversation = speaking("hi", "hello");
+    let mut conversation = speaking_or_error("hi", "hello").unwrap();
     assert!(conversation.agent_audio(&audio(0, 1, 10, 0..2)).unwrap());
     assert!(!conversation.agent_audio(&audio(0, 1, 10, 2..4)).unwrap());
     assert!(!conversation.agent_audio(&audio(0, 0, 10, 2..4)).unwrap());
@@ -212,14 +212,14 @@ fn duplicate_and_reordered_audio_is_not_played() {
 
 #[test]
 fn tts_done_is_admitted_but_not_played() {
-    let mut conversation = speaking("hi", "hello");
+    let mut conversation = speaking_or_error("hi", "hello").unwrap();
     let done = Event::new(TurnId(0), 0, TtsOutput::Done);
     assert!(!conversation.agent_audio(&done).unwrap());
 }
 
 #[test]
 fn agent_audio_while_paused_is_still_recorded() {
-    let mut conversation = speaking("hi", "hello world");
+    let mut conversation = speaking_or_error("hi", "hello world").unwrap();
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     assert!(conversation.agent_audio(&audio(0, 0, 10, 0..5)).unwrap());
     conversation.played_up_to(PlayedUpTo(10));
@@ -228,7 +228,7 @@ fn agent_audio_while_paused_is_still_recorded() {
 
 #[test]
 fn a_bad_text_range_from_tts_is_an_error() {
-    let mut conversation = speaking("hi", "hello");
+    let mut conversation = speaking_or_error("hi", "hello").unwrap();
     assert!(matches!(
         conversation.agent_audio(&audio(0, 0, 10, 0..6)),
         Err(Error::Backend(_))
@@ -281,14 +281,14 @@ fn agent_audio_outside_the_agents_turn_is_not_played() {
 
 #[test]
 fn a_finished_turn_with_no_agent_text_adds_no_agent_entry() {
-    let mut conversation = speaking("hi", "");
+    let mut conversation = speaking_or_error("hi", "").unwrap();
     conversation.handle(TurnSignal::AgentFinished).unwrap();
     assert_eq!(conversation.history().entries(), [HistoryEntry::user("hi")]);
 }
 
 #[test]
 fn the_next_turn_starts_with_a_fresh_tracker() {
-    let mut conversation = hello_world();
+    let mut conversation = hello_world_or_error().unwrap();
     conversation.played_up_to(PlayedUpTo(200));
     conversation.handle(TurnSignal::AgentFinished).unwrap();
     assert_eq!(conversation.heard_text(), "");

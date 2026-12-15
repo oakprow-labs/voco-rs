@@ -2,13 +2,13 @@ use voco_core::{Error, HeardTextTracker, PlayedUpTo};
 
 const TEXT: &str = "one two three";
 
-fn tracker() -> HeardTextTracker {
+fn tracker() -> Result<HeardTextTracker, Error> {
     let mut tracker = HeardTextTracker::new();
     tracker.push_text(TEXT);
-    tracker.push_audio(100, 0..4).unwrap();
-    tracker.push_audio(50, 4..8).unwrap();
-    tracker.push_audio(200, 8..13).unwrap();
-    tracker
+    tracker.push_audio(100, 0..4)?;
+    tracker.push_audio(50, 4..8)?;
+    tracker.push_audio(200, 8..13)?;
+    Ok(tracker)
 }
 
 #[test]
@@ -22,19 +22,19 @@ fn a_new_tracker_has_heard_nothing() {
 
 #[test]
 fn text_and_queued_frames_accumulate() {
-    let tracker = tracker();
+    let tracker = tracker().unwrap();
     assert_eq!(tracker.text(), TEXT);
     assert_eq!(tracker.queued_frames(), 350);
 }
 
 #[test]
 fn nothing_is_heard_at_sample_zero() {
-    assert_eq!(tracker().heard_text(PlayedUpTo(0)), "");
+    assert_eq!(tracker().unwrap().heard_text(PlayedUpTo(0)), "");
 }
 
 #[test]
 fn a_chunk_is_heard_only_once_its_last_sample_has_played() {
-    let tracker = tracker();
+    let tracker = tracker().unwrap();
     assert_eq!(tracker.heard_text(PlayedUpTo(99)), "");
     assert_eq!(tracker.heard_text(PlayedUpTo(100)), "one ");
     assert_eq!(tracker.heard_text(PlayedUpTo(101)), "one ");
@@ -42,7 +42,7 @@ fn a_chunk_is_heard_only_once_its_last_sample_has_played() {
 
 #[test]
 fn later_chunk_boundaries_follow_the_same_rule() {
-    let tracker = tracker();
+    let tracker = tracker().unwrap();
     assert_eq!(tracker.heard_text(PlayedUpTo(149)), "one ");
     assert_eq!(tracker.heard_text(PlayedUpTo(150)), "one two ");
     assert_eq!(tracker.heard_text(PlayedUpTo(151)), "one two ");
@@ -52,14 +52,14 @@ fn later_chunk_boundaries_follow_the_same_rule() {
 
 #[test]
 fn playing_past_the_last_sample_hears_everything() {
-    let tracker = tracker();
+    let tracker = tracker().unwrap();
     assert_eq!(tracker.heard_text(PlayedUpTo(351)), TEXT);
     assert_eq!(tracker.heard_text(PlayedUpTo(u64::MAX)), TEXT);
 }
 
 #[test]
 fn text_without_audio_is_not_heard() {
-    let mut tracker = tracker();
+    let mut tracker = tracker().unwrap();
     tracker.push_text(" four");
     assert_eq!(tracker.text(), "one two three four");
     assert_eq!(tracker.heard_text(PlayedUpTo(u64::MAX)), TEXT);
@@ -137,7 +137,7 @@ fn a_range_ending_before_an_earlier_one_is_refused() {
 
 #[test]
 fn clear_forgets_text_and_audio() {
-    let mut tracker = tracker();
+    let mut tracker = tracker().unwrap();
     tracker.clear();
     assert_eq!(tracker.text(), "");
     assert_eq!(tracker.queued_frames(), 0);
