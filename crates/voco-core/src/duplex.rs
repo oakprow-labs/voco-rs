@@ -65,6 +65,12 @@ impl Conversation {
             .map_or_else(SpeculationStats::default, Speculator::stats)
     }
 
+    pub(crate) fn abandon_speculation(&mut self) {
+        if let Some(speculator) = self.speculator.as_mut() {
+            speculator.abandon();
+        }
+    }
+
     pub fn stt_event(&mut self, at: Duration, event: &SttEvent) -> Result<ConversationStep, Error> {
         let mut step = ConversationStep::default();
         if self.state() == TurnState::Listening && *event == SttEvent::SpeechStarted {

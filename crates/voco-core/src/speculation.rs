@@ -366,6 +366,11 @@ impl Speculator {
             && paused
     }
 
+    pub(crate) fn abandon(&mut self) {
+        self.discard(&mut Vec::new());
+        self.turn = TurnProgress::default();
+    }
+
     fn discard(&mut self, actions: &mut Vec<SpeculationAction>) {
         self.turn.pending = None;
         if let Some(flight) = self.flight.take() {

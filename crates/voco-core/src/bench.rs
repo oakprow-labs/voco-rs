@@ -296,6 +296,13 @@ impl SpeculativeTurn<'_, '_> {
         Ok(())
     }
 
+    fn abandon(mut self) -> Result<(String, SpeculationStats), Error> {
+        self.conversation.abandon_speculation();
+        let stats = self.conversation.speculation_stats();
+        self.record()?;
+        Ok((String::new(), stats))
+    }
+
     fn record(self) -> Result<(), Error> {
         let mut marks = self.marks;
         marks.sort_by_key(|(at, _)| *at);
@@ -339,8 +346,7 @@ async fn replay_speculative(
         replay.apply(start, step, mid).await?;
     }
     if !stopped {
-        let stats = replay.conversation.speculation_stats();
-        return Ok((String::new(), stats));
+        return replay.abandon();
     }
     replay.marks.push((start, Mark::SpeechEnd));
     if config.min_silence <= delays.endpointing {
@@ -351,9 +357,7 @@ async fn replay_speculative(
     let endpoint = start + delays.endpointing;
     replay.marks.push((endpoint, Mark::EndpointDecision));
     if finals.is_empty() {
-        let stats = replay.conversation.speculation_stats();
-        replay.record()?;
-        return Ok((String::new(), stats));
+        return replay.abandon();
     }
     let final_at = endpoint + delays.stt_final;
     replay.marks.push((final_at, Mark::SttFinal));
