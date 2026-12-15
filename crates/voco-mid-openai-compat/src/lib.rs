@@ -18,6 +18,7 @@ pub struct OpenAiCompatConfig {
     pub model: String,
     pub api_key: Option<String>,
     pub system: Option<String>,
+    pub can_speculate: bool,
 }
 
 impl OpenAiCompatConfig {
@@ -27,6 +28,7 @@ impl OpenAiCompatConfig {
             model: model.into(),
             api_key: None,
             system: None,
+            can_speculate: false,
         }
     }
 
@@ -37,6 +39,11 @@ impl OpenAiCompatConfig {
 
     pub fn system(mut self, system: impl Into<String>) -> Self {
         self.system = Some(system.into());
+        self
+    }
+
+    pub fn can_speculate(mut self, value: bool) -> Self {
+        self.can_speculate = value;
         self
     }
 }
@@ -59,7 +66,10 @@ impl OpenAiCompatMid {
 
 impl Mid for OpenAiCompatMid {
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default().takes_text(true).emits_text(true)
+        Capabilities::default()
+            .takes_text(true)
+            .emits_text(true)
+            .can_speculate(self.config.can_speculate)
     }
 
     fn run(
@@ -72,6 +82,7 @@ impl Mid for OpenAiCompatMid {
             self.client.clone(),
             input,
             cancel,
+            self.config.can_speculate,
             move |text| build_request(&config, text),
             Chunks::default(),
         )

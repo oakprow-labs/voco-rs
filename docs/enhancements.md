@@ -265,23 +265,48 @@ speculation text-only.
 
 ### The Mid crates do not answer speculative partials
 
-**Limit.** `voco-mid-anthropic` and `voco-mid-openai-compat` make no request
-for a `Partial` and do not declare `can_speculate`, so speculation runs only
-with Mids that do (today `ScriptedMid`). They send no history or tools, so the
-prefix-cache-friendly order of section 3.4 item 7 has nothing to order yet.
+**Limit.** `voco-mid-anthropic` makes no request for a `Partial` and does not
+declare `can_speculate`, so with it speculation does not run.
+`voco-mid-openai-compat` answers `UserText{speculative: true}` when its config
+sets `can_speculate(true)` (off by default). Neither crate sends history or
+tools, so the prefix-cache-friendly order of section 3.4 item 7 has nothing to
+order yet.
 
-**When it matters.** For speculation with a hosted or local LLM, and for the
-M9 run with speculation.
+**When it matters.** For speculation with Anthropic models, and for the M9 run
+with speculation on them.
 
-**Options.** Make both crates answer `UserText{speculative: true}` and declare
-`can_speculate`, and when they take history and tools, build each request as
-tools, system, history, then the user text, with the cache breakpoint before
-the user text (recommended); keep speculation to in-process Mids.
+**Options.** Make `voco-mid-anthropic` answer `UserText{speculative: true}`
+behind the same opt-in `can_speculate` setter as `voco-mid-openai-compat`, and
+when either crate takes history and tools, build each request as tools,
+system, history, then the user text, with the cache breakpoint before the user
+text (recommended); keep speculation to in-process Mids and the
+OpenAI-compatible crate.
 
-**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt"; M8b
-pull request. Checked again in M8b part 2: both crates still send only
-`[system?, user]`, so the order is left for the change that gives them history
-and tools.
+**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt" and
+"Mid crates"; M8b pull request; the OpenAI-compatible follow-up pull request.
+Checked again in M8b part 2: both crates still send only `[system?, user]`, so
+the order is left for the change that gives them history and tools.
+
+### The Anthropic Mid emits buffered output after a cancel
+
+**Limit.** `voco-mid-anthropic` parses every SSE event in a network frame
+before it emits the first, and checks for a cancel only while it waits on the
+network. After its `CancelToken` fires, or a `Cancel` arrives on its input, the
+run still emits the deltas, and possibly the `Done`, already read from that
+frame. `voco-mid-openai-compat` had the same limit and fixed it in PR #40.
+
+**When it matters.** When a provider or proxy packs several events into one
+frame and the caller cancels between them, for example a barge-in or a
+speculation discard: up to a frame of text from a cancelled run reaches the
+caller, which then has to drop it itself.
+
+**Options.** Check the token, and a `Cancel` waiting on the input, at the top
+of the run's `next()` before emitting buffered output, as the
+OpenAI-compatible crate now does (recommended, with the same one-frame tests);
+share one run loop between the two Mid crates, which would need a crate or
+module both depend on; leave it to callers to ignore output after they cancel.
+
+**Source.** PR #40 review; `crates/voco-mid-anthropic/src/run.rs`, `next()`.
 
 ### Matching ignores sentence punctuation, including a question mark
 

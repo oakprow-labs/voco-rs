@@ -1,5 +1,7 @@
 #![allow(dead_code, clippy::expect_used)]
 
+pub mod spec;
+
 use std::time::Duration;
 
 use futures::StreamExt;
