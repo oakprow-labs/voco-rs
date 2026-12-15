@@ -81,7 +81,8 @@ fn a_chunk_of_zero_frames_is_heard_with_the_audio_before_it() {
     tracker.push_text("ab");
     tracker.push_audio(0, 0..1).unwrap();
     tracker.push_audio(10, 1..2).unwrap();
-    assert_eq!(tracker.heard_text(PlayedUpTo(0)), "a");
+    assert_eq!(tracker.heard_text(PlayedUpTo(0)), "");
+    assert_eq!(tracker.heard_text(PlayedUpTo(1)), "a");
     assert_eq!(tracker.heard_text(PlayedUpTo(9)), "a");
     assert_eq!(tracker.heard_text(PlayedUpTo(10)), "ab");
 }
@@ -142,4 +143,17 @@ fn clear_forgets_text_and_audio() {
     assert_eq!(tracker.text(), "");
     assert_eq!(tracker.queued_frames(), 0);
     assert_eq!(tracker.heard_text(PlayedUpTo(u64::MAX)), "");
+}
+
+#[test]
+fn a_chunk_of_zero_frames_after_audio_is_heard_with_that_audio() {
+    let mut tracker = HeardTextTracker::new();
+    tracker.push_text("abc");
+    tracker.push_audio(10, 0..1).unwrap();
+    tracker.push_audio(0, 1..2).unwrap();
+    tracker.push_audio(10, 2..3).unwrap();
+    assert_eq!(tracker.heard_text(PlayedUpTo(9)), "");
+    assert_eq!(tracker.heard_text(PlayedUpTo(10)), "ab");
+    assert_eq!(tracker.heard_text(PlayedUpTo(19)), "ab");
+    assert_eq!(tracker.heard_text(PlayedUpTo(20)), "abc");
 }

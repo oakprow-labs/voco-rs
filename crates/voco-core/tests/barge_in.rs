@@ -302,3 +302,68 @@ fn the_next_turn_starts_with_a_fresh_tracker() {
     conversation.played_up_to(PlayedUpTo(10));
     assert_eq!(conversation.heard_text(), "yes");
 }
+
+#[test]
+fn a_position_reported_while_the_user_speaks_is_ignored() {
+    let mut conversation = Conversation::new();
+    conversation.handle(TurnSignal::SpeechStarted).unwrap();
+    conversation.played_up_to(PlayedUpTo(1_000));
+    conversation.user_text("hi").unwrap();
+    conversation.handle(TurnSignal::EndOfTurn).unwrap();
+    conversation.agent_text("hello world").unwrap();
+    assert!(conversation.agent_audio(&audio(0, 0, 100, 0..11)).unwrap());
+    assert_eq!(conversation.heard_text(), "");
+    let step = conversation
+        .handle(TurnSignal::InterruptionConfirmed)
+        .unwrap();
+    assert_eq!(
+        step.mid_input,
+        [MidInput::Interrupted {
+            heard_text: String::new()
+        }]
+    );
+    assert_eq!(conversation.history().entries(), [HistoryEntry::user("hi")]);
+}
+
+#[test]
+fn a_position_reported_after_the_agent_finished_is_ignored() {
+    let mut conversation = hello_world_or_error().unwrap();
+    conversation.handle(TurnSignal::AgentFinished).unwrap();
+    conversation.played_up_to(PlayedUpTo(1_000));
+    conversation.handle(TurnSignal::SpeechStarted).unwrap();
+    conversation.user_text("again").unwrap();
+    conversation.handle(TurnSignal::EndOfTurn).unwrap();
+    conversation.agent_text("yes").unwrap();
+    assert!(conversation.agent_audio(&audio(1, 0, 10, 0..3)).unwrap());
+    assert_eq!(conversation.heard_text(), "");
+}
+
+#[test]
+fn a_leading_chunk_of_zero_frames_is_not_heard_at_sample_zero() {
+    let mut conversation = speaking_or_error("hi", "hello world").unwrap();
+    assert!(conversation.agent_audio(&audio(0, 0, 0, 0..5)).unwrap());
+    assert!(conversation.agent_audio(&audio(0, 1, 100, 5..11)).unwrap());
+    conversation.played_up_to(PlayedUpTo(0));
+    let step = conversation
+        .handle(TurnSignal::InterruptionConfirmed)
+        .unwrap();
+    assert_eq!(
+        step.mid_input,
+        [MidInput::Interrupted {
+            heard_text: String::new()
+        }]
+    );
+    assert_eq!(conversation.history().entries(), [HistoryEntry::user("hi")]);
+}
+
+#[test]
+fn a_refused_chunk_can_be_sent_again_with_the_same_seq() {
+    let mut conversation = speaking_or_error("hi", "hello").unwrap();
+    assert!(matches!(
+        conversation.agent_audio(&audio(0, 0, 10, 0..6)),
+        Err(Error::Backend(_))
+    ));
+    assert!(conversation.agent_audio(&audio(0, 0, 10, 0..5)).unwrap());
+    conversation.played_up_to(PlayedUpTo(10));
+    assert_eq!(conversation.heard_text(), "hello");
+}
