@@ -1,9 +1,18 @@
 """Sample TTS backend for the voco adapter: 10 ms of tone per byte of text,
-paced in real time, so a cancel has audio to cut off."""
+paced in real time, so a cancel has audio to cut off.
+
+If VOCO_SAMPLE_TRACE names a file, the sample appends "cancel <unix time>"
+when it acts on a cancel and "exit" just before it exits.
+
+stdin is read on a helper thread, so the sample ends with os._exit: a normal
+interpreter shutdown aborts while that thread is blocked reading stdin.
+"""
 
 import collections
 import math
+import os
 import queue
+import sys
 import threading
 import time
 
@@ -19,6 +28,13 @@ def read_input(inbox):
         inbox.put(message)
         if message is None:
             return
+
+
+def trace(line):
+    path = os.environ.get("VOCO_SAMPLE_TRACE")
+    if path:
+        with open(path, "a") as handle:
+            handle.write(line + "\n")
 
 
 def tone(index):
@@ -43,7 +59,10 @@ def main():
                 message = False
         else:
             message = inbox.get()
-        if message is None or (message and message["type"] == "cancel"):
+        if message and message["type"] == "cancel":
+            trace(f"cancel {time.time():.6f}")
+            return
+        if message is None:
             return
         if message:
             kind = message["type"]
@@ -69,3 +88,6 @@ def main():
 
 
 main()
+sys.stdout.flush()
+trace("exit")
+os._exit(0)

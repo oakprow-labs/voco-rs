@@ -134,12 +134,15 @@ async fn cancelled(cancel: &CancelToken) {
     }
 }
 
+/// Returns `true` if a cancel cut off a write half way, so the child never
+/// got the cancel line and should be killed at once.
 async fn write_loop<T>(
     mut writer: BoxWriter,
     mut input: BoxStream<'static, Outgoing>,
     cancel: CancelToken,
     notes: UnboundedSender<Note<T>>,
-) {
+) -> bool {
+    let mut cut_off = false;
     let mut last_turn = None;
     let mut ended = false;
     loop {
@@ -174,12 +177,19 @@ async fn write_loop<T>(
         if let Some(note) = note {
             let _ = notes.unbounded_send(note);
         }
-        let written = write(&mut writer, &out.line, out.samples.as_deref()).await;
+        let written = select_biased! {
+            () = cancelled(&cancel).fuse() => {
+                cut_off = true;
+                break;
+            }
+            written = write(&mut writer, &out.line, out.samples.as_deref()).fuse() => written,
+        };
         if written.is_err() || out.mark == Mark::Cancel {
             break;
         }
     }
     let _ = writer.shutdown().await;
+    cut_off
 }
 
 async fn read_loop<T: Decode>(mut reader: Reader, notes: UnboundedSender<Note<T>>) {
@@ -196,7 +206,7 @@ struct Running<T> {
     notes: UnboundedReceiver<Note<T>>,
     cancel: CancelToken,
     options: AdapterOptions,
-    writer: Option<JoinHandle<()>>,
+    writer: Option<JoinHandle<bool>>,
     reader: Option<JoinHandle<()>>,
     child: Option<Child>,
     ended: bool,
@@ -369,12 +379,13 @@ impl<T: Decode> Running<T> {
     }
 
     async fn close(&mut self) {
-        for task in [self.writer.take(), self.reader.take()]
-            .into_iter()
-            .flatten()
-        {
-            task.abort();
-            let _ = task.await;
+        if let Some(writer) = self.writer.take() {
+            writer.abort();
+            let _ = writer.await;
+        }
+        if let Some(reader) = self.reader.take() {
+            reader.abort();
+            let _ = reader.await;
         }
         reap(self.child.take(), self.options.exit_grace).await;
     }
@@ -385,26 +396,31 @@ impl<T: Decode> Running<T> {
         let child = self.child.take();
         let grace = self.options.exit_grace;
         tokio::spawn(async move {
-            if let Some(mut writer) = writer
-                && timeout(grace, &mut writer).await.is_err()
-            {
-                writer.abort();
-            }
+            let cut_off = match writer {
+                Some(mut writer) => match timeout(grace, &mut writer).await {
+                    Ok(written) => written.unwrap_or(false),
+                    Err(_) => {
+                        writer.abort();
+                        true
+                    }
+                },
+                None => false,
+            };
             if let Some(reader) = reader {
                 reader.abort();
             }
-            reap(child, grace).await;
+            reap(child, if cut_off { Duration::ZERO } else { grace }).await;
         });
     }
 }
 
 impl<T> Drop for Running<T> {
     fn drop(&mut self) {
-        for task in [self.writer.take(), self.reader.take()]
-            .into_iter()
-            .flatten()
-        {
-            task.abort();
+        if let Some(writer) = self.writer.take() {
+            writer.abort();
+        }
+        if let Some(reader) = self.reader.take() {
+            reader.abort();
         }
     }
 }
