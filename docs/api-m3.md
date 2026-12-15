@@ -43,3 +43,17 @@ Status: M3, implemented. Spec sections 3.1, 3.2, 6.1 and 7 give the data flow (d
 ## Test changes
 
 - `barge_in_flush_keeps_the_counter_at_what_was_handed_to_the_speaker` (tests/engine.rs): the last `advance` went from 10 ms to 20 ms. The test asserted `device.frames_played() == playback.played_frames()` right after the tick that rendered the final 100 frames, but that span ends 10 ms later, and the fake clock rule says a span counts only once it has ended. The assertion is unchanged and still exact.
+
+## Lock-free playback buffer and capture queue (follow-up to PR #7)
+
+No new dependency and no `unsafe` (`unsafe_code = "forbid"`). `ring.rs` holds one bounded SPSC ring of `f32` samples stored as `AtomicU32` bit patterns, with two ever-growing `AtomicU64` indices (`head`, `tail`; a slot is `index % capacity`). The public API and the documented semantics above are unchanged.
+
+| Part | Behaviour |
+|---|---|
+| `push` | Producer side: stores the samples, then publishes `tail` with `Release`. `PlaybackBuffer::push` takes a small `Mutex<()>` among producers only, so two clones pushing at once cannot interleave; `render` never takes it. The capture queue has one producer (the input callback) and takes no lock. |
+| `render` / `read_capture` | Consumer side: reads `head..head+n`, then advances `head` with a compare-and-swap. If a `flush` moved `head` meanwhile, the swap fails, the copied samples are discarded and the read starts again, so `render` never returns or counts flushed frames. No lock, no allocation. |
+| `flush` | One `fetch_max(head, tail)`, wait-free from any thread, not a request flag: the buffer is empty when `flush` returns, and the frames dropped are exactly `tail - old head`. Frames `render` took before the swap count as played, the rest as dropped; every accepted frame is either played, flushed or still queued. |
+| `played_frames`, `underruns`, `pause`, `fed`, `starving` | Atomics. The underrun episode is one `swap(true)` on `starving`, so two threads cannot count it twice. |
+| Ordering | `Release` on publishing an index, `Acquire` on reading it, `AcqRel` on the head swap. Indices never wrap in practice (64 bits), so a stale index cannot look current (no ABA). |
+
+Residual race, accepted: a `flush` that overlaps a `render` can leave `starving` set by that render, so one later short render is not counted as a new episode. The counter and the dropped count stay exact.

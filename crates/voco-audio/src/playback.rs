@@ -1,21 +1,23 @@
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::AudioError;
-use crate::ring::{Ring, lock};
+use crate::ring::Ring;
 
 #[derive(Debug)]
 struct State {
     ring: Ring,
-    played: u64,
-    underruns: u64,
-    paused: bool,
-    fed: bool,
-    starving: bool,
+    producers: Mutex<()>,
+    played: AtomicU64,
+    underruns: AtomicU64,
+    paused: AtomicBool,
+    fed: AtomicBool,
+    starving: AtomicBool,
 }
 
 #[derive(Clone, Debug)]
 pub struct PlaybackBuffer {
-    state: Arc<Mutex<State>>,
+    state: Arc<State>,
 }
 
 impl PlaybackBuffer {
@@ -26,33 +28,37 @@ impl PlaybackBuffer {
             ));
         }
         Ok(Self {
-            state: Arc::new(Mutex::new(State {
+            state: Arc::new(State {
                 ring: Ring::new(capacity_frames),
-                played: 0,
-                underruns: 0,
-                paused: false,
-                fed: false,
-                starving: false,
-            })),
+                producers: Mutex::new(()),
+                played: AtomicU64::new(0),
+                underruns: AtomicU64::new(0),
+                paused: AtomicBool::new(false),
+                fed: AtomicBool::new(false),
+                starving: AtomicBool::new(false),
+            }),
         })
     }
 
     pub fn push(&self, samples: &[f32]) -> usize {
-        let mut state = lock(&self.state);
-        let accepted = state.ring.push(samples);
+        let _producer = self
+            .state
+            .producers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let accepted = self.state.ring.push(samples);
         if accepted > 0 {
-            state.fed = true;
+            self.state.fed.store(true, Ordering::Release);
         }
         accepted
     }
 
     pub fn free(&self) -> usize {
-        let state = lock(&self.state);
-        state.ring.capacity() - state.ring.len()
+        self.state.ring.capacity() - self.state.ring.len()
     }
 
     pub fn len(&self) -> usize {
-        lock(&self.state).ring.len()
+        self.state.ring.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -60,7 +66,7 @@ impl PlaybackBuffer {
     }
 
     pub fn capacity(&self) -> usize {
-        lock(&self.state).ring.capacity()
+        self.state.ring.capacity()
     }
 
     pub fn render(&self, out: &mut [f32]) -> usize {
@@ -70,48 +76,44 @@ impl PlaybackBuffer {
     }
 
     pub(crate) fn render_audible(&self, out: &mut [f32]) -> usize {
-        if out.is_empty() {
-            return 0;
-        }
-        let mut state = lock(&self.state);
-        if state.paused {
+        let state = &*self.state;
+        if out.is_empty() || state.paused.load(Ordering::Acquire) {
             return 0;
         }
         let taken = state.ring.pop(out);
-        state.played += taken as u64;
+        state.played.fetch_add(taken as u64, Ordering::AcqRel);
         if taken == out.len() {
-            state.starving = false;
-        } else if state.fed && !state.starving {
-            state.underruns += 1;
-            state.starving = true;
+            state.starving.store(false, Ordering::Release);
+        } else if state.fed.load(Ordering::Acquire) && !state.starving.swap(true, Ordering::AcqRel)
+        {
+            state.underruns.fetch_add(1, Ordering::AcqRel);
         }
         taken
     }
 
     pub fn played_frames(&self) -> u64 {
-        lock(&self.state).played
+        self.state.played.load(Ordering::Acquire)
     }
 
     pub fn underruns(&self) -> u64 {
-        lock(&self.state).underruns
+        self.state.underruns.load(Ordering::Acquire)
     }
 
     pub fn pause(&self) {
-        lock(&self.state).paused = true;
+        self.state.paused.store(true, Ordering::Release);
     }
 
     pub fn resume(&self) {
-        lock(&self.state).paused = false;
+        self.state.paused.store(false, Ordering::Release);
     }
 
     pub fn is_paused(&self) -> bool {
-        lock(&self.state).paused
+        self.state.paused.load(Ordering::Acquire)
     }
 
     pub fn flush(&self) -> usize {
-        let mut state = lock(&self.state);
-        state.fed = false;
-        state.starving = false;
-        state.ring.clear()
+        self.state.fed.store(false, Ordering::Release);
+        self.state.starving.store(false, Ordering::Release);
+        self.state.ring.clear()
     }
 }
