@@ -29,7 +29,7 @@ separate decision.
 - [ ] **M6. First STT backend.**
 - [ ] **M6a. Demo app.**
 - [ ] **M7. Full-duplex.**
-- [ ] **M8. Overlap handling.**
+- [x] **M8. Overlap handling.**
 - [ ] **M8a. Turn-end prediction.**
 - [ ] **M8b. Speculative generation.**
 - [ ] **M9. Latency tracer and benchmark.**
