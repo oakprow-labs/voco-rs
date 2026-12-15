@@ -180,6 +180,7 @@ impl Speculator {
                 let stable = stable_words(text, *stable_prefix_len);
                 if stable != self.turn.stable {
                     self.turn.end_of_turn_p = None;
+                    self.turn.pending = None;
                     self.turn.stable = stable.to_owned();
                 }
                 if self
@@ -193,6 +194,7 @@ impl Speculator {
             SttEvent::Revision { replaces_from } => {
                 self.turn.stable.clear();
                 self.turn.end_of_turn_p = None;
+                self.turn.pending = None;
                 if self
                     .flight
                     .as_ref()
@@ -264,7 +266,13 @@ impl Speculator {
                     self.promoted = None;
                     return Err(Error::Backend(message.clone()));
                 }
-                _ => Vec::new(),
+                _ => {
+                    self.promoted = None;
+                    return Err(Error::Unsupported(format!(
+                        "speculation {} sent output other than text after promotion",
+                        spec_id.0
+                    )));
+                }
             });
         }
         let Some(flight) = self.flight.as_mut().filter(|flight| flight.id == spec_id) else {
@@ -282,8 +290,7 @@ impl Speculator {
                 flight.done = true;
                 flight.reported_tokens = usage.output_tokens;
             }
-            MidOutput::ToolCall(_) | MidOutput::Error { .. } => flight.unusable = true,
-            _ => {}
+            _ => flight.unusable = true,
         }
         Ok(Vec::new())
     }
@@ -378,13 +385,32 @@ fn stable_words(text: &str, stable_prefix_len: usize) -> &str {
     stable.trim()
 }
 
+fn is_sentence_punctuation(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ','
+            | '!'
+            | '?'
+            | ';'
+            | ':'
+            | '"'
+            | '\''
+            | '\u{2018}'
+            | '\u{2019}'
+            | '\u{201c}'
+            | '\u{201d}'
+            | '\u{ab}'
+            | '\u{bb}'
+            | '\u{2026}'
+    )
+}
+
 fn normalise(text: &str) -> String {
-    let kept: String = text
-        .chars()
-        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect();
-    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split_whitespace()
+        .map(|word| word.trim_matches(is_sentence_punctuation).to_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn matches(speculated: &str, final_text: &str, max_edit_distance: f32) -> bool {
