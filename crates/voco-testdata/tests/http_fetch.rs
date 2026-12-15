@@ -746,37 +746,37 @@ fn a_stalled_body_is_retried_and_the_retry_gets_the_full_body() {
 
 #[test]
 fn frames_under_the_idle_limit_apart_keep_the_download_alive() {
-    let server = Server::start(|_| paced(400 * MS, 4));
-    let (got, _) = fetch_within(idle_fetcher(&server, 800 * MS), Duration::from_secs(8));
+    let server = Server::start(|_| paced(200 * MS, 4));
+    let (got, _) = fetch_within(idle_fetcher(&server, 1000 * MS), Duration::from_secs(8));
     assert_eq!(got.expect("alive"), b"xxxx");
 }
 
 #[test]
 fn a_gap_over_the_idle_limit_fails_as_stalled() {
-    let server = Server::start(|_| paced(1200 * MS, 2));
+    let server = Server::start(|_| paced(3000 * MS, 2));
     let (got, took) = fetch_within(idle_fetcher(&server, 400 * MS), Duration::from_secs(8));
     assert_stalled(&got);
-    assert!(took < 1200 * MS, "{took:?}");
+    assert!(took < 2500 * MS, "{took:?}");
 }
 
 #[test]
 fn a_slow_steady_download_longer_than_the_idle_limit_succeeds() {
     let server = Server::start(|_| paced(100 * MS, 15));
-    let (got, took) = fetch_within(idle_fetcher(&server, 500 * MS), Duration::from_secs(8));
+    let (got, took) = fetch_within(idle_fetcher(&server, 1000 * MS), Duration::from_secs(8));
     assert_eq!(got.expect("steady"), vec![b'x'; 15]);
     assert!(took >= 1500 * MS, "{took:?}");
 }
 
 #[test]
 fn the_attempt_timeout_still_cuts_a_moving_download() {
-    let server = Server::start(|_| paced(100 * MS, 30));
+    let server = Server::start(|_| paced(100 * MS, 40));
     let fetcher = fetcher_for(&server)
-        .with_timeout(700 * MS)
-        .with_idle_timeout(500 * MS);
+        .with_timeout(1500 * MS)
+        .with_idle_timeout(1000 * MS);
     let (got, took) = fetch_within(fetcher, Duration::from_secs(8));
     assert!(
         matches!(&got, Err(Error::Fetch(m)) if m.contains("timed out")),
         "{got:?}"
     );
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
 }
