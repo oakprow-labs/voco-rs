@@ -15,7 +15,7 @@ are in [enhancements.md](enhancements.md), and the design is
 - [ ] M5, streaming Mid crates: in flight on `work/m5-mid-compat`
 - [ ] M3b, M4a, M5a, M6 to M11: not started
 
-Milestones done: 3 of 18 in [plan.md](plan.md) (M0, M1, M2).
+Milestones done: 3 of 19 in [plan.md](plan.md) (M0, M1, M2).
 
 ## Crates
 
