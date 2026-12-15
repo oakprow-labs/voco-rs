@@ -411,6 +411,22 @@ finals.
 **Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped"; narrowed by
 the M5a final-transcript follow-up.
 
+### AG-UI events with an unknown `CUSTOM` name do not deserialise
+
+**Limit.** `AguiEvent` reads only the `CUSTOM` names voco emits
+(`voco.transcript`); any other name fails to deserialise, as an unknown
+outcome does.
+
+**When it matters.** A consumer that reads a stream mixing voco's events with
+another producer's `CUSTOM` events through `AguiEvent`.
+
+**Options.** An `Other { name, value }` variant of `CustomEvent` holding the
+raw value (recommended: additive, since `CustomEvent` is `#[non_exhaustive]`,
+but it needs `serde_json` in the library); keep rejecting unknown names and
+let such consumers parse `CUSTOM` themselves.
+
+**Source.** PR #47.
+
 ### AG-UI mapper remembers every closed turn
 
 **Limit.** `AguiMapper` keeps the id of every closed turn so late events of a
