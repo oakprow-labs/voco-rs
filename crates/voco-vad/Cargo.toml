@@ -10,3 +10,6 @@ workspace = true
 
 [dependencies]
 earshot = "2.0.0"
+
+[dev-dependencies]
+voco-testdata = { path = "../voco-testdata" }
