@@ -468,8 +468,8 @@ while the caller is slow to poll; frames of 10 to 100 ms keep it under 128 KiB.
   not yet taken pass a cap (recommended if large frames appear).
 - A lower limit on the frame size the reader accepts.
 
-**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; the bounded channel replaced
-the unbounded queue of M9a part 1.
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; PR #42, whose bounded
+channel replaced the unbounded queue of M9a part 1.
 
 ### Out-of-process adapter: TTS input read during a blocked write is queued without limit
 
