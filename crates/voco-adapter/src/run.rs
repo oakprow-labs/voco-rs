@@ -1,4 +1,6 @@
+use std::collections::VecDeque;
 use std::future::pending;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -81,6 +83,11 @@ pub(crate) async fn connect<T: Decode>(
     }
 }
 
+/// A reply that arrives exactly at the deadline has timed out.
+fn deadline_reached(now: Instant, deadline: Instant) -> bool {
+    now >= deadline
+}
+
 async fn handshake<T: Decode>(
     connection: &mut Connection,
     reply_timeout: Duration,
@@ -92,7 +99,7 @@ async fn handshake<T: Decode>(
         connection.reader.next::<T>().await
     };
     let reply = timeout_at(deadline, sent).await.map_err(|_| timed_out())?;
-    if Instant::now() >= deadline {
+    if deadline_reached(Instant::now(), deadline) {
         return Err(timed_out());
     }
     match reply? {
@@ -134,36 +141,108 @@ async fn cancelled(cancel: &CancelToken) {
     }
 }
 
+struct Writer<T> {
+    writer: BoxWriter,
+    input: BoxStream<'static, Outgoing>,
+    look_ahead: bool,
+    queued: VecDeque<Outgoing>,
+    input_done: bool,
+    cancel: CancelToken,
+    notes: UnboundedSender<Note<T>>,
+}
+
+impl<T> Writer<T> {
+    async fn next_input(&mut self) -> Option<Outgoing> {
+        match self.queued.pop_front() {
+            Some(out) => Some(out),
+            None if self.input_done => None,
+            None => self.input.next().await,
+        }
+    }
+
+    /// Writes one message while watching the token and, with `look_ahead`,
+    /// the input. Returns `None` if a cancel cut the write off.
+    async fn write_watched(&mut self, out: &Outgoing) -> Option<Result<(), String>> {
+        let Self {
+            writer,
+            input,
+            look_ahead,
+            queued,
+            input_done,
+            cancel,
+            notes,
+        } = self;
+        let mut written = pin!(write(writer, &out.line, out.samples.as_deref()).fuse());
+        loop {
+            let watch = *look_ahead && !*input_done;
+            let ahead = async {
+                if watch {
+                    input.next().await
+                } else {
+                    pending().await
+                }
+            };
+            select_biased! {
+                () = cancelled(cancel).fuse() => return None,
+                result = written.as_mut() => return Some(result),
+                item = ahead.fuse() => match item {
+                    Some(next) if next.mark == Mark::Cancel => {
+                        let _ = notes.unbounded_send(Note::Cancelled);
+                        return None;
+                    }
+                    Some(next) => queued.push_back(next),
+                    None => *input_done = true,
+                },
+            }
+        }
+    }
+}
+
 /// Returns `true` if a cancel cut off a write half way, so the child never
-/// got the cancel line and should be killed at once.
+/// got the cancel line and should be killed at once. With `look_ahead`, the
+/// input is read while a write is in flight, so a `Mark::Cancel` behind a
+/// blocked write cuts it off like the token.
 async fn write_loop<T>(
-    mut writer: BoxWriter,
-    mut input: BoxStream<'static, Outgoing>,
+    writer: BoxWriter,
+    input: BoxStream<'static, Outgoing>,
+    look_ahead: bool,
     cancel: CancelToken,
     notes: UnboundedSender<Note<T>>,
 ) -> bool {
+    let mut state = Writer {
+        writer,
+        input,
+        look_ahead,
+        queued: VecDeque::new(),
+        input_done: false,
+        cancel: cancel.clone(),
+        notes,
+    };
     let mut cut_off = false;
     let mut last_turn = None;
     let mut ended = false;
     loop {
-        let next = async {
-            if ended {
-                pending().await
-            } else {
-                input.next().await
+        let item = {
+            let next = async {
+                if ended {
+                    pending().await
+                } else {
+                    state.next_input().await
+                }
+            };
+            select_biased! {
+                () = cancelled(&cancel).fuse() => None,
+                item = next.fuse() => Some(item),
             }
         };
-        let item = select_biased! {
-            () = cancelled(&cancel).fuse() => {
-                let _ = write(&mut writer, &wire::cancel(last_turn), None).await;
-                break;
-            }
-            item = next.fuse() => item,
+        let Some(item) = item else {
+            let _ = write(&mut state.writer, &wire::cancel(last_turn), None).await;
+            break;
         };
         let Some(out) = item else {
             ended = true;
-            let _ = notes.unbounded_send(Note::Ended);
-            if write(&mut writer, &wire::end(), None).await.is_err() {
+            let _ = state.notes.unbounded_send(Note::Ended);
+            if write(&mut state.writer, &wire::end(), None).await.is_err() {
                 break;
             }
             continue;
@@ -175,20 +254,17 @@ async fn write_loop<T>(
             Mark::Cancel => Some(Note::Cancelled),
         };
         if let Some(note) = note {
-            let _ = notes.unbounded_send(note);
+            let _ = state.notes.unbounded_send(note);
         }
-        let written = select_biased! {
-            () = cancelled(&cancel).fuse() => {
-                cut_off = true;
-                break;
-            }
-            written = write(&mut writer, &out.line, out.samples.as_deref()).fuse() => written,
+        let Some(written) = state.write_watched(&out).await else {
+            cut_off = true;
+            break;
         };
         if written.is_err() || out.mark == Mark::Cancel {
             break;
         }
     }
-    let _ = writer.shutdown().await;
+    let _ = state.writer.shutdown().await;
     cut_off
 }
 
@@ -219,6 +295,7 @@ enum State<T> {
         launcher: Arc<dyn Launch>,
         options: AdapterOptions,
         input: BoxStream<'static, Outgoing>,
+        look_ahead: bool,
         cancel: CancelToken,
     },
     Running(Box<Running<T>>),
@@ -229,12 +306,14 @@ pub(crate) fn run<T: Decode>(
     launcher: Arc<dyn Launch>,
     options: AdapterOptions,
     input: BoxStream<'static, Outgoing>,
+    look_ahead: bool,
     cancel: CancelToken,
 ) -> EventStream<T> {
     let state = State::Starting {
         launcher,
         options,
         input,
+        look_ahead,
         cancel,
     };
     futures::stream::unfold(state, |state| async move {
@@ -250,8 +329,9 @@ async fn step<T: Decode>(state: State<T>) -> (Option<Result<Event<T>, Error>>, S
             launcher,
             options,
             input,
+            look_ahead,
             cancel,
-        } => match start(&*launcher, options, input, cancel).await {
+        } => match start(&*launcher, options, input, look_ahead, cancel).await {
             Ok(running) => Box::new(running),
             Err(error) => return (Some(Err(error)), State::Finished),
         },
@@ -271,6 +351,7 @@ async fn start<T: Decode>(
     launcher: &dyn Launch,
     options: AdapterOptions,
     input: BoxStream<'static, Outgoing>,
+    look_ahead: bool,
     cancel: CancelToken,
 ) -> Result<Running<T>, Error> {
     let (connection, _) = connect::<T>(launcher, &options).await?;
@@ -278,6 +359,7 @@ async fn start<T: Decode>(
     let writer = tokio::spawn(write_loop(
         connection.writer,
         input,
+        look_ahead,
         cancel.clone(),
         sender.clone(),
     ));
@@ -318,7 +400,7 @@ impl<T: Decode> Running<T> {
                 () = expired.fuse() => return self.fail(self.timed_out()).await,
                 () = sleep(CANCEL_POLL).fuse() => continue,
             };
-            let late = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+            let late = deadline.is_some_and(|deadline| deadline_reached(Instant::now(), deadline));
             match note {
                 Some(Note::Message(Ok(Some(Incoming::Event(event))))) => {
                     if late {
