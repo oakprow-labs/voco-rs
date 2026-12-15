@@ -363,3 +363,175 @@ fn fetch_clip_id(fetcher: &HttpFetcher, manifest: &Manifest, id: &str) -> Result
     let (dataset, clip) = manifest.clip(id).expect("clip");
     fetcher.fetch(dataset, clip)
 }
+
+fn direct_manifest(url: &str) -> Manifest {
+    Manifest::parse(&manifest_text(&url_dataset_toml(
+        "direct",
+        &url_clip_toml("u", "m/a.wav", &sha256_of(b"x"), url),
+    )))
+    .expect("manifest")
+}
+
+fn counting(replies: Vec<Reply>, last: fn() -> Reply) -> Server {
+    let replies = std::sync::Mutex::new(replies.into_iter());
+    Server::start(move |_| replies.lock().expect("lock").next().unwrap_or_else(last))
+}
+
+fn ok_body() -> Reply {
+    Reply::Body(b"done".to_vec())
+}
+
+fn always_503() -> Reply {
+    Reply::Status(503)
+}
+
+fn quick_retries(server: &Server, retries: u32) -> HttpFetcher {
+    fetcher_for(server)
+        .with_retries(retries)
+        .with_retry_delay(Duration::from_millis(10))
+}
+
+#[test]
+fn a_clip_url_is_fetched_as_given_not_from_the_hub() {
+    let server = Server::serving(b"direct".to_vec());
+    let manifest = direct_manifest(&format!("{}/files/a.wav", server.url()));
+    let hub = HttpFetcher::new().with_base_url("http://127.0.0.1:1");
+    assert_eq!(
+        fetch_clip_id(&hub, &manifest, "u").expect("fetch"),
+        b"direct"
+    );
+    assert_eq!(server.requests()[0].path, "/files/a.wav");
+}
+
+#[test]
+fn the_token_is_not_sent_to_a_clip_url_on_another_host() {
+    let hub = Server::serving(b"hub".to_vec());
+    let direct = Server::serving(b"direct".to_vec());
+    let manifest = direct_manifest(&format!("{}/a.wav", direct.url()));
+    let fetcher = fetcher_for(&hub).with_token("secret-token");
+    fetch_clip_id(&fetcher, &manifest, "u").expect("fetch");
+    assert_eq!(direct.requests()[0].header("authorization"), None);
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn a_plain_http_clip_url_is_refused_off_loopback() {
+    let manifest = direct_manifest("http://192.0.2.1/a.wav");
+    let err = fetch_clip_id(&HttpFetcher::new(), &manifest, "u").expect_err("refused");
+    assert!(
+        matches!(&err, Error::Fetch(m) if m.contains("http")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn without_retries_a_503_is_tried_once() {
+    let server = counting(vec![], always_503);
+    let err = fetch_clip(&fetcher_for(&server), &good_manifest()).expect_err("fails");
+    assert!(
+        matches!(&err, Error::Fetch(m) if m.contains("503")),
+        "{err:?}"
+    );
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
+fn transient_statuses_are_retried_until_success() {
+    for code in [429u16, 500, 502, 503, 504] {
+        let server = Server::start({
+            let n = std::sync::atomic::AtomicUsize::new(0);
+            move |_| {
+                if n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2 {
+                    Reply::Status(code)
+                } else {
+                    ok_body()
+                }
+            }
+        });
+        let body = fetch_clip(&quick_retries(&server, 2), &good_manifest()).expect("retried");
+        assert_eq!(body, b"done", "{code}");
+        assert_eq!(server.count(), 3, "{code}");
+    }
+}
+
+#[test]
+fn retries_stop_at_exactly_the_limit() {
+    let server = counting(vec![], always_503);
+    let err = fetch_clip(&quick_retries(&server, 2), &good_manifest()).expect_err("gives up");
+    assert!(
+        matches!(&err, Error::Fetch(m) if m.contains("503")),
+        "{err:?}"
+    );
+    assert_eq!(server.count(), 3);
+}
+
+#[test]
+fn permanent_statuses_are_not_retried() {
+    for code in [400u16, 401, 403, 404] {
+        let server = Server::start(move |_| Reply::Status(code));
+        let err = fetch_clip(&quick_retries(&server, 3), &good_manifest()).expect_err("fails");
+        assert!(matches!(&err, Error::Fetch(m) if m.contains(&code.to_string())));
+        assert_eq!(server.count(), 1, "{code}");
+    }
+}
+
+#[test]
+fn a_dropped_connection_is_retried() {
+    let server = counting(
+        vec![
+            Reply::Raw(Vec::new()),
+            Reply::Raw(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nab".to_vec(),
+            ),
+        ],
+        ok_body,
+    );
+    let body = fetch_clip(&quick_retries(&server, 2), &good_manifest()).expect("retried");
+    assert_eq!(body, b"done");
+    assert_eq!(server.count(), 3);
+}
+
+#[test]
+fn a_timed_out_attempt_is_retried() {
+    let server = counting(vec![Reply::Hang], ok_body);
+    let fetcher = quick_retries(&server, 1).with_timeout(Duration::from_millis(300));
+    assert_eq!(
+        fetch_clip(&fetcher, &good_manifest()).expect("retried"),
+        b"done"
+    );
+    assert_eq!(server.count(), 2);
+}
+
+#[test]
+fn the_body_cap_is_not_retried() {
+    let server = Server::serving(vec![0u8; 101]);
+    let fetcher = quick_retries(&server, 3).with_max_bytes(100);
+    assert!(fetch_clip(&fetcher, &good_manifest()).is_err());
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
+fn the_delay_doubles_between_attempts() {
+    let server = counting(vec![], always_503);
+    let fetcher = fetcher_for(&server)
+        .with_retries(3)
+        .with_retry_delay(Duration::from_millis(40));
+    let started = Instant::now();
+    fetch_clip(&fetcher, &good_manifest()).expect_err("gives up");
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(40 + 80 + 160), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
+#[test]
+fn from_env_retries_transient_failures() {
+    let server = counting(vec![Reply::Status(503)], ok_body);
+    let fetcher = HttpFetcher::from_env()
+        .with_base_url(server.url())
+        .with_retry_delay(Duration::from_millis(10));
+    assert_eq!(
+        fetch_clip(&fetcher, &good_manifest()).expect("retried"),
+        b"done"
+    );
+    assert_eq!(server.count(), 2);
+}

@@ -167,3 +167,31 @@ pub fn store<'a>(dir: &TempDir, fetcher: &'a FakeFetcher) -> Store<&'a FakeFetch
         fetcher,
     )
 }
+
+pub fn url_clip_toml(id: &str, path: &str, sha256: &str, url: &str) -> String {
+    format!(
+        r#"
+[[dataset.clip]]
+id = "{id}"
+path = "{path}"
+url = "{url}"
+sha256 = "{sha256}"
+sample_rate = 16000
+"#
+    )
+}
+
+pub fn url_dataset_toml(id: &str, clips: &str) -> String {
+    format!(
+        r#"
+[[dataset]]
+id = "{id}"
+name = "Direct {id}"
+license = "CC-BY-4.0"
+license_url = "https://creativecommons.org/licenses/by/4.0/"
+source_url = "https://example.org/{id}"
+attribution = "Fetched from its original host for tests"
+{clips}
+"#
+    )
+}

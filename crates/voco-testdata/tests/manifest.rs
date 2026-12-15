@@ -203,3 +203,75 @@ fn check_licenses_passes_and_names_the_offending_dataset() {
         })
     );
 }
+
+#[test]
+fn a_clip_may_name_its_own_source_url() {
+    let text = manifest_text(&url_dataset_toml(
+        "direct",
+        &url_clip_toml("u", "a/b.wav", SHA, "https://example.org/files/b.wav"),
+    ));
+    let m = Manifest::parse(&text).expect("parses");
+    let (dataset, clip) = m.clip("u").expect("clip");
+    assert_eq!(clip.url.as_deref(), Some("https://example.org/files/b.wav"));
+    assert_eq!(dataset.repo, "");
+    assert_eq!(dataset.revision, "");
+}
+
+#[test]
+fn a_clip_without_a_url_has_none() {
+    let m = good_manifest();
+    assert_eq!(m.clip("burst-a").expect("clip").1.url, None);
+}
+
+#[test]
+fn a_hub_dataset_may_also_carry_direct_url_clips() {
+    let text = manifest_text(&dataset_toml(
+        "mixed",
+        "CC0-1.0",
+        &format!(
+            "{}{}",
+            clip_toml("hub", "a.wav", SHA),
+            url_clip_toml("direct", "b.wav", SHA, "https://example.org/b.wav")
+        ),
+    ));
+    let m = Manifest::parse(&text).expect("parses");
+    assert_eq!(m.clip("hub").expect("hub").1.url, None);
+    assert!(m.clip("direct").expect("direct").1.url.is_some());
+}
+
+#[test]
+fn without_repo_and_revision_every_clip_needs_a_url() {
+    let text = manifest_text(&url_dataset_toml(
+        "direct",
+        &format!(
+            "{}{}",
+            url_clip_toml("u", "a.wav", SHA, "https://example.org/a.wav"),
+            clip_toml("no-url", "b.wav", SHA)
+        ),
+    ));
+    assert!(invalid(&text));
+}
+
+#[test]
+fn repo_and_revision_come_together_or_not_at_all() {
+    let clips = url_clip_toml("u", "a.wav", SHA, "https://example.org/a.wav");
+    let only_repo = url_dataset_toml("d", &clips)
+        .replace("attribution =", "repo = \"example/d\"\nattribution =");
+    let only_revision = url_dataset_toml("d", &clips).replace(
+        "attribution =",
+        "revision = \"0123456789abcdef0123456789abcdef01234567\"\nattribution =",
+    );
+    assert!(invalid(&manifest_text(&only_repo)));
+    assert!(invalid(&manifest_text(&only_revision)));
+}
+
+#[test]
+fn a_clip_url_must_be_absolute_and_not_blank() {
+    for bad in ["", "  ", "files/a.wav", "/files/a.wav"] {
+        let text = manifest_text(&url_dataset_toml(
+            "d",
+            &url_clip_toml("u", "a.wav", SHA, bad),
+        ));
+        assert!(invalid(&text), "{bad:?}");
+    }
+}

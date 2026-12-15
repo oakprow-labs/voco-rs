@@ -327,3 +327,23 @@ fn ensure_all_refuses_the_whole_manifest_if_any_licence_is_not_allowed() {
     ));
     assert_eq!(fetcher.calls.get(), 0);
 }
+
+#[test]
+fn a_url_only_dataset_caches_under_its_id_without_a_revision() {
+    let text = manifest_text(&url_dataset_toml(
+        "direct",
+        &url_clip_toml(
+            "u",
+            "m/a.wav",
+            &sha256_hex(&fixture_wav()),
+            "https://example.org/a.wav",
+        ),
+    ));
+    let m = Manifest::parse(&text).expect("parses");
+    let (d, c) = m.clip("u").expect("clip");
+    let cache = Cache::new("/cache");
+    assert_eq!(
+        cache.clip_path(d, c),
+        std::path::Path::new("/cache/direct/m/a.wav")
+    );
+}
