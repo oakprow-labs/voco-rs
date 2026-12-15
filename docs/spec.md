@@ -143,7 +143,7 @@ The sum of the stage minimums exceeds the human median by a wide margin; the bud
 
 ## 5. Async runtime
 
-`tokio`, multi-threaded. Reasons **[ours]**: the stages are I/O-bound streams (HTTP SSE, WebSocket, child processes) where cancellation by dropping futures is the natural model; the Rust HTTP ecosystem used for LLM clients (`reqwest`, `async-openai`) is tokio-based; `ort`, `cpal` and AEC work happens on dedicated OS threads and talks to tokio through bounded channels, so the real-time audio path never depends on the scheduler. Alternative considered: runtime-agnostic traits over `futures::Stream`; the traits use `Stream`/`Sink` types so a backend is not forced to expose tokio types, but the engine itself is tokio. tokio's licence (MIT) was not looked up in the research; **[unverified]**, check before the first commit that depends on it.
+`tokio`, multi-threaded. Reasons **[ours]**: the stages are I/O-bound streams (HTTP SSE, WebSocket, child processes) where cancellation by dropping futures is the natural model; the Rust HTTP ecosystem used for LLM clients (`reqwest`, `async-openai`) is tokio-based; `ort`, `cpal` and AEC work happens on dedicated OS threads and talks to tokio through bounded channels, so the real-time audio path never depends on the scheduler. Alternative considered: runtime-agnostic traits over `futures::Stream`; the traits use `Stream`/`Sink` types so a backend is not forced to expose tokio types, but the engine itself is tokio. tokio 1.54.2 is MIT (crates.io API, 2026-12-15).
 
 ## 6. Component choices
 
@@ -289,5 +289,4 @@ Deduplicated from the researcher's ten. Public names, licences and model choices
 - Whether piper-rs and kokoro-tts link espeak-ng.
 - libopus licence.
 - Whether `genai` supports Claude streaming.
-- tokio licence and version (not in the research).
 - The whole proposed latency budget and the barge-in budget in section 4: our own, unmeasured.
