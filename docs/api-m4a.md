@@ -1,0 +1,55 @@
+# M4a API note: test data (manifest, loader, fetch)
+
+Status: M4a, test-author draft. Spec section 8 row M4a names `voco-fetch` ("in the CLI crate"), the `hf-hub` crate 1.0.0 (Apache-2.0), pinned dataset revisions, pinned small subsets, SHA-256 checksums in a manifest, a cache outside the repo, licence and URL per dataset, a test that fails if an avoided licence appears, and "PR CI uses only fake or tiny checked-in clips". Everything else below is chosen in M4a. voco-rs is unpublished, so each name is cheap to rename. Enums and structs that may grow are `#[non_exhaustive]`.
+
+## Scope of this PR
+
+The library half: manifest format and parser, licence allow list, cache layout, checksum-verifying loader, a `Fetcher` seam with a fake in tests, a fetch report, a synthetic clip generator and a tiny checked-in fixture. No network code and no `hf-hub` dependency yet: the real `Fetcher` and the `voco-fetch` binary come with the implementation, behind a feature so that default builds and PR CI never reach the network. No dataset is downloaded here, so the bundled manifest has no real checksums yet (open question 1).
+
+## Named by the spec
+
+`voco-fetch` (a command, 8 M4a), `hf-hub` 1.0.0, SHA-256, a manifest with dataset licence and URL, cache outside the repo, `HF_TOKEN` read-only in CI.
+
+## Chosen in M4a
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Crate | New `voco-testdata` (library): manifest, allow list, cache, loader, synth, WAV. No dependency on other voco crates; it moves `Vec<f32>` plus a rate | Putting it all in the CLI crate (spec 8 says `voco-fetch` lives there): `voco-cli` does not exist yet, and M4 and M7 tests in `voco-vad` and later crates need the loader as a dev-dependency, which a binary crate cannot give. `voco-fetch` stays a thin binary over this library; where it lives is open question 2 |
+| Manifest file | TOML, `schema = 1`, `[[dataset]]` with nested `[[dataset.clip]]` and `[[dataset.clip.segment]]`. Bundled at `crates/voco-testdata/data/manifest.toml` and exposed as `Manifest::bundled()` | JSON: no comments, so a licence note or consent remark (AMI) cannot sit beside its entry. A Rust table in code: not editable by the fetch tool or by a reviewer without a rebuild |
+| Dataset fields | `id`, `name`, `license` (SPDX id or `LicenseRef-*`), `license_url`, `source_url`, `repo` (Hugging Face repo id), `revision` (40 hex digits), `attribution` (the text that goes into NOTICE, M11). All required and non-blank | A branch or tag as revision: it can move, which defeats pinning (spec: "pinned dataset revisions"). Licence per clip: a dataset has one licence, and per-clip licences would let an avoided one hide inside a good dataset (a mixed set is excluded, as People's Speech is) |
+| Clip fields | `id` (unique across the manifest), `path` (relative, inside the repo and the cache), `sha256` (64 lowercase hex digits), `sample_rate`, and `segment` entries. Paths with `..`, `.`, a leading `/`, a backslash or empty are `InvalidPath` | Absolute or escaping paths: a manifest could write outside the cache |
+| Segments | `Segment { label: SegmentLabel, start, end: Duration }`, in the file `start_ms` and `end_ms` integers; `start < end` strictly. `SegmentLabel { Speech, Noise, Music, Overlap }` (`#[non_exhaustive]`); an unknown label is refused | Floating-point seconds: rounding differs by platform, and an exact boundary check (spec: VAD "within tolerance") needs exact ground truth. A free-text label: typos would pass silently |
+| Licence rule | `LicenseAllowList::default()` allows `CC-BY-4.0`, `CC0-1.0`, `Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `LicenseRef-PublicDomain` (GP's rule, 2026-12-15, and AGENTS.md). Match is exact on the whole string, case-insensitive as SPDX is; compound expressions (`A OR B`) are not allowed | A deny list of known-bad licences: a new unknown licence would pass. SPDX expression parsing: needs a crate, and the manifest can name the one licence we use |
+| Where the rule bites | `Manifest::check_licenses` (whole manifest, names the dataset) and `Store::ensure`, `ensure_all` and `load` (before any fetch or file read, even for a file already cached) return `Error::LicenseNotAllowed { dataset, license }`. The bundled manifest has a test that every licence is allowed and no avoided dataset id appears | Checking only at fetch: a cached file of an avoided set would still load |
+| Cache layout | `<root>/<dataset id>/<revision>/<clip path>`. `Cache::user_default()` is `$XDG_CACHE_HOME/voco/testdata`, else `~/.cache/voco/testdata` (Linux), `~/Library/Caches/voco/testdata` (macOS), `%LOCALAPPDATA%\voco\testdata` (Windows), or `None` when no home is known; it is never inside the repository | The `dirs` crate: ten lines of our own code do it (CLAUDE rule: few dependencies). Keying by checksum only: two datasets could share a name. Omitting the revision: a bumped pin would silently reuse old files |
+| Fetch seam | `trait Fetcher { fn fetch(&self, &Dataset, &Clip) -> Result<Vec<u8>, Error> }`; `NoFetcher` always errs (offline use). The real Hugging Face fetcher is added with `hf-hub` behind a cargo feature `hf` of this crate | Calling `hf-hub` directly from the loader: every test would need the network. A fetcher returning a path: the store must verify bytes before they reach the cache |
+| Verify rule | `Store::ensure(clip) -> Result<FetchEntry>`: a cached file with the right SHA-256 is `Hit`; a missing one is `Fetched`; a present one with the wrong checksum (corrupt, truncated, empty) is replaced and reported `Refetched`. Fetched bytes whose checksum is wrong are `Error::ChecksumMismatch { clip, expected, actual }` and nothing is written | Trusting the file's size or mtime: a flipped byte would pass. Writing first and checking after: a bad file would sit in the cache |
+| Load | `Store::load(clip) -> LoadedClip { clip, dataset, license, attribution, audio, segments }`, decoding PCM16 mono WAV only. It ensures first, so a corrupt cache file is repaired, then decodes | Returning bytes only: every test would decode on its own. A decoder for FLAC and other formats: see open question 3 |
+| Fetch report | `Store::ensure_all() -> FetchReport { entries: Vec<FetchEntry { clip, path, outcome }> }` with `Display` one line per clip showing the outcome (`hit`, `fetched`, `refetched`); the whole manifest's licences are checked before the first fetch. This is the report format the Mac run and the nightly job share (8 M4a acceptance) | A per-clip `Result` list: one refused licence should stop the run before any download |
+| Errors | `Error { InvalidManifest { reason }, InvalidPath, LicenseNotAllowed { dataset, license }, UnknownClip, ChecksumMismatch { clip, expected, actual }, InvalidWav, Fetch, Io, NotImplemented }`, `#[non_exhaustive]`, own type. `NotImplemented` is a stub marker: the implementer removes it | Reusing `voco_core::Error`: no core dependency here |
+| WAV | `write_wav(&Audio) -> Vec<u8>` and `read_wav(&[u8]) -> Result<Audio>`: 44-byte header, PCM16 mono only; stereo, 8-bit, float and truncated files are `InvalidWav`; writing clamps to the 16-bit range | The `hound` crate: about eighty lines of our own code do this and keep the dependency count down |
+| Synthetic clips | `synthesize(&SynthSpec) -> Result<Synth { audio, segments }>`: deterministic (seeded xorshift, no `rand`) faint noise floor plus harmonic bursts over the requested ranges; ranges must satisfy `start < end <= total` (`end == total` allowed). `segments` are exactly the requested ranges, labelled `Speech`. One 3 s, 16 kHz clip with bursts at 0.5 to 1.2 s and 1.8 to 2.6 s is checked in as `tests/fixtures/tone-bursts-16k.wav` (96 KB) with `tests/fixtures/manifest.toml` (licence CC0-1.0: generated by us); a test requires the file to equal a fresh generation byte for byte | Committing downloaded audio: the task forbids it, and the licence and size questions go away with generated data. A binary blob nobody can regenerate: the byte-for-byte test makes drift visible |
+
+## Dependencies planned (not added in this PR)
+
+Checked with `cargo info` on 2026-12-15.
+
+| Crate | Version | Licence | Use |
+|---|---|---|---|
+| `sha2` | 0.11.3 | MIT OR Apache-2.0 | SHA-256. https://crates.io/crates/sha2 |
+| `toml` | 1.2.3 | MIT OR Apache-2.0 | manifest. https://crates.io/crates/toml |
+| `serde` (derive) | 1.0.230 | MIT OR Apache-2.0 | manifest. https://crates.io/crates/serde |
+| `hf-hub` | 1.0.0 | Apache-2.0 | feature `hf` only. https://crates.io/crates/hf-hub |
+
+Whether a hand-written SHA-256 (about sixty lines) is preferable to `sha2` is the implementer's call under the few-dependencies rule; the tests do not depend on it. `hf-hub`'s transitive licences must pass `cargo deny` before it lands.
+
+## Tests
+
+All in `crates/voco-testdata/tests/`, none touches the network or downloads anything; a fake `Fetcher` serves bytes from memory. `hash.rs` (known vectors, padding boundaries), `wav.rs` (round trip within one PCM step, header size, clamp, each refusal), `synth.rs` (length, segments, loudness contrast, determinism and seed, range boundary `end == total` ok and `end > total` refused), `license.rs` (allowed and avoided lists, case, near misses, custom list), `manifest.rs` (parsing, schema, checksum shape at 63/64/65 digits, path escapes, duplicate ids, `start == end`, labels, revision shape, required fields, licence check), `store.rs` (cache path, first fetch then hit, corrupt, truncated and empty files refetched, wrong-checksum fetch not cached, licence refusal before fetch and with a warm cache, offline use, `ensure_all` twice and its report), `fixtures.rs` (checked-in clip equals generator, manifest matches, size cap), `bundled.rs` (the datasets the spec names, licences allowed, no avoided id, URLs and attribution present, clips pinned).
+
+## Open questions for the owner
+
+1. The bundled manifest needs real pinned revisions, subsets and SHA-256 values, which means downloading the sets once. Its tests fail until then; stubs ship the schema line only. Is one-off download of the small subsets (a few MB each) approved, and who runs it?
+2. Spec 8 says `voco-fetch` is in the CLI crate. This note puts the library in `voco-testdata` and proposes the binary there too (`required-features = ["hf"]`) until `voco-cli` exists, then moving it. Acceptable, or create `voco-cli` now?
+3. Real sources are not WAV: LibriSpeech on Hugging Face is parquet, LJSpeech and MUSAN are archives and FLAC or WAV at other rates. Per-clip fetch from the pinned repo may not be possible for every set. Options, recommended first: the fetch step converts each pinned subset to 16 kHz mono PCM16 WAV once and the manifest checksums the converted file (needs a decoder dependency, to be licence-checked, for example `claxon` for FLAC); or checksum the source file and decode at load. Needs a decision before M4a implementation.
+4. AMI: its consent notes were not read here (the spec says to read them first). Left for the implementer to read before the AMI entry is added.
