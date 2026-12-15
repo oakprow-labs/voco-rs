@@ -2,19 +2,20 @@ use std::time::Duration;
 
 use crate::{Audio, Error, Segment, SegmentLabel};
 
-const NOISE_AMPLITUDE: f32 = 0.002;
+const DEFAULT_NOISE_AMPLITUDE: f32 = 0.002;
 const BURST_AMPLITUDE: f32 = 0.25;
 const FUNDAMENTAL_HZ: f32 = 150.0;
 const HARMONIC_WEIGHTS: [f32; 3] = [1.0, 0.5, 0.33];
 const FADE_SECONDS: f32 = 0.01;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SynthSpec {
     pub sample_rate: u32,
     pub total: Duration,
     pub speech: Vec<(Duration, Duration)>,
     pub seed: u64,
+    pub noise_amplitude: f32,
 }
 
 impl SynthSpec {
@@ -24,6 +25,7 @@ impl SynthSpec {
             total,
             speech: Vec::new(),
             seed: 0,
+            noise_amplitude: DEFAULT_NOISE_AMPLITUDE,
         }
     }
 
@@ -34,6 +36,11 @@ impl SynthSpec {
 
     pub fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
+        self
+    }
+
+    pub fn with_noise_amplitude(mut self, amplitude: f32) -> Self {
+        self.noise_amplitude = amplitude;
         self
     }
 }
@@ -48,6 +55,9 @@ pub fn synthesize(spec: &SynthSpec) -> Result<Synth, Error> {
     if spec.sample_rate == 0 {
         return Err(invalid("sample rate is zero"));
     }
+    if !(0.0..=1.0).contains(&spec.noise_amplitude) {
+        return Err(invalid("noise amplitude must lie in 0.0..=1.0"));
+    }
     for &(start, end) in &spec.speech {
         if start >= end || end > spec.total {
             return Err(invalid("speech range must satisfy start < end <= total"));
@@ -57,7 +67,7 @@ pub fn synthesize(spec: &SynthSpec) -> Result<Synth, Error> {
     let index = |at: Duration| (at.as_secs_f64() * rate).round() as usize;
     let mut rng = XorShift::new(spec.seed);
     let mut samples: Vec<f32> = (0..index(spec.total))
-        .map(|_| NOISE_AMPLITUDE * rng.next_signed())
+        .map(|_| spec.noise_amplitude * rng.next_signed())
         .collect();
     for &(start, end) in &spec.speech {
         let (first, last) = (index(start), index(end).min(samples.len()));

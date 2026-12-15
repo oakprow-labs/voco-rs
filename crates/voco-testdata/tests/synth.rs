@@ -104,6 +104,7 @@ fn noise_amplitude_must_lie_in_the_closed_unit_range() {
 
 #[test]
 fn zero_noise_amplitude_gives_digital_silence_outside_speech() {
-    let synth = synthesize(&SynthSpec::new(RATE, ms(100)).with_noise_amplitude(0.0)).expect("synth");
+    let synth =
+        synthesize(&SynthSpec::new(RATE, ms(100)).with_noise_amplitude(0.0)).expect("synth");
     assert!(synth.audio.samples.iter().all(|s| *s == 0.0));
 }

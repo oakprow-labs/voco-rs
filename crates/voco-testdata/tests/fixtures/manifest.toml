@@ -25,3 +25,9 @@ end_ms = 1200
 label = "speech"
 start_ms = 1800
 end_ms = 2600
+
+[[dataset.clip]]
+id = "hiss-16k"
+path = "hiss-16k.wav"
+sha256 = "22c79e6c0c6e6034de556e446737e31669c9d90ad90e01f6069d216e4ea839e1"
+sample_rate = 16000
