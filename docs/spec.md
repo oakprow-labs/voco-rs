@@ -41,6 +41,16 @@ Added from the second round of research (restated; abstracts only for the 2026 a
 - **Voice-Light** (arXiv 2609.20995, a case study of 36 turns): speculative text and audio stay private until final ASR checks promote them; playback control is reversible; a hybrid of timing and a learned checkpoint.
 - **Moshi and NemotronLabs VoiceChat**: duplex models that also stream text on the side (section 3.7). VoiceChat's licence is unresolved (section 6.6).
 
+### Why not build on an existing framework
+
+Sources: research notes of 2026-12-15 (prior art), GitHub and crates.io pages read the same day.
+
+- **Pipecat** (BSD-2-Clause, 17.8k stars) and **LiveKit Agents** (Apache-2.0, 15.6k stars) are Python and run on a server. Their Swift, Kotlin and JavaScript SDKs are transport clients that talk to that server, not on-device pipelines.
+- **TEN Framework**: its LICENSE forbids hosting on end-user devices and competing with Agora (read at https://raw.githubusercontent.com/TEN-framework/ten-framework/main/LICENSE), so it fails the licence rule (section 6.6) and the on-device goal.
+- Others read: Vocode (last push 2024-11), Ultravox (a model, not a pipeline), Bolna (phone agents), OpenBot (CopilotKit, MIT: an app, and CopilotKit's voice support is a transcribe endpoint only; the AG-UI protocol it uses is MIT and is an agent-to-UI event protocol, see the agent integration milestone).
+- **Rust**: only small early crates (skadoosh, rustvani, voicepipe; licences unverified). Useful building blocks, not pipelines: sherpa-onnx (Apache-2.0), sherpa-rs (MIT), whisper-rs (Unlicense), the LiveKit Rust SDKs (Apache-2.0).
+- **The open slot** **[ours]**: a permissive, embeddable core that runs in-process (C ABI, Python, Node, WASM, Swift/Kotlin) with full duplex, AEC, turn detection and cancellation. The pipeline comes first; front ends matter less (owner, 2026-12-15). voco-rs does not wrap a framework. The design-reference-only rule above stands: we read their designs, we copy no code or prose.
+
 Lessons we adopt:
 
 1. One event bus with an explicit upstream interrupt signal that flushes TTS and cancels the LLM stream.
@@ -323,6 +333,17 @@ Chunking fallback **[ours]**: for batch engines the chunker flushes on sentence 
 12. **Krisp** (Pipecat strategy): proprietary SDK, excluded. **LiveKit adaptive interruption model**: licence not stated, not used.
 13. Protocol and plug-in crates (all permissive, versions from crates.io 2026-12-15): tonic 0.14.10 MIT, jsonrpsee 0.26.2 MIT, tokio-tungstenite 0.30.0 MIT, wasmtime 51.0.1 Apache-2.0 WITH LLVM-exception, extism 1.42.0 BSD-3-Clause, abi_stable 0.11.3 MIT/Apache-2.0 (stale). The core needs only tokio-tungstenite for the WebSocket adapter, in a feature-gated crate.
 
+**Licence rule (owner, 2026-12-15), for dependencies, models and datasets** (including build tools, test data and the demo app):
+
+- free for commercial use, with no royalty;
+- attribution is fine;
+- nothing that forces source availability or share-alike back on voco-rs: no non-commercial, share-alike, GPL/LGPL/AGPL/MPL or custom field-of-use terms;
+- where there is a choice, prefer Apache-2.0, MIT or BSD, then other attribution-only licences (CC BY, ISC, Zlib, public domain/CC0).
+
+Each pick records its licence and URL. Applied to the later milestones: UniFFI and cbindgen are MPL-2.0 and so are excluded (14 below); the CC BY test datasets pass (section 8, test data).
+
+14. **Binding and tooling licences** (crates.io, 2026-12-15): pyo3 0.30.1 MIT OR Apache-2.0; maturin 1.16.0 MIT OR Apache-2.0; napi 3.17.0 MIT; wasm-bindgen 0.2.130 MIT OR Apache-2.0; tauri 3.0.0-alpha.7 (stable 2.x not read) Apache-2.0 OR MIT; rmcp 3.14.0 Apache-2.0; hf-hub 1.0.0 Apache-2.0; diplomat 0.17.0 MIT OR Apache-2.0; safer-ffi 0.2.0-alpha.1 MIT; flutter_rust_bridge 2.14.0-beta.2 MIT. **cbindgen 0.29.4 and uniffi 0.33.0 are MPL-2.0: excluded.**
+
 ### 6.7 Turn-taking models
 
 | Rank | Component | Code | Weights | Capability | Flag |
@@ -372,9 +393,13 @@ Each is small and has an acceptance check.
 | M1 | Workspace scaffold, `Stt`/`Mid`/`Tts` traits and `Capabilities`, fake backends | `cargo test` passes a scripted fake conversation end to end twice: once with a text-only fake Mid (STT and TTS inserted) and once with an audio-in/audio-out fake Mid (STT and TTS skipped) |
 | M2 | Event bus with `turn_id` and `seq`, turn manager state machine (section 3.5), cancellation | property test: after a cancel, no frame from the cancelled `turn_id` is emitted, even with reordered late events |
 | M3 | Audio engine: cpal in/out, resampling, playback buffer with played-frame counter | loopback recording shows no underruns over 10 minutes; counter matches samples played within one buffer |
+| M3b | **Bindings** **[ours]**: (1) a C ABI crate with a hand-written, versioned header (cbindgen is MPL-2.0, excluded); (2) Python package via PyO3 and maturin; (3) Node package via napi-rs; (4) WASM build via wasm-bindgen (which parts can run in a browser: the turn manager and event bus yes, cpal audio no, so it takes audio from the page); (5) Swift and Kotlin path: thin wrappers over the C ABI (Swift imports C directly; Kotlin through JNI or JNA). UniFFI is MPL-2.0 and excluded; diplomat (MIT OR Apache-2.0) is a candidate **[unverified]**: its Swift and Kotlin support was not read. Licences in 6.6 item 14 | Each binding runs the M1 scripted fake conversation from its own language and gets the same event sequence as the Rust test (golden event log compared byte for byte); the C header is checked in CI against the crate; the WASM build runs the same script in headless Node; every tool's licence is recorded in the PR |
 | M4 | VAD (Silero) and silence endpointing | recorded clip set: speech start and stop within tolerance; Silero licence question closed |
+| M4a | **Test data** **[ours]**: a fetch tool (`voco-fetch`, in the CLI crate) using the `hf-hub` crate (1.0.0, Apache-2.0), with pinned dataset revisions, small pinned subsets and SHA-256 checksums in a manifest, cached outside the repo (for example the user cache directory); anonymous downloads are rate limited per IP (https://huggingface.co/docs/hub/rate-limits), so CI uses a read-only `HF_TOKEN`. **Use** (all pass the licence rule): LibriSpeech test-clean and dev-clean (CC BY 4.0, https://huggingface.co/datasets/openslr/librispeech_asr) for STT; LJSpeech (public domain, https://keithito.com/LJ-Speech-Dataset/) for TTS and clean speech; MUSAN (CC BY 4.0, https://www.openslr.org/17/) for noise, music and speech in VAD and AEC tests; AMI (CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/license.shtml; read its consent notes first) for overlap; VCTK (CC-BY-4.0 per its Hugging Face card, https://huggingface.co/datasets/CSTR-Edinburgh/vctk) or LibriTTS (CC BY 4.0, https://www.openslr.org/60/). Optional: DNS Challenge parts that are Freesound CC0, AudioSet (CC BY 4.0), and its room impulse responses (Apache-2.0 only), https://github.com/microsoft/DNS-Challenge. **Avoid:** ESC-50 full (CC BY-NC 3.0); DEMAND (CC BY-SA 3.0); People's Speech (mixed CC-BY-SA, 2 TB); Common Voice (licence unverified, moved to the Mozilla Data Collective); LDC Switchboard and Fisher (paid); SwDA annotations (CC BY-NC-SA). No open two-party backchannel corpus was found: synthesise by mixing clips, or cut AMI segments. Attribution for CC BY sets goes in NOTICE (M11). PR CI uses only fake or tiny checked-in clips; real-voice runs happen on the owner's Mac (real devices, real recordings) and in a nightly job, apart from PR CI | `voco-fetch` downloads a pinned subset twice: the second run is a cache hit and every checksum matches; a corrupted cache file is detected and refetched; the manifest lists licence and URL per dataset and a test fails if an avoided licence appears; the nightly job runs the M4 and M7 checks on the fetched sets and publishes pass or fail without gating PRs; the owner's Mac run is a documented command with the same report format |
 | M5 | Anthropic and OpenAI-compatible streaming Mid compatibility crates, cancellable | cancelling mid-stream closes the connection within 100 ms (measured) |
+| M5a | **Agent integrations** **[ours]**: an MCP server exposing voice sessions (start, send text, stream events, cancel) using rmcp (Apache-2.0; its repo LICENSE says new code is Apache-2.0, older contributions may remain MIT); AG-UI events mapped from the event bus; adapters for LangGraph, the OpenAI Agents SDK and the Vercel AI SDK. **Verified to exist** (repo and licence read 2026-12-15): the MCP Rust SDK; AG-UI (MIT); LangGraph (MIT, also langgraphjs MIT); OpenAI Agents SDK (openai-agents-python MIT, openai-agents-js MIT); Vercel AI SDK (Apache-2.0 per its LICENSE file). Pipecat's own MCP server is confirmed in the notes. **Not verified:** that any of these frameworks has a hook where a voice pipeline plugs in, or an existing voice adapter; each adapter starts with a one-page read of that framework's docs, and the research notes found no existing voco-style adapter | A script drives a voice session through the MCP server (initialize, start session, text in, events out, cancel) against the fake backends; cancel stops audio within 100 ms; AG-UI event stream for one turn including an interruption validates against AG-UI's published event types; each adapter has one passing example against a fake or recorded model, and an adapter whose framework has no usable hook is dropped and recorded, not faked |
 | M6 | First STT backend (sherpa-onnx streaming) and first TTS backend (Kokoro) | CLI holds a spoken half-duplex conversation locally |
+| M6a | **Demo app** **[ours]**: a small Tauri app (Apache-2.0 OR MIT) after M6, talking to the core over the Node binding or a local WebSocket (M10), with the first STT and TTS backends. It is a demonstration, not a product. Linux needs the web-view system libraries (webkit2gtk 4.1 and GTK development packages, plus libsoup, librsvg and an appindicator library; exact package list **[unverified]**, read from https://v2.tauri.app/start/prerequisites/ before use); they are system libraries that are LGPL, linked dynamically by Tauri and not a Cargo dependency of voco-rs, which needs an owner decision under the licence rule (section 9). Installing them needs the owner's OK where it touches a build machine | the app starts, shows a live transcript and plays an answer from a local backend on the owner's Mac; a CI job builds it on Linux and macOS without publishing; a test confirms that voco-core and the bindings do not depend on the app |
 | M7 | Full-duplex: AEC with far-end tap, barge-in, history truncation by `PlayedUpTo` | scripted test: interrupt at a known sample, history contains exactly the played text |
 | M8 | Overlap handling: `AgentPaused`, reversible duck, noise/backchannel/interruption classifier (rules), resume, history rewritten to heard text | scripted audio: a 100 ms cough and a spoken "mm-hm" resume playback and log no interruption; a 3-word utterance cancels and the history ends at the heard text; a no-word noise after confirmation resumes |
 | M8a | Turn-end prediction: Smart Turn v3.2 in the hybrid endpointer; its training-data licence question closed or recorded | on a labelled clip set, false cut-offs and true-end recall reported against silence-only; the hybrid is not worse than silence-only on recall |
@@ -405,6 +430,16 @@ Deduplicated from the researcher's ten. Public names, licences and model choices
 14. Which speech-to-speech model, if any, is wanted as a first example plug-in? None read so far has a confirmed commercial licence.
 15. Test Anthropic stream cancellation and billing with a real key? Needs the owner's approval (paid API).
 
+New with the bindings, integration, test-data and demo milestones (**[ours]**; all are the owner's call):
+
+16. Package names on PyPI, npm and for the C library and Swift/Kotlin packages. Publishing is the owner's decision (repo rule: nothing is published, `publish = false`); the spec names none. Public names also pass the review panel before reaching the owner.
+17. The C ABI and the event wire format are public, versioned APIs once bindings ship: which stability promise (semver on the header, an ABI version field) does the owner want?
+18. UniFFI and cbindgen are MPL-2.0 and excluded by the licence rule. Is that the intended reading for build-time tools that are not linked into voco-rs, or may they be used? The hand-written header and thin Swift and Kotlin wrappers cost more work.
+19. The Tauri web view on Linux uses LGPL system libraries (dynamic, not a Cargo dependency). Acceptable for a demo app, or should the demo be a browser page served by the CLI?
+20. Which agent frameworks first (LangGraph, OpenAI Agents SDK, Vercel AI SDK)? Each adapter needs a verified plug-in point (section 8, M5a); drop any that has none.
+21. Hugging Face: may CI use a read-only `HF_TOKEN` (a free account token) for dataset fetches? Real-device runs on the owner's Mac: which Mac and which recordings (the owner's own voice needs consent and must not be committed)?
+22. Is AMI acceptable given its consent notes, or use only LibriSpeech, MUSAN and VCTK?
+
 ## 10. Not verified
 
 - Kyutai TTS 220 ms figure (secondary summary only) and the Kyutai 2.6B STT delay.
@@ -425,3 +460,5 @@ Deduplicated from the researcher's ten. Public names, licences and model choices
 - Whether WASM plug-ins fit real-time audio.
 - The speculation thresholds, caps and edit-distance tolerance in section 3.4: our own, unmeasured, apart from LiveKit's reference defaults.
 - The whole proposed latency budget and the barge-in budget in section 4: our own, unmeasured.
+- Binding and integration milestones: diplomat's Swift and Kotlin support; that LangGraph, the OpenAI Agents SDK and the Vercel AI SDK have a plug-in point for a voice pipeline; the exact Tauri Linux package list; Tauri stable-version licence (only the 3.0.0-alpha.7 crates.io entry was read).
+- Test data: dataset licences are as listed in the research notes of 2026-12-15 and were not re-read at the source for each file; AMI consent notes; hf-hub 1.0.0 behaviour with pinned revisions and checksums.
