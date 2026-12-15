@@ -110,7 +110,7 @@ later (M7, M9).
   sets; none with upstream files was found on the Hub on 2026-12-15.
 - Host our own cuts (needs GP's OK for a new repository or account).
 
-**Source.** M4b pull requests (#26, #27 and part 3); VCTK zip probed 2026-12-15
+**Source.** M4b pull requests #26, #27 and #29; VCTK zip probed 2026-12-15
 (https://datashare.ed.ac.uk/bitstream/handle/10283/3443/VCTK-Corpus-0.92.zip).
 
 ### Nightly real-data job
