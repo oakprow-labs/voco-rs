@@ -29,8 +29,8 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
   number, a turn manager runs the turn state machine, and cancelling a turn
   stops its late events.
 - **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
-  The current `earshot` backend is to be replaced by one whose training data
-  is documented.
+  The current `earshot` backend's training data is undocumented, and a
+  replacement is under evaluation.
 - **Tested with fakes.** Scripted STT and TTS and echo middles run whole
   conversations in the tests, with no network or audio device.
 - **Few dependencies.** Licences are limited to MIT, Apache-2.0, BSD, ISC, Zlib
@@ -44,7 +44,7 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 | ✅ | Workspace, `Stt`/`Mid`/`Tts` traits, `Capabilities`, fake backends | M1 |
 | ✅ | Event bus, turn manager, cancellation | M2 |
 | 🚧 | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz, fake device merged; the `cpal` device backend is still to come | M3 |
-| 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend is to be replaced by one with documented training data | M4 |
+| 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend's training data is undocumented, and a replacement is under evaluation | M4 |
 | 🚧 | Anthropic and OpenAI-compatible streaming middle crates. On `work/m5-mid-compat`, not merged | M5 |
 | 🔜 | Bindings (C, Python, Node, WASM), test data, agent integrations, first STT and TTS backends | M3b, M4a, M5a, M6 |
 | 💤 | Full-duplex barge-in, overlap handling, turn-end prediction, speculative generation, latency tracer, adapters, WebSocket, fallback STT | M6a to M11 |
@@ -60,6 +60,7 @@ follows.
 | Crate | Holds |
 |---|---|
 | [`voco-core`](crates/voco-core) | The traits, `Capabilities`, events, the event bus, the turn manager, and the scripted fakes and conversation harness used in tests |
+| [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine` |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad` and the silence `Endpointer` |
 
 Every crate sets `publish = false`; none is released. The planned crates and
@@ -84,7 +85,7 @@ flowchart LR
 
 M1 and M2 are done (✅). M3, M4 and M5 are in progress (🚧). The bindings
 (M3b) are planned (🔜). Full duplex and everything after it come later (💤).
-This shows the main dependencies only; every milestone's acceptance check is in
+The arrows are a simplified reading of the order, not a checked dependency list; every milestone's acceptance check is in
 section 8 of the [spec](docs/spec.md), and [docs/plan.md](docs/plan.md) lists
 them all.
 
