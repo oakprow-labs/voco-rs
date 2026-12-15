@@ -127,7 +127,7 @@ async fn replay(
     mid: &dyn Mid,
     tts: &dyn Tts,
 ) -> Result<String, Error> {
-    turn.tracer.begin(turn.id);
+    turn.tracer.begin(turn.id)?;
     let stt = ScriptedStt::new(turn.id, script.to_vec());
     let mut heard = stt.run(stream::empty().boxed(), CancelToken::new());
     let mut stopped = false;

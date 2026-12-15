@@ -148,6 +148,7 @@ impl LatencyRow {
 #[non_exhaustive]
 pub enum TraceError {
     ClockWentBackwards { last: Duration, now: Duration },
+    TurnEvicted { turn_id: TurnId },
 }
 
 impl fmt::Display for TraceError {
@@ -155,6 +156,9 @@ impl fmt::Display for TraceError {
         match self {
             TraceError::ClockWentBackwards { last, now } => {
                 write!(f, "clock went backwards from {last:?} to {now:?}")
+            }
+            TraceError::TurnEvicted { turn_id } => {
+                write!(f, "turn {} was already evicted from the tracer", turn_id.0)
             }
         }
     }
@@ -201,6 +205,7 @@ pub struct LatencyTracer<C> {
     capacity: usize,
     last: Duration,
     evicted: u64,
+    newest_evicted: Option<TurnId>,
 }
 
 impl<C: Clock> LatencyTracer<C> {
@@ -211,6 +216,7 @@ impl<C: Clock> LatencyTracer<C> {
             capacity: capacity.get(),
             last: Duration::ZERO,
             evicted: 0,
+            newest_evicted: None,
         }
     }
 
@@ -222,13 +228,14 @@ impl<C: Clock> LatencyTracer<C> {
                 now,
             });
         }
+        let turn = self.turn_mut(turn_id)?;
+        turn.set_once(mark, now);
         self.last = now;
-        self.turn_mut(turn_id).set_once(mark, now);
         Ok(())
     }
 
-    pub fn begin(&mut self, turn_id: TurnId) {
-        self.turn_mut(turn_id);
+    pub fn begin(&mut self, turn_id: TurnId) -> Result<(), TraceError> {
+        self.turn_mut(turn_id).map(|_| ())
     }
 
     pub fn turns(&self) -> impl Iterator<Item = &TurnTrace> {
@@ -243,20 +250,28 @@ impl<C: Clock> LatencyTracer<C> {
         LatencyReport::from_traces(self.turns())
     }
 
-    fn turn_mut(&mut self, turn_id: TurnId) -> &mut TurnTrace {
+    fn turn_mut(&mut self, turn_id: TurnId) -> Result<&mut TurnTrace, TraceError> {
         let found = self.turns.iter().rposition(|turn| turn.turn_id == turn_id);
         let index = match found {
             Some(index) => index,
             None => {
+                if self
+                    .newest_evicted
+                    .is_some_and(|newest| turn_id.0 <= newest.0)
+                {
+                    return Err(TraceError::TurnEvicted { turn_id });
+                }
                 if self.turns.len() == self.capacity {
-                    self.turns.pop_front();
+                    if let Some(oldest) = self.turns.pop_front() {
+                        self.newest_evicted = Some(oldest.turn_id);
+                    }
                     self.evicted += 1;
                 }
                 self.turns.push_back(TurnTrace::new(turn_id));
                 self.turns.len() - 1
             }
         };
-        &mut self.turns[index]
+        Ok(&mut self.turns[index])
     }
 }
 
