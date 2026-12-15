@@ -1,7 +1,15 @@
 //! Anthropic Messages SSE streaming as a voco `Mid`.
 
-use futures::StreamExt;
-use voco_core::{CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput};
+mod run;
+mod sse;
+
+use futures::stream::BoxStream;
+use serde_json::{Value, json};
+use voco_core::{
+    CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput, Usage,
+};
+
+use run::{Client, Item, Protocol, Request};
 
 pub const DEFAULT_API_VERSION: &str = "2026-10-21";
 pub const DEFAULT_MAX_TOKENS: u32 = 1024;
@@ -52,11 +60,15 @@ impl AnthropicConfig {
 
 pub struct AnthropicMid {
     config: AnthropicConfig,
+    client: Client,
 }
 
 impl AnthropicMid {
     pub fn new(config: AnthropicConfig) -> Result<Self, Error> {
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            client: run::client()?,
+        })
     }
 
     pub fn config(&self) -> &AnthropicConfig {
@@ -71,12 +83,85 @@ impl Mid for AnthropicMid {
 
     fn run(
         &self,
-        _input: futures::stream::BoxStream<'static, Event<MidInput>>,
-        _cancel: CancelToken,
+        input: BoxStream<'static, Event<MidInput>>,
+        cancel: CancelToken,
     ) -> EventStream<MidOutput> {
-        futures::stream::once(async {
-            Err::<Event<MidOutput>, _>(Error::Unsupported("not implemented".into()))
-        })
-        .boxed()
+        let config = self.config.clone();
+        run::run(
+            self.client.clone(),
+            input,
+            cancel,
+            move |text| build_request(&config, text),
+            Events::default(),
+        )
+    }
+}
+
+fn build_request(config: &AnthropicConfig, text: String) -> Request {
+    let mut body = json!({
+        "model": config.model,
+        "max_tokens": config.max_tokens,
+        "stream": true,
+        "messages": [{"role": "user", "content": text}],
+    });
+    if let Some(system) = &config.system {
+        body["system"] = json!(system);
+    }
+    let mut headers = vec![
+        ("content-type", "application/json".to_owned()),
+        ("anthropic-version", config.api_version.clone()),
+    ];
+    if let Some(key) = &config.api_key {
+        headers.push(("x-api-key", key.clone()));
+    }
+    Request {
+        uri: format!("{}/v1/messages", config.base_url.trim_end_matches('/')),
+        headers,
+        body: body.to_string(),
+    }
+}
+
+#[derive(Default)]
+struct Events {
+    usage: Usage,
+}
+
+impl Protocol for Events {
+    fn handle(&mut self, payload: &str) -> Item {
+        let event: Value = match serde_json::from_str(payload) {
+            Ok(event) => event,
+            Err(e) => return Item::Fail(format!("malformed stream event: {e}")),
+        };
+        match event["type"].as_str() {
+            Some("message_start") => {
+                self.usage.input_tokens = event["message"]["usage"]["input_tokens"]
+                    .as_u64()
+                    .unwrap_or(0);
+                Item::Skip
+            }
+            Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
+                match event["delta"]["text"].as_str() {
+                    Some(text) if !text.is_empty() => Item::Text(text.to_owned()),
+                    _ => Item::Skip,
+                }
+            }
+            Some("message_delta") => {
+                if let Some(tokens) = event["usage"]["output_tokens"].as_u64() {
+                    self.usage.output_tokens = tokens;
+                }
+                Item::Skip
+            }
+            Some("message_stop") => Item::Done(self.usage),
+            Some("error") => Item::Fail(error_message(&event["error"])),
+            _ => Item::Skip,
+        }
+    }
+}
+
+fn error_message(error: &Value) -> String {
+    match (error["type"].as_str(), error["message"].as_str()) {
+        (Some(kind), Some(message)) => format!("{kind}: {message}"),
+        (None, Some(message)) => message.to_owned(),
+        _ => error.to_string(),
     }
 }

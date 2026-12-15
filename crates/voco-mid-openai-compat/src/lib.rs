@@ -1,7 +1,15 @@
 //! OpenAI-compatible chat completions streaming as a voco `Mid`.
 
-use futures::StreamExt;
-use voco_core::{CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput};
+mod run;
+mod sse;
+
+use futures::stream::BoxStream;
+use serde_json::{Value, json};
+use voco_core::{
+    CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput, Usage,
+};
+
+use run::{Client, Item, Protocol, Request};
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -35,11 +43,15 @@ impl OpenAiCompatConfig {
 
 pub struct OpenAiCompatMid {
     config: OpenAiCompatConfig,
+    client: Client,
 }
 
 impl OpenAiCompatMid {
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, Error> {
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            client: run::client()?,
+        })
     }
 
     pub fn config(&self) -> &OpenAiCompatConfig {
@@ -54,12 +66,77 @@ impl Mid for OpenAiCompatMid {
 
     fn run(
         &self,
-        _input: futures::stream::BoxStream<'static, Event<MidInput>>,
-        _cancel: CancelToken,
+        input: BoxStream<'static, Event<MidInput>>,
+        cancel: CancelToken,
     ) -> EventStream<MidOutput> {
-        futures::stream::once(async {
-            Err::<Event<MidOutput>, _>(Error::Unsupported("not implemented".into()))
-        })
-        .boxed()
+        let config = self.config.clone();
+        run::run(
+            self.client.clone(),
+            input,
+            cancel,
+            move |text| build_request(&config, text),
+            Chunks::default(),
+        )
+    }
+}
+
+fn build_request(config: &OpenAiCompatConfig, text: String) -> Request {
+    let mut messages = Vec::new();
+    if let Some(system) = &config.system {
+        messages.push(json!({"role": "system", "content": system}));
+    }
+    messages.push(json!({"role": "user", "content": text}));
+    let body = json!({
+        "model": config.model,
+        "messages": messages,
+        "stream": true,
+        "stream_options": {"include_usage": true},
+    });
+    let mut headers = vec![("content-type", "application/json".to_owned())];
+    if let Some(key) = &config.api_key {
+        headers.push(("authorization", format!("Bearer {key}")));
+    }
+    Request {
+        uri: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
+        headers,
+        body: body.to_string(),
+    }
+}
+
+#[derive(Default)]
+struct Chunks {
+    usage: Usage,
+}
+
+impl Protocol for Chunks {
+    fn handle(&mut self, payload: &str) -> Item {
+        if payload.trim() == "[DONE]" {
+            return Item::Done(self.usage);
+        }
+        let chunk: Value = match serde_json::from_str(payload) {
+            Ok(chunk) => chunk,
+            Err(e) => return Item::Fail(format!("malformed stream chunk: {e}")),
+        };
+        if let Some(error) = chunk.get("error").filter(|e| !e.is_null()) {
+            return Item::Fail(error_message(error));
+        }
+        if let Some(usage) = chunk.get("usage").filter(|u| u.is_object()) {
+            self.usage = Usage::new(
+                usage["prompt_tokens"].as_u64().unwrap_or(0),
+                usage["completion_tokens"].as_u64().unwrap_or(0),
+            );
+        }
+        match chunk["choices"][0]["delta"]["content"].as_str() {
+            Some(text) if !text.is_empty() => Item::Text(text.to_owned()),
+            _ => Item::Skip,
+        }
+    }
+}
+
+fn error_message(error: &Value) -> String {
+    match (error["type"].as_str(), error["message"].as_str()) {
+        (Some(kind), Some(message)) => format!("{kind}: {message}"),
+        (None, Some(message)) => message.to_owned(),
+        _ => error.to_string(),
     }
 }

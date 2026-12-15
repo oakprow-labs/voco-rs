@@ -1,0 +1,280 @@
+use std::collections::VecDeque;
+use std::error::Error as StdError;
+use std::future::{Future, pending};
+use std::pin::pin;
+use std::time::Duration;
+
+use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt, select_biased};
+use http_body_util::{BodyExt, Full};
+use hyper::body::{Bytes, Incoming};
+use hyper::{Method, Request as HttpRequest};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::Client as HyperClient;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
+use voco_core::{
+    CancelToken, Error, Event, EventStream, MidInput, MidOutput, TextKind, TurnId, Usage,
+};
+
+use crate::sse::SseParser;
+
+const CANCEL_POLL: Duration = Duration::from_millis(10);
+const ERROR_BODY_LIMIT: usize = 4096;
+
+pub(crate) type Client = HyperClient<HttpsConnector<HttpConnector>, Full<Bytes>>;
+type Input = BoxStream<'static, Event<MidInput>>;
+type Build = Box<dyn FnOnce(String) -> Request + Send>;
+
+pub(crate) fn client() -> Result<Client, Error> {
+    let connector = HttpsConnectorBuilder::new()
+        .with_native_roots()
+        .map_err(|e| Error::Backend(format!("loading root certificates: {e}")))?
+        .https_or_http()
+        .enable_http1()
+        .build();
+    Ok(HyperClient::builder(TokioExecutor::new()).build(connector))
+}
+
+pub(crate) struct Request {
+    pub(crate) uri: String,
+    pub(crate) headers: Vec<(&'static str, String)>,
+    pub(crate) body: String,
+}
+
+pub(crate) enum Item {
+    Skip,
+    Text(String),
+    Done(Usage),
+    Fail(String),
+}
+
+pub(crate) trait Protocol: Send + 'static {
+    fn handle(&mut self, payload: &str) -> Item;
+}
+
+enum State {
+    Waiting,
+    Streaming(Incoming, SseParser),
+    Finished,
+}
+
+struct Run<P> {
+    client: Client,
+    build: Option<Build>,
+    protocol: P,
+    input: Option<Input>,
+    cancel: CancelToken,
+    turn: TurnId,
+    seq: u64,
+    state: State,
+    pending: VecDeque<MidOutput>,
+    ending: bool,
+}
+
+pub(crate) fn run<P: Protocol>(
+    client: Client,
+    input: Input,
+    cancel: CancelToken,
+    build: impl FnOnce(String) -> Request + Send + 'static,
+    protocol: P,
+) -> EventStream<MidOutput> {
+    let run = Run {
+        client,
+        build: Some(Box::new(build)),
+        protocol,
+        input: Some(input),
+        cancel,
+        turn: TurnId(0),
+        seq: 0,
+        state: State::Waiting,
+        pending: VecDeque::new(),
+        ending: false,
+    };
+    futures::stream::unfold(run, |mut run| async move {
+        let item = run.next().await?;
+        Some((item, run))
+    })
+    .boxed()
+}
+
+impl<P: Protocol> Run<P> {
+    async fn next(&mut self) -> Option<Result<Event<MidOutput>, Error>> {
+        loop {
+            if let Some(out) = self.pending.pop_front() {
+                let seq = self.seq;
+                self.seq += 1;
+                return Some(Ok(Event::new(self.turn, seq, out)));
+            }
+            if self.ending {
+                self.finish();
+            }
+            match self.state {
+                State::Finished => return None,
+                State::Waiting => self.begin().await,
+                State::Streaming(..) => self.read().await,
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        self.state = State::Finished;
+        self.input = None;
+    }
+
+    fn end_with_error(&mut self, message: String) {
+        self.pending.push_back(MidOutput::Error { message });
+        self.ending = true;
+    }
+
+    async fn begin(&mut self) {
+        let Some(build) = self.build.take() else {
+            return self.finish();
+        };
+        let Some((turn, text)) = await_request(&mut self.input, &self.cancel).await else {
+            return self.finish();
+        };
+        self.turn = turn;
+        let request = build(text);
+        let mut builder = HttpRequest::builder().method(Method::POST).uri(request.uri);
+        for (name, value) in request.headers {
+            builder = builder.header(name, value);
+        }
+        let request = match builder.body(Full::new(Bytes::from(request.body))) {
+            Ok(request) => request,
+            Err(e) => return self.end_with_error(format!("building the request: {e}")),
+        };
+        let sent = guard(&self.cancel, &mut self.input, self.client.request(request)).await;
+        match sent {
+            None => self.finish(),
+            Some(Err(e)) => self.end_with_error(format!("sending the request: {}", describe(&e))),
+            Some(Ok(response)) => {
+                let status = response.status();
+                let body = response.into_body();
+                if status.is_success() {
+                    self.state = State::Streaming(body, SseParser::default());
+                } else {
+                    self.reject(status.as_u16(), body).await;
+                }
+            }
+        }
+    }
+
+    async fn reject(&mut self, status: u16, mut body: Incoming) {
+        let mut text = Vec::new();
+        while text.len() < ERROR_BODY_LIMIT {
+            match guard(&self.cancel, &mut self.input, body.frame()).await {
+                None => return self.finish(),
+                Some(Some(Ok(frame))) => {
+                    if let Some(data) = frame.data_ref() {
+                        text.extend_from_slice(data);
+                    }
+                }
+                Some(_) => break,
+            }
+        }
+        let text = String::from_utf8_lossy(&text);
+        self.end_with_error(format!("HTTP {status}: {}", text.trim()));
+    }
+
+    async fn read(&mut self) {
+        let State::Streaming(body, sse) = &mut self.state else {
+            return;
+        };
+        let frame = match guard(&self.cancel, &mut self.input, body.frame()).await {
+            None => return self.finish(),
+            Some(None) => {
+                return self.end_with_error("connection closed before the stream ended".into());
+            }
+            Some(Some(Err(e))) => {
+                return self.end_with_error(format!("reading the stream: {}", describe(&e)));
+            }
+            Some(Some(Ok(frame))) => frame,
+        };
+        let Some(data) = frame.data_ref() else { return };
+        for payload in sse.push(data) {
+            match self.protocol.handle(&payload) {
+                Item::Skip => continue,
+                Item::Text(text) => self.pending.push_back(MidOutput::TextDelta { text }),
+                Item::Done(usage) => {
+                    self.pending.push_back(MidOutput::Done { usage });
+                    self.ending = true;
+                }
+                Item::Fail(message) => {
+                    self.pending.push_back(MidOutput::Error { message });
+                    self.ending = true;
+                }
+            }
+            if self.ending {
+                break;
+            }
+        }
+    }
+}
+
+fn describe(error: &dyn StdError) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    message
+}
+
+async fn cancelled(cancel: &CancelToken) {
+    while !cancel.is_cancelled() {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+async fn cancel_message(input: &mut Option<Input>) {
+    if let Some(stream) = input.as_mut() {
+        while let Some(event) = stream.next().await {
+            if matches!(event.kind, MidInput::Cancel(_)) {
+                return;
+            }
+        }
+        *input = None;
+    }
+    pending::<()>().await
+}
+
+async fn await_request(
+    input: &mut Option<Input>,
+    cancel: &CancelToken,
+) -> Option<(TurnId, String)> {
+    let mut cancelled = pin!(cancelled(cancel).fuse());
+    let stream = input.as_mut()?;
+    loop {
+        select_biased! {
+            () = cancelled => return None,
+            event = stream.next().fuse() => {
+                let event = event?;
+                match event.kind {
+                    MidInput::UserText { kind: TextKind::Final, text, .. } => {
+                        return Some((event.turn_id, text));
+                    }
+                    MidInput::Cancel(_) => return None,
+                    _ => {}
+                }
+            },
+        }
+    }
+}
+
+async fn guard<F: Future>(
+    cancel: &CancelToken,
+    input: &mut Option<Input>,
+    work: F,
+) -> Option<F::Output> {
+    let mut work = pin!(work.fuse());
+    let mut cancelled = pin!(cancelled(cancel).fuse());
+    let mut message = pin!(cancel_message(input).fuse());
+    select_biased! {
+        value = work => Some(value),
+        () = cancelled => None,
+        () = message => None,
+    }
+}
