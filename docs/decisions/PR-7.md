@@ -1,0 +1,5 @@
+## PR #7 — 2026-12-15
+
+Chosen: our own polyphase windowed-sinc resampler, and a `Mutex` around a preallocated ring for the playback buffer and the capture queue. No new dependencies. Rejected: `rubato` and `ringbuf`, which spec 3.2 and 6.1 name. Neither was tried; both rejections rest on the implementer's own estimates. Fitting `rubato`'s chunk sizes and delay to the exact-length rule looked as large as writing the filter, and `ringbuf`'s split halves looked unable to serve one `flush` handle (from memory, not checked). Also chosen: a 32000-frame default capture capacity, an underrun counted once per starvation episode, and a fake device on a virtual clock (rejected alternatives in [api-m3.md](../api-m3.md)). Sources: spec sections 3.2 and 6.1; https://github.com/oakprow-labs/voco-rs/pull/7.
+
+Revisit: if the filter falls short on quality or its 1024-phase limit, or the `Mutex` blocks the real-time callback once the `cpal` backend lands. The resampler swaps inside `resample.rs`; the ring becomes an SPSC ring plus atomics inside `PlaybackBuffer` and the engine. Neither changes the public API, so both are cheap to reverse.
