@@ -2,8 +2,8 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use voco_core::{
-    Clock, LatencyReport, LatencyRow, LatencyTracer, ManualClock, Mark, MonotonicClock,
-    TraceError, TurnId, percentile,
+    Clock, LatencyReport, LatencyRow, LatencyTracer, ManualClock, Mark, MonotonicClock, TraceError,
+    TurnId, percentile,
 };
 
 fn ms(value: u64) -> Duration {
@@ -15,7 +15,7 @@ fn millis(values: &[u64]) -> Vec<Duration> {
 }
 
 fn capacity(value: usize) -> NonZeroUsize {
-    NonZeroUsize::new(value).unwrap()
+    NonZeroUsize::new(value).unwrap_or(NonZeroUsize::MIN)
 }
 
 fn tracer(turns: usize) -> (ManualClock, LatencyTracer<ManualClock>) {
@@ -31,7 +31,7 @@ fn record_at(
     at_ms: u64,
 ) {
     clock.set(ms(at_ms));
-    tracer.record(TurnId(turn), mark).unwrap();
+    assert_eq!(tracer.record(TurnId(turn), mark), Ok(()));
 }
 
 fn full_turn(clock: &ManualClock, tracer: &mut LatencyTracer<ManualClock>, turn: u64, base: u64) {

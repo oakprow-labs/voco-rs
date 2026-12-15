@@ -151,7 +151,10 @@ fn turns_never_overlap_in_time() {
     let first_end = run.traces[0].mark(Mark::FirstSpeakerSample).unwrap();
     let second_start = run.traces[1].mark(Mark::SpeechEnd).unwrap();
     assert!(second_start >= first_end);
-    assert_eq!(clock.now(), run.traces[1].mark(Mark::FirstSpeakerSample).unwrap());
+    assert_eq!(
+        clock.now(),
+        run.traces[1].mark(Mark::FirstSpeakerSample).unwrap()
+    );
 }
 
 #[test]
@@ -187,7 +190,13 @@ fn a_turn_without_a_final_leaves_later_stages_incomplete_and_the_run_goes_on() {
 fn a_mid_that_never_answers_is_incomplete_and_tts_never_starts() {
     let clock = ManualClock::new();
     let turns = vec![BenchTurn::new(script("anyone?"), delays(100))];
-    let run = block_on(run_benchmark(&turns, &SilentMid, &ScriptedTts::new(), &clock)).unwrap();
+    let run = block_on(run_benchmark(
+        &turns,
+        &SilentMid,
+        &ScriptedTts::new(),
+        &clock,
+    ))
+    .unwrap();
 
     let trace = &run.traces[0];
     assert!(trace.mark(Mark::MidRequest).is_some());
