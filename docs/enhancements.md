@@ -86,35 +86,58 @@ Not a milestone yet: it waits on the owner's decision.
 
 ## Test data
 
-### Bundled real-data clips
+### A VCTK or LibriTTS clip
 
-**Limit.** The bundled manifest of `voco-testdata` (`Manifest::bundled()`)
-lists no datasets and no clips. Only generated clips (tone bursts and hiss)
-exist, so nothing checks a VAD or STT backend against real speech. The two
-tests that require real clips, `lists_the_datasets_the_spec_names_for_use` and
-`clips_carry_labelled_speech_for_the_vad_sets`, sit in
-`tests/bundled_real_data.rs` and skip unless `VOCO_REAL_DATA` is set.
+**Limit.** The bundled manifest has AMI, LibriSpeech, LJSpeech and MUSAN
+clips, but neither VCTK nor LibriTTS, so `lists_the_datasets_the_spec_names_for_use`
+(behind `VOCO_REAL_DATA`) still fails and M4b stays open. No source serves one
+of their files as a plain download that matches upstream: VCTK 0.92 is one
+11.7 GB zip on datashare.ed.ac.uk, LibriTTS is tar.gz archives on OpenSLR, and
+the Hugging Face copies found are parquet, resampled or cut.
 
-**When it matters.** For the M4 acceptance check on real speech and for every
-later milestone that measures accuracy or latency on real audio (M6, M7, M9).
+**When it matters.** For M4b's acceptance, and for TTS and multi-speaker tests
+later (M7, M9).
 
 **Options.**
 
-- Download tool: our own small HTTPS client on the hyper and rustls crates
-  that M5 already uses, fetching pinned `resolve/<revision>/<path>` files
-  (decided by GP, 2026-12-15: "Go with own client"). `hf-hub` 1.0.0 was
-  rejected: it pulls in `colored` and `option-ext` (MPL-2.0) and
-  `webpki-root-certs` (CDLA-Permissive-2.0), which the licence rule refuses,
-  and it has no feature that drops them.
-- Clip source, open for GP: parquet range reads plus a FLAC decoder from the
-  Hugging Face shards (recommended if the Hub is to be the pinned source), or
-  the OpenSLR archives, which must be downloaded whole (hundreds of MB to
-  11 GB) to take a few clips.
-- AMI, open for GP: its contract text and consent form, linked from
-  https://groups.inf.ed.ac.uk/ami/corpus/ethicsandconsent.shtml, are unread;
-  AMI stays out until they are read and show nothing beyond CC BY 4.0.
+- Fetch one zip member by byte range from VCTK's own host (recommended): the
+  datashare server answers `Range` requests (206), and the central directory
+  (12.9 MB at the end of the zip) gives each member's offset; members are
+  deflate-compressed, so the client would need an inflater (`miniz_oxide`,
+  MIT OR Zlib OR Apache-2.0, a new dependency) and a manifest field for the
+  member's offset and compressed size.
+- Stream a LibriTTS tar.gz once to check a third-party copy, as for the other
+  sets; none with upstream files was found on the Hub on 2026-12-15.
+- Host our own cuts (needs GP's OK for a new repository or account).
 
-Taken up by M4b in [plan.md](plan.md); remove this entry when M4b lands.
+**Source.** M4b pull requests #26, #27 and #29; VCTK zip probed 2026-12-15
+(https://datashare.ed.ac.uk/bitstream/handle/10283/3443/VCTK-Corpus-0.92.zip).
 
-**Source.** [api-m4a.md](api-m4a.md), "hf-hub is blocked" and "The bundled
-manifest has no data yet"; M4a pull request.
+### Nightly real-data job
+
+**Limit.** Spec M4a and M4b ask for a nightly job that runs the real-data
+checks (`VOCO_REAL_DATA=1`) and publishes pass or fail without gating PRs.
+None exists: it needs a new file under `.github/workflows/`, which is
+protected.
+
+**When it matters.** Until it exists, the real-data checks run only by hand.
+
+**Options.** A scheduled workflow running
+`VOCO_REAL_DATA=1 cargo test -p voco-testdata --features fetch` with the
+user cache kept between runs (recommended, waits on GP); or a documented
+manual command only.
+
+**Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
+
+### Retry-After and stalled downloads
+
+**Limit.** `HttpFetcher` retries with its own doubling delay and ignores a
+`Retry-After` header; a transfer that stalls is cut only by the per-attempt
+timeout. Edinburgh's AMI server answered 503 to most requests on 2026-12-15.
+
+**When it matters.** If a host asks for a longer wait, or stalls often.
+
+**Options.** Honour `Retry-After` up to a cap (recommended); an idle timeout
+that resets on every received frame.
+
+**Source.** M4b part 1 (#26).
