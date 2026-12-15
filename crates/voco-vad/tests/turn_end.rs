@@ -295,6 +295,14 @@ fn safety_timeout_equal_to_the_extended_hold() {
 }
 
 #[test]
+fn remaining_is_none_at_the_end_of_turn_and_the_rest_of_the_hold_while_waiting() {
+    let d = detector().unwrap();
+    assert_eq!(d.decide("what", None, ms(599)).remaining(), Some(ms(1)));
+    assert_eq!(d.decide("what", None, ms(600)).remaining(), None);
+    assert_eq!(d.decide("what", None, ms(601)).remaining(), None);
+}
+
+#[test]
 fn wait_reports_the_remaining_hold() {
     let d = detector().unwrap();
     assert_eq!(
