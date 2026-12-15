@@ -66,6 +66,16 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [api-m4.md](api-m4.md), "Config".
 
+### No end-to-end allocation count on the callbacks
+
+**Limit.** The callbacks split input into `buffer_frames` chunks and resample into buffers reserved at `start`, and tests check that those buffers never move or grow. No test counts allocations on the callbacks themselves, so a new allocation elsewhere in the callback path (a temporary `Vec`, a clone) would pass. A counting `#[global_allocator]` needs `unsafe impl GlobalAlloc`, which the workspace's `unsafe_code = "forbid"` refuses in voco-audio's tests.
+
+**When it matters.** When the callback code changes, and before a release claims allocation-free callbacks.
+
+**Options.** Give voco-audio its own lint table with `unsafe_code = "deny"`, allowed only in a `tests/no_alloc.rs` test binary (recommended; the test is ready on branch `work/m3-rt-alloc-count`). Alternatively, a test-only workspace crate holding the allocator, which keeps voco-audio at `forbid`. Both change lint rules and wait on GP.
+
+**Source.** The PR that split the callbacks; `crates/voco-audio/src/engine.rs`.
+
 ### An underrun right after a flush may go uncounted
 
 **Limit.** If a flush overlaps a render, `starving` can stay set, so the next short render is not counted as a new underrun episode. The played and dropped counts stay exact.
