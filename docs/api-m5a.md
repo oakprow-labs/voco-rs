@@ -1,4 +1,4 @@
-# M5a API note, part 1: the MCP server (voco-mcp)
+# M5a API note: the MCP server (voco-mcp) and AG-UI events (voco-agui)
 
 Status: M5a part 1. Spec section 8 row M5a asks for "an MCP server exposing voice sessions (start, send text, stream events, cancel) using rmcp"; its acceptance check is a script that drives a session through the server (initialize, start session, text in, events out, cancel) against the fake backends, with cancel stopping audio within 100 ms. AG-UI events and the framework adapters (LangGraph, OpenAI Agents SDK, Vercel AI SDK) are later parts. The tool names, result fields and error codes are a provisional wire surface, like the wire format of [api-m3b-wire.md](api-m3b-wire.md); voco-rs is unpublished, so each is cheap to rename.
 
@@ -36,3 +36,56 @@ rmcp; the four operations start, send text, stream events, cancel; the fake back
 ## Not in part 1
 
 AG-UI events, the framework adapters, audio input over MCP, delivery of audio samples, and the HTTP transport.
+
+## Part 2: AG-UI events (voco-agui)
+
+Status: M5a part 2. Spec section 8 row M5a asks for "AG-UI events mapped from the event bus", with the acceptance check "AG-UI event stream for one turn including an interruption validates against AG-UI's published event types". The mapping, the type names and the ids below are a provisional public interface; voco-rs is unpublished, so each is cheap to rename. Reference: the AG-UI 1.0 specification (https://docs.ag-ui.com, sources in the repository https://github.com/ag-ui-protocol/ag-ui under `docs/spec/1.0/` and the generated schema `sdks/typescript/packages/core/src/generated/schemas.ts`, read 2026-12-15 at commit e1a053f; MIT). Read as reference only; nothing is copied.
+
+### Named by the spec
+
+AG-UI; the event bus as the source; one turn with an interruption as the acceptance case.
+
+### Chosen in M5a part 2
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Crate | `voco-agui`, depending on `voco-core` and `serde` (derive) only; `serde_json` is a dev-dependency | A module of `voco-mcp`: an AG-UI consumer (usually HTTP with server-sent events) would pull in rmcp and tokio. Inside `voco-wire`: that crate is voco's own versioned format, not a third-party protocol |
+| Types | `AguiEvent` (`#[non_exhaustive]` enum, `Serialize` and `Deserialize`, tag `type` in SCREAMING_SNAKE_CASE, fields camelCase), `RunOutcome { Success, Cancelled }`, `TextRole { Assistant }`, `TokenUsage { input_tokens, output_tokens, total_tokens }` (all `Option<u64>`) | A `serde_json::Value` per event: no types for callers to match on. Hand-written JSON as in `voco-wire`: AG-UI is plain camelCase JSON that serde derives exactly, and `serde` is already in the workspace |
+| Mapper | `AguiMapper::new(thread_id)`, `start_turn(TurnId)`, `mid(&Event<MidOutput>)`, `tts(&Event<TtsOutput>)`, `finish_turn(TurnId)`, `cancel_turn(TurnId)`, each returning `Vec<AguiEvent>` in emission order | A stream adapter over the bus: the bus is not one stream (Mid and Tts run side by side, cancel comes from the caller), so a push mapper fits every driver. `AguiEncoder`: it keeps run state, it does not only encode |
+| Run | One voco turn is one AG-UI run; one mapper is one AG-UI stream and thread. `runId` is `turn-<n>`, `threadId` is the caller's (for MCP, the session id) | One run per session: a run cannot be cancelled and continued, so an interruption would end the whole session's run |
+| Run start | `RUN_STARTED` on `start_turn` or on the first event of a turn not seen before, so it always comes first | Requiring `start_turn`: an event before it would have no run to belong to |
+| Text | Mid `text_delta` opens `TEXT_MESSAGE_START` (`messageId` `turn-<n>-text`, `role` `assistant`) on its first non-empty delta, then `TEXT_MESSAGE_CONTENT` with the delta unchanged; an empty delta emits nothing (AG-UI's events page: `delta` must be non-empty) | Sending empty deltas: the schema accepts them but the prose forbids them. `TEXT_MESSAGE_CHUNK`: consumers must expand it anyway, and the explicit triple is easier to check |
+| Mid done | Closes the message (`TEXT_MESSAGE_END`); the run stays open until Tts `done` too (either order), then `RUN_FINISHED` with outcome `success` | `RUN_FINISHED` at Mid `done`: the agent is still speaking, and a barge-in during playback could no longer be reported as a cancelled run |
+| Text-only turns | `finish_turn` ends the run as `success`, closing an open message first | A "speech" option on the mapper: one call covers it, and the driver knows when its turn ends |
+| Usage | Mid `done` usage goes on `RUN_FINISHED` (`success` or `cancelled`) as one entry `{inputTokens, outputTokens, totalTokens}`; all-zero usage is left out, since voco's `Usage::default()` means "not reported" and AG-UI forbids a zero for a count with no data; `totalTokens` is left out if the sum overflows | Always sending usage: the fakes would report zeros as data |
+| Cancel | `cancel_turn` (the MCP `cancel`, or `TurnAction::Cancel(CancelTarget::Turn)`) closes an open message, then `RUN_FINISHED` with outcome `{"type":"cancelled"}`; AG-UI 1.0 lifecycle: a run stopped on purpose MUST close with the cancelled outcome | `RUN_ERROR`: the spec reserves it for failures, and a consumer must show it as one. `success`: forbidden for a stopped run |
+| Interleaved turns | An event of a new turn while another run is open cancels that run first (AG-UI forbids `RUN_STARTED` while a run is active); later events of a closed turn are dropped | Buffering the new turn until the old run ends: voco starts a new turn only after the old one is interrupted, and AG-UI forbids events after a run closes |
+| Mid error | `RUN_ERROR { message, code: "mid_error" }`, open message left unclosed; this includes voco-mcp's "the turn stopped unexpectedly" | Closing the message first: it would mark cut-off text complete |
+| Tool calls | Mid `tool_call` maps to `TOOL_CALL_START` (`toolCallId`, `toolCallName`, `parentMessageId` when the turn has a text message), `TOOL_CALL_ARGS` with the whole argument string (left out when empty), `TOOL_CALL_END` | Leaving tool calls unmapped: AG-UI has events for exactly this |
+| Not mapped | Mid `audio`, Tts `audio` (AG-UI has no audio event; samples go separately, as on the M3b wire); all Stt events (AG-UI user input arrives with the run request, and partials are revised rather than appended); `TurnSignal` and `TurnAction` other than cancel | `CUSTOM` events for audio and transcripts: a later, additive choice (see enhancements) |
+
+### Mapping table
+
+| voco event | AG-UI events |
+|---|---|
+| first event of a new turn, or `start_turn` | `RUN_STARTED` (after `RUN_FINISHED` cancelled for any other open run) |
+| Mid `text_delta`, non-empty | `TEXT_MESSAGE_START` (first in the message), `TEXT_MESSAGE_CONTENT` |
+| Mid `text_delta`, empty | none |
+| Mid `tool_call` | `TOOL_CALL_START`, `TOOL_CALL_ARGS` (non-empty arguments), `TOOL_CALL_END` |
+| Mid `done` | `TEXT_MESSAGE_END` if open; `RUN_FINISHED` success if Tts `done` was seen |
+| Mid `error` | `RUN_ERROR` with `code` `mid_error` |
+| Mid `audio` | none |
+| Tts `audio` | none |
+| Tts `done` | `RUN_FINISHED` success if Mid `done` was seen |
+| `finish_turn` | `TEXT_MESSAGE_END` if open, `RUN_FINISHED` success |
+| `cancel_turn` | `TEXT_MESSAGE_END` if open, `RUN_FINISHED` cancelled |
+| Stt events | none |
+| any event of a closed turn | none |
+
+### Dependencies
+
+None new: `serde` 1.0.230 (MIT OR Apache-2.0) and, for tests, `serde_json` 1.0.157 and `futures` 0.3.34 (MIT OR Apache-2.0), all already in the workspace.
+
+### Not in part 2
+
+The framework adapters, an AG-UI transport (HTTP with server-sent events), AG-UI output from `voco-mcp`, and `CUSTOM` events for audio, transcripts or the heard text after an interruption.

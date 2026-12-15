@@ -236,3 +236,46 @@ M3b wire format has no TTS error variant.
 (recommended); record it as a Mid error (rejected: wrong stage).
 
 **Source.** M5a part 1.
+
+### AG-UI carries no audio, transcript or heard-text events
+
+**Limit.** `voco-agui` maps text, tool calls and the run lifecycle only. Audio
+frames, Stt transcripts and the heard text after an interruption are not
+mapped; an interrupted turn's message keeps the full generated text, not what
+was played.
+
+**When it matters.** A UI that shows the user's transcript, a speaking
+indicator, or the reply cut at the point the user interrupted (M7, M8).
+
+**Options.** Namespaced `CUSTOM` events (`voco.transcript`, `voco.playback`)
+beside the standard ones, and a `MESSAGES_SNAPSHOT` restating the assistant
+message as heard after a cancel (recommended: both are additive); user
+messages as `TEXT_MESSAGE_START` with `role` `user` from Stt finals.
+
+**Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped".
+
+### AG-UI mapper remembers every closed turn
+
+**Limit.** `AguiMapper` keeps the id of every closed turn so late events of a
+turn are dropped; the set grows by one id per turn.
+
+**When it matters.** A session with very many turns (8 bytes per turn).
+
+**Options.** Keep only the highest closed id, if turn ids become strictly
+increasing per session (recommended once the engine guarantees it); cap the
+set, oldest first.
+
+**Source.** M5a part 2.
+
+### AG-UI is not yet served
+
+**Limit.** `voco-agui` is a library mapping; neither `voco-mcp` nor any other
+crate serves AG-UI events to a client yet.
+
+**When it matters.** For a UI to consume a voco session over AG-UI.
+
+**Options.** An HTTP endpoint with server-sent events, AG-UI's common
+transport (recommended, with the framework adapters); an `agui` format option
+on the MCP `stream_events` tool.
+
+**Source.** M5a part 2.
