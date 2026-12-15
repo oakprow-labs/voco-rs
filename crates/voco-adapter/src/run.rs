@@ -221,7 +221,7 @@ enum State<T> {
         input: BoxStream<'static, Outgoing>,
         cancel: CancelToken,
     },
-    Running(Running<T>),
+    Running(Box<Running<T>>),
     Finished,
 }
 
@@ -252,7 +252,7 @@ async fn step<T: Decode>(state: State<T>) -> (Option<Result<Event<T>, Error>>, S
             input,
             cancel,
         } => match start(&*launcher, options, input, cancel).await {
-            Ok(running) => running,
+            Ok(running) => Box::new(running),
             Err(error) => return (Some(Err(error)), State::Finished),
         },
         State::Running(running) => running,
