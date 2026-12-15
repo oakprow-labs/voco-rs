@@ -180,19 +180,6 @@ manual command only.
 
 **Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
 
-### Stalled downloads
-
-**Limit.** A transfer that stalls is cut only by `HttpFetcher`'s per-attempt
-timeout (60 s by default), however long the body has already been flowing.
-
-**When it matters.** If a host stalls often in the middle of a large clip.
-
-**Options.** An idle timeout that resets on every received frame
-(recommended); a lower per-attempt timeout.
-
-**Source.** M4b part 1 (#26); narrowed when the Retry-After follow-up took up
-the other half.
-
 ### Retry-After as an HTTP date
 
 **Limit.** `HttpFetcher` honours `Retry-After` on a 429 or 503 only in its
