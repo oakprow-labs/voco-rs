@@ -6,17 +6,21 @@ mod fakes;
 mod harness;
 mod history;
 mod latency;
+mod speculation;
 mod turns;
 mod types;
 
 pub use bench::{BenchTurn, BenchmarkRun, StageDelays, run_benchmark};
 pub use duplex::{Conversation, ConversationStep};
-pub use fakes::{EchoMid, LoopbackAudioMid, ScriptedStt, ScriptedTts};
+pub use fakes::{EchoMid, LoopbackAudioMid, ScriptedMid, ScriptedStt, ScriptedTts};
 pub use harness::{ConversationReport, Stage, run_conversation};
 pub use history::{HeardTextTracker, History, HistoryEntry, PlayedUpTo, Role};
 pub use latency::{
     Clock, LatencyReport, LatencyRow, LatencyTracer, ManualClock, Mark, MonotonicClock, RowSummary,
     TraceError, TurnTrace, percentile,
+};
+pub use speculation::{
+    SpeculationAction, SpeculationConfig, SpeculationOutcome, SpeculationStats, Speculator,
 };
 pub use turns::{EventBus, TurnAction, TurnGate, TurnManager, TurnSignal, TurnState};
 pub use types::{

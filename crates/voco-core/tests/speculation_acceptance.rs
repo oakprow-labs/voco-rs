@@ -129,6 +129,12 @@ fn audio_samples(tts_input: &[TtsInput], turn: TurnId) -> Result<usize, Error> {
     Ok(samples)
 }
 
+fn stop(live: Speculation) {
+    live.token.cancel();
+    let late = block_on(live.output.collect::<Vec<_>>());
+    assert!(late.is_empty(), "a cancelled speculation produced {late:?}");
+}
+
 impl Pipeline {
     fn new(config: SpeculationConfig) -> Self {
         let mid = ScriptedMid::new(reply);
@@ -161,12 +167,11 @@ impl Pipeline {
                 SpeculationAction::Discard(id) => {
                     let actions = self.signal(TurnSignal::SpeechStarted)?;
                     assert_eq!(actions, vec![TurnAction::Cancel(CancelTarget::Spec(id))]);
-                    let live = self.live.take().map(|live| (live.id, live.token));
-                    let Some((live_id, token)) = live else {
+                    let Some(live) = self.live.take() else {
                         return Err(Error::Backend("discard without a speculation".into()));
                     };
-                    assert_eq!(live_id, id);
-                    token.cancel();
+                    assert_eq!(live.id, id);
+                    stop(live);
                 }
                 SpeculationAction::Start { .. } => {
                     let actions = self.signal(TurnSignal::StablePartial)?;
@@ -235,8 +240,8 @@ impl Pipeline {
             SpeculationOutcome::Restart { cancel, input } => {
                 if let Some(live) = self.live.take() {
                     assert_eq!(cancel, Some(live.id));
-                    live.token.cancel();
                     let cancel = MidInput::Cancel(CancelTarget::Spec(live.id));
+                    stop(live);
                     let sent = self.request(cancel, CancelToken::new());
                     assert!(block_on(sent.collect::<Vec<_>>()).is_empty());
                 }
