@@ -4,9 +4,11 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::mpsc::{
+    Receiver, Sender, UnboundedReceiver, UnboundedSender, channel, unbounded,
+};
 use futures::stream::BoxStream;
-use futures::{FutureExt, StreamExt, select_biased};
+use futures::{FutureExt, SinkExt, StreamExt, select_biased};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Child;
 use tokio::task::JoinHandle;
@@ -18,6 +20,12 @@ use crate::options::AdapterOptions;
 use crate::wire::{self, Decode, Incoming, Reader};
 
 const CANCEL_POLL: Duration = Duration::from_millis(5);
+
+/// Messages read from the child and not yet taken by the stream. The channel
+/// holds one more per sender and the reader one more in hand, so at most
+/// six frames wait: 60 ms of the sample TTS's 10 ms frames, and six times the
+/// largest frame the reader accepts (2^24 samples) at worst.
+const READ_AHEAD: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
@@ -128,8 +136,9 @@ async fn write(writer: &mut BoxWriter, line: &str, samples: Option<&[f32]>) -> R
         .map_err(|e| format!("writing to the child: {e}"))
 }
 
-enum Note<T> {
-    Message(Result<Option<Incoming<T>>, String>),
+type Message<T> = Result<Option<Incoming<T>>, String>;
+
+enum Note {
     Flushed,
     Ended,
     Cancelled,
@@ -141,17 +150,17 @@ async fn cancelled(cancel: &CancelToken) {
     }
 }
 
-struct Writer<T> {
+struct Writer {
     writer: BoxWriter,
     input: BoxStream<'static, Outgoing>,
     look_ahead: bool,
     queued: VecDeque<Outgoing>,
     input_done: bool,
     cancel: CancelToken,
-    notes: UnboundedSender<Note<T>>,
+    notes: UnboundedSender<Note>,
 }
 
-impl<T> Writer<T> {
+impl Writer {
     async fn next_input(&mut self) -> Option<Outgoing> {
         match self.queued.pop_front() {
             Some(out) => Some(out),
@@ -202,12 +211,12 @@ impl<T> Writer<T> {
 /// got the cancel line and should be killed at once. With `look_ahead`, the
 /// input is read while a write is in flight, so a `Mark::Cancel` behind a
 /// blocked write cuts it off like the token.
-async fn write_loop<T>(
+async fn write_loop(
     writer: BoxWriter,
     input: BoxStream<'static, Outgoing>,
     look_ahead: bool,
     cancel: CancelToken,
-    notes: UnboundedSender<Note<T>>,
+    notes: UnboundedSender<Note>,
 ) -> bool {
     let mut state = Writer {
         writer,
@@ -268,18 +277,21 @@ async fn write_loop<T>(
     cut_off
 }
 
-async fn read_loop<T: Decode>(mut reader: Reader, notes: UnboundedSender<Note<T>>) {
+/// Stops reading while the channel is full, so a child that writes faster
+/// than the stream is polled fills its pipe and blocks.
+async fn read_loop<T: Decode>(mut reader: Reader, mut messages: Sender<Message<T>>) {
     loop {
         let message = reader.next::<T>().await;
         let last = !matches!(message, Ok(Some(_)));
-        if notes.unbounded_send(Note::Message(message)).is_err() || last {
+        if messages.send(message).await.is_err() || last {
             return;
         }
     }
 }
 
 struct Running<T> {
-    notes: UnboundedReceiver<Note<T>>,
+    messages: Receiver<Message<T>>,
+    notes: UnboundedReceiver<Note>,
     cancel: CancelToken,
     options: AdapterOptions,
     writer: Option<JoinHandle<bool>>,
@@ -355,16 +367,18 @@ async fn start<T: Decode>(
     cancel: CancelToken,
 ) -> Result<Running<T>, Error> {
     let (connection, _) = connect::<T>(launcher, &options).await?;
-    let (sender, notes) = unbounded();
+    let (note_sender, notes) = unbounded();
+    let (message_sender, messages) = channel(READ_AHEAD);
     let writer = tokio::spawn(write_loop(
         connection.writer,
         input,
         look_ahead,
         cancel.clone(),
-        sender.clone(),
+        note_sender,
     ));
-    let reader = tokio::spawn(read_loop(connection.reader, sender));
+    let reader = tokio::spawn(read_loop(connection.reader, message_sender));
     Ok(Running {
+        messages,
         notes,
         cancel,
         options,
@@ -395,14 +409,35 @@ impl<T: Decode> Running<T> {
                     None => pending().await,
                 }
             };
-            let note = select_biased! {
-                note = self.notes.next() => note,
+            let message = select_biased! {
+                note = self.notes.next() => match note {
+                    Some(Note::Flushed) => {
+                        if self.deadline().is_none() {
+                            self.last = Instant::now();
+                        }
+                        self.open_flushes += 1;
+                        continue;
+                    }
+                    Some(Note::Ended) => {
+                        if self.deadline().is_none() {
+                            self.last = Instant::now();
+                        }
+                        self.ended = true;
+                        continue;
+                    }
+                    Some(Note::Cancelled) => {
+                        self.stop_after_cancel();
+                        return None;
+                    }
+                    None => continue,
+                },
+                message = self.messages.next() => message,
                 () = expired.fuse() => return self.fail(self.timed_out()).await,
                 () = sleep(CANCEL_POLL).fuse() => continue,
             };
             let late = deadline.is_some_and(|deadline| deadline_reached(Instant::now(), deadline));
-            match note {
-                Some(Note::Message(Ok(Some(Incoming::Event(event))))) => {
+            match message {
+                Some(Ok(Some(Incoming::Event(event)))) => {
                     if late {
                         return self.fail(self.timed_out()).await;
                     }
@@ -412,38 +447,22 @@ impl<T: Decode> Running<T> {
                     }
                     return Some(Ok(event));
                 }
-                Some(Note::Message(Ok(Some(Incoming::ChildError(message))))) => {
+                Some(Ok(Some(Incoming::ChildError(message)))) => {
                     return self.fail(format!("child error: {message}")).await;
                 }
-                Some(Note::Message(Ok(Some(Incoming::Hello { .. })))) => {
+                Some(Ok(Some(Incoming::Hello { .. }))) => {
                     return self.fail("the child sent a second hello".into()).await;
                 }
-                Some(Note::Message(Ok(None))) if self.ended => {
+                Some(Ok(None)) if self.ended => {
                     self.close().await;
                     return None;
                 }
-                Some(Note::Message(Ok(None))) | None => {
+                Some(Ok(None)) | None => {
                     return self
                         .fail("the child closed its output before the end of the run".into())
                         .await;
                 }
-                Some(Note::Message(Err(message))) => return self.fail(message).await,
-                Some(Note::Flushed) => {
-                    if self.deadline().is_none() {
-                        self.last = Instant::now();
-                    }
-                    self.open_flushes += 1;
-                }
-                Some(Note::Ended) => {
-                    if self.deadline().is_none() {
-                        self.last = Instant::now();
-                    }
-                    self.ended = true;
-                }
-                Some(Note::Cancelled) => {
-                    self.stop_after_cancel();
-                    return None;
-                }
+                Some(Err(message)) => return self.fail(message).await,
             }
         }
     }
