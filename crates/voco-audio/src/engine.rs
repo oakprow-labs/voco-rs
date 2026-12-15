@@ -178,3 +178,27 @@ impl ResampleToQueue {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_queue_stage_buffer_never_grows_for_chunks_up_to_its_size() -> Result<(), AudioError> {
+        for rate in [8_000, 11_025, 16_000, 44_100, 48_000, 192_000] {
+            for max in [1, 7, 48, 480] {
+                let queue = Arc::new(Ring::new(1));
+                let mut stage =
+                    ResampleToQueue::new(rate, max, queue, Arc::new(AtomicU64::new(0)))?;
+                let before = (stage.resampled.as_ptr(), stage.resampled.capacity());
+                let input: Vec<f32> = (0..max).map(|i| (i as f32 * 0.37).sin()).collect();
+                for n in [0, 1, max, max, max.saturating_sub(1), 1, max] {
+                    stage.push(&input[..n])?;
+                    let after = (stage.resampled.as_ptr(), stage.resampled.capacity());
+                    assert_eq!(after, before, "rate {rate}, max {max}, input {n}");
+                }
+            }
+        }
+        Ok(())
+    }
+}
