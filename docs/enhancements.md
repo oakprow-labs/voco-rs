@@ -119,6 +119,45 @@ Taken up by M4b in [plan.md](plan.md); remove this entry when M4b lands.
 **Source.** [api-m4a.md](api-m4a.md), "hf-hub is blocked" and "The bundled
 manifest has no data yet"; M4a pull request.
 
+## Latency benchmark: no hardware or speculation label, text Mids only
+
+**Limit.** `run_benchmark` replays scripted turns through the fake backends
+with scripted stage delays. Its report has no label for the hardware or for
+speculation on or off, and it refuses speech-to-speech Mids.
+
+**When it matters.** For the M9 acceptance check, which reports p50 and p90 on
+named hardware, with and without speculation, over the same recorded
+conversations.
+
+**Options.**
+
+- Add the labels to `LatencyReport` (or a wrapper) when the real backends and
+  M8b's speculation land, and run the same `BenchTurn` list both ways
+  (recommended).
+- Keep the report bare and let the CLI print the labels.
+
+**Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request.
+
+## Latency tracer: the first speech end of a turn is kept
+
+**Limit.** `TurnTrace` keeps the first time of each mark. If the user pauses,
+the endpointer starts speculating, and the user resumes within the same turn
+(spec section 3.5, Speculating back to UserSpeaking), the second speech end is
+ignored, so the Endpointing and Total rows count the pause as latency.
+
+**When it matters.** Once the engine records marks from a live conversation
+with speculation (M8b and the later M9 parts). The replay benchmark cannot
+produce a second speech end.
+
+**Options.**
+
+- Make `SpeechEnd` last-wins (and clear the marks that follow it) while the
+  turn has not reached its endpoint decision (recommended).
+- Have the turn manager start a new turn id on resume, so each speech end
+  belongs to its own turn.
+
+**Source.** [api-m9.md](api-m9.md), "Repeated mark"; M9 part 1 pull request.
+
 ## Full duplex
 
 ### Truncation is chunk level
