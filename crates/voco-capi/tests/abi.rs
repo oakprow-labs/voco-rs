@@ -137,7 +137,10 @@ fn null_and_bad_arguments_are_errors_not_crashes() {
             voco_session_new_scripted(ptr::null(), ptr::null_mut()),
             VOCO_ERR_INVALID_ARG
         );
-        assert_eq!(voco_session_finish_input(ptr::null_mut()), VOCO_ERR_INVALID_ARG);
+        assert_eq!(
+            voco_session_finish_input(ptr::null_mut()),
+            VOCO_ERR_INVALID_ARG
+        );
         assert_eq!(voco_session_cancel(ptr::null_mut()), VOCO_ERR_INVALID_ARG);
         voco_session_free(ptr::null_mut());
         assert!(!voco_last_error(ptr::null()).is_null());

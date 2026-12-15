@@ -1336,6 +1336,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-capi"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "voco-core",
+ "voco-wire",
+]
+
+[[package]]
 name = "voco-core"
 version = "0.1.0"
 dependencies = [
