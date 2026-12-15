@@ -40,3 +40,14 @@ fn every_dataset_has_licence_and_source_urls_and_attribution() {
         assert!(!d.clips.is_empty(), "{} has no pinned clips", d.id);
     }
 }
+
+#[test]
+fn every_direct_clip_url_is_https() {
+    for d in bundled().datasets() {
+        for c in &d.clips {
+            if let Some(url) = &c.url {
+                assert!(url.starts_with("https://"), "{}: {url}", c.id);
+            }
+        }
+    }
+}

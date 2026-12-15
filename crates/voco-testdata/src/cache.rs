@@ -35,9 +35,11 @@ impl Cache {
     }
 
     pub fn clip_path(&self, dataset: &Dataset, clip: &Clip) -> PathBuf {
-        self.root
-            .join(&dataset.id)
-            .join(&dataset.revision)
-            .join(&clip.path)
+        let dataset_dir = self.root.join(&dataset.id);
+        if dataset.revision.is_empty() {
+            dataset_dir.join(&clip.path)
+        } else {
+            dataset_dir.join(&dataset.revision).join(&clip.path)
+        }
     }
 }

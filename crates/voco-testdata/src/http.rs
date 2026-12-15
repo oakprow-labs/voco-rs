@@ -19,7 +19,10 @@ const DEFAULT_BASE_URL: &str = "https://huggingface.co";
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_MAX_REDIRECTS: usize = 5;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const ENV_RETRIES: u32 = 5;
+const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(3);
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
+const TRANSIENT: [u16; 5] = [429, 500, 502, 503, 504];
 
 type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
@@ -30,6 +33,38 @@ pub struct HttpFetcher {
     max_bytes: u64,
     max_redirects: usize,
     timeout: Duration,
+    retries: u32,
+    retry_delay: Duration,
+}
+
+struct Failure {
+    error: Error,
+    transient: bool,
+}
+
+impl Failure {
+    fn permanent(message: String) -> Self {
+        Self {
+            error: fetch_error(message),
+            transient: false,
+        }
+    }
+
+    fn transient(message: String) -> Self {
+        Self {
+            error: fetch_error(message),
+            transient: true,
+        }
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            transient: false,
+        }
+    }
 }
 
 impl Default for HttpFetcher {
@@ -40,6 +75,8 @@ impl Default for HttpFetcher {
             max_bytes: DEFAULT_MAX_BYTES,
             max_redirects: DEFAULT_MAX_REDIRECTS,
             timeout: DEFAULT_TIMEOUT,
+            retries: 0,
+            retry_delay: DEFAULT_RETRY_DELAY,
         }
     }
 }
@@ -50,7 +87,7 @@ impl HttpFetcher {
     }
 
     pub fn from_env() -> Self {
-        let fetcher = Self::new();
+        let fetcher = Self::new().with_retries(ENV_RETRIES);
         match std::env::var("HF_TOKEN") {
             Ok(token) if !token.trim().is_empty() => fetcher.with_token(token.trim()),
             _ => fetcher,
@@ -82,7 +119,20 @@ impl HttpFetcher {
         self
     }
 
+    pub fn with_retries(mut self, retries: u32) -> Self {
+        self.retries = retries;
+        self
+    }
+
+    pub fn with_retry_delay(mut self, delay: Duration) -> Self {
+        self.retry_delay = delay;
+        self
+    }
+
     fn clip_url(&self, dataset: &Dataset, clip: &Clip) -> String {
+        if let Some(url) = &clip.url {
+            return url.clone();
+        }
         format!(
             "{}/datasets/{}/resolve/{}/{}",
             self.base_url,
@@ -92,19 +142,19 @@ impl HttpFetcher {
         )
     }
 
-    async fn get(&self, url: &str) -> Result<Vec<u8>, Error> {
-        let origin = parse(url)?;
+    async fn get(&self, url: &str) -> Result<Vec<u8>, Failure> {
+        let token_origin = parse(&self.base_url).ok();
         let client = client()?;
-        let mut current = origin.clone();
+        let mut current = parse(url)?;
         for hop in 0..=self.max_redirects {
             let response = client
-                .request(self.request(&current, &origin)?)
+                .request(self.request(&current, token_origin.as_ref())?)
                 .await
-                .map_err(|e| fetch_error(format!("GET {current}: {}", describe(&e))))?;
+                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
             let status = response.status().as_u16();
             if REDIRECTS.contains(&status) {
                 if hop == self.max_redirects {
-                    return Err(fetch_error(format!(
+                    return Err(Failure::permanent(format!(
                         "GET {url}: more than {} redirects",
                         self.max_redirects
                     )));
@@ -114,20 +164,35 @@ impl HttpFetcher {
                     .get(LOCATION)
                     .and_then(|v| v.to_str().ok())
                     .ok_or_else(|| {
-                        fetch_error(format!("GET {current}: redirect without Location"))
+                        Failure::permanent(format!("GET {current}: redirect without Location"))
                     })?;
                 current = resolve(&current, location)?;
                 continue;
             }
             if status != 200 {
-                return Err(fetch_error(format!("GET {current}: status {status}")));
+                let message = format!("GET {current}: status {status}");
+                return Err(if TRANSIENT.contains(&status) {
+                    Failure::transient(message)
+                } else {
+                    Failure::permanent(message)
+                });
             }
             return self.read_body(response).await;
         }
-        Err(fetch_error(format!("GET {url}: too many redirects")))
+        Err(Failure::permanent(format!("GET {url}: too many redirects")))
     }
 
-    fn request(&self, uri: &Uri, origin: &Uri) -> Result<Request<Empty<Bytes>>, Error> {
+    async fn attempt(&self, url: &str) -> Result<Vec<u8>, Failure> {
+        tokio::time::timeout(self.timeout, self.get(url))
+            .await
+            .unwrap_or_else(|_| Err(Failure::transient(format!("GET {url}: timed out"))))
+    }
+
+    fn request(
+        &self,
+        uri: &Uri,
+        token_origin: Option<&Uri>,
+    ) -> Result<Request<Empty<Bytes>>, Error> {
         let mut builder = Request::builder()
             .method(Method::GET)
             .uri(uri.clone())
@@ -135,7 +200,11 @@ impl HttpFetcher {
                 USER_AGENT,
                 concat!("voco-testdata/", env!("CARGO_PKG_VERSION")),
             );
-        if let Some(token) = self.token.as_ref().filter(|_| same_origin(uri, origin)) {
+        if let Some(token) = self
+            .token
+            .as_ref()
+            .filter(|_| token_origin.is_some_and(|origin| same_origin(uri, origin)))
+        {
             builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
         }
         builder
@@ -146,8 +215,9 @@ impl HttpFetcher {
     async fn read_body(
         &self,
         response: hyper::Response<hyper::body::Incoming>,
-    ) -> Result<Vec<u8>, Error> {
-        let limit_error = || fetch_error(format!("body exceeds the {} byte limit", self.max_bytes));
+    ) -> Result<Vec<u8>, Failure> {
+        let limit_error =
+            || Failure::permanent(format!("body exceeds the {} byte limit", self.max_bytes));
         let declared = response
             .headers()
             .get(CONTENT_LENGTH)
@@ -160,7 +230,7 @@ impl HttpFetcher {
         let mut bytes = Vec::new();
         while let Some(frame) = body.frame().await {
             let frame =
-                frame.map_err(|e| fetch_error(format!("reading body: {}", describe(&e))))?;
+                frame.map_err(|e| Failure::transient(format!("reading body: {}", describe(&e))))?;
             if let Some(data) = frame.data_ref() {
                 if (bytes.len() + data.len()) as u64 > self.max_bytes {
                     return Err(limit_error());
@@ -178,11 +248,18 @@ impl Fetcher for HttpFetcher {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        runtime.block_on(async {
-            tokio::time::timeout(self.timeout, self.get(&url))
-                .await
-                .unwrap_or_else(|_| Err(fetch_error(format!("GET {url}: timed out"))))
-        })
+        let mut delay = self.retry_delay;
+        for attempt in 0..=self.retries {
+            match runtime.block_on(self.attempt(&url)) {
+                Ok(bytes) => return Ok(bytes),
+                Err(failure) if failure.transient && attempt < self.retries => {
+                    std::thread::sleep(delay);
+                    delay = delay.saturating_mul(2);
+                }
+                Err(failure) => return Err(failure.error),
+            }
+        }
+        Err(fetch_error(format!("GET {url}: no attempt made")))
     }
 }
 
