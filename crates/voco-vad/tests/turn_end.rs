@@ -25,8 +25,8 @@ fn custom() -> Result<TurnEndDetector, TurnEndError> {
 fn assert_ends_exactly_at(detector: &TurnEndDetector, tail: &str, p: Option<f32>, hold: Duration) {
     assert_eq!(detector.hold(tail, p), hold, "hold for {tail:?} {p:?}");
     assert_eq!(
-        detector.decide(tail, p, hold - NANO),
-        TurnEndDecision::Wait { remaining: NANO },
+        detector.decide(tail, p, hold - NANO).remaining(),
+        Some(NANO),
         "just under {hold:?} for {tail:?} {p:?}"
     );
     assert_eq!(
@@ -306,13 +306,10 @@ fn remaining_is_none_at_the_end_of_turn_and_the_rest_of_the_hold_while_waiting()
 fn wait_reports_the_remaining_hold() {
     let d = detector().unwrap();
     assert_eq!(
-        d.decide("what", None, Duration::ZERO),
-        TurnEndDecision::Wait { remaining: ms(600) }
+        d.decide("what", None, Duration::ZERO).remaining(),
+        Some(ms(600))
     );
-    assert_eq!(
-        d.decide("what", None, ms(250)),
-        TurnEndDecision::Wait { remaining: ms(350) }
-    );
+    assert_eq!(d.decide("what", None, ms(250)).remaining(), Some(ms(350)));
     assert_eq!(
         d.decide("what", None, Duration::MAX),
         TurnEndDecision::EndOfTurn
@@ -495,7 +492,7 @@ fn never_ends_before_the_shortest_hold_nor_waits_past_the_safety_timeout() {
         let hold = d.hold(tail, p);
         assert!(hold >= shortened && hold <= safety, "{ctx}");
         match decision {
-            TurnEndDecision::Wait { remaining } => {
+            TurnEndDecision::Wait { remaining, .. } => {
                 assert!(remaining > Duration::ZERO, "{ctx}");
                 assert_eq!(silence + remaining, hold, "{ctx}");
             }

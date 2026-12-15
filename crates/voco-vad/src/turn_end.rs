@@ -192,8 +192,20 @@ fn invalid(reason: String) -> TurnEndError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TurnEndDecision {
-    Wait { remaining: Duration },
+    #[non_exhaustive]
+    Wait {
+        remaining: Duration,
+    },
     EndOfTurn,
+}
+
+impl TurnEndDecision {
+    pub fn remaining(&self) -> Option<Duration> {
+        match self {
+            Self::Wait { remaining } => Some(*remaining),
+            Self::EndOfTurn => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
