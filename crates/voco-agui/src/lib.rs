@@ -3,5 +3,5 @@
 mod event;
 mod mapper;
 
-pub use event::{AguiEvent, RunOutcome, TextRole, TokenUsage};
+pub use event::{AguiEvent, CustomEvent, RunOutcome, TextRole, TokenUsage, Transcript};
 pub use mapper::AguiMapper;

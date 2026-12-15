@@ -50,6 +50,35 @@ pub enum AguiEvent {
     ToolCallEnd {
         tool_call_id: String,
     },
+    Custom(CustomEvent),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "name", content = "value")]
+#[non_exhaustive]
+pub enum CustomEvent {
+    #[serde(rename = "voco.transcript")]
+    Transcript(Transcript),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Transcript {
+    pub text: String,
+    #[serde(rename = "final")]
+    pub is_final: bool,
+    pub turn_id: u64,
+}
+
+impl Transcript {
+    pub fn new(text: impl Into<String>, is_final: bool, turn_id: u64) -> Self {
+        Self {
+            text: text.into(),
+            is_final,
+            turn_id,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

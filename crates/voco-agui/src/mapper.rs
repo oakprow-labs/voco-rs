@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
-use voco_core::{Event, MidOutput, ToolCall, TtsOutput, TurnId, Usage};
+use voco_core::{Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
 
-use crate::{AguiEvent, RunOutcome, TextRole, TokenUsage};
+use crate::{AguiEvent, CustomEvent, RunOutcome, TextRole, TokenUsage, Transcript};
 
 const MID_ERROR_CODE: &str = "mid_error";
 
@@ -83,6 +83,22 @@ impl AguiMapper {
             }
             self.finish_if_done(&mut out);
         }
+        out
+    }
+
+    pub fn stt(&mut self, event: &Event<SttEvent>) -> Vec<AguiEvent> {
+        let mut out = Vec::new();
+        let SttEvent::Final { text, .. } = &event.kind else {
+            return out;
+        };
+        if text.is_empty() || !self.enter(event.turn_id, &mut out) {
+            return out;
+        }
+        out.push(AguiEvent::Custom(CustomEvent::Transcript(Transcript::new(
+            text.clone(),
+            true,
+            event.turn_id.0,
+        ))));
         out
     }
 
