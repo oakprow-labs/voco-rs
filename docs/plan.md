@@ -16,7 +16,7 @@ in it; the notes are listed in [README.md](README.md).
 - [x] **M2. Event bus, turn manager, cancellation.** merged in #4.
 - [ ] **M3. Audio engine.** in flight on `work/m3-audio-engine`.
 - [ ] **M3b. Bindings.**
-- [ ] **M4. VAD.** earshot backend and silence endpointer merged in #6; the Silero licence question of the acceptance check is still open (see [api-m4.md](api-m4.md)).
+- [ ] **M4. VAD.** `Vad` trait, earshot backend and silence endpointer merged in #6. Open: the owner asked (2026-12-15) for a backend whose training data is documented to replace earshot (see [api-m4.md](api-m4.md)).
 - [ ] **M4a. Test data.**
 - [ ] **M5. Anthropic and OpenAI-compatible Mid crates.** in flight on `work/m5-mid-compat`.
 - [ ] **M5a. Agent integrations.**

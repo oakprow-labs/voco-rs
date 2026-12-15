@@ -28,8 +28,9 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 - **Turn handling.** An event bus numbers events with a turn id and a sequence
   number, a turn manager runs the turn state machine, and cancelling a turn
   stops its late events.
-- **Voice activity detection.** A `Vad` trait with the pure-Rust `earshot`
-  backend, and a silence endpointer on top.
+- **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
+  The current `earshot` backend is to be replaced by one whose training data
+  is documented.
 - **Tested with fakes.** Scripted STT and TTS and echo middles run whole
   conversations in the tests, with no network or audio device.
 - **Few dependencies.** Licences are limited to MIT, Apache-2.0, BSD, ISC, Zlib
@@ -43,7 +44,7 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 | ✅ | Workspace, `Stt`/`Mid`/`Tts` traits, `Capabilities`, fake backends | M1 |
 | ✅ | Event bus, turn manager, cancellation | M2 |
 | 🚧 | Audio engine: cpal in and out, resampling, playback counter. On `work/m3-audio-engine`, not merged | M3 |
-| 🚧 | VAD and silence endpointing. The `earshot` backend and the endpointer are merged; Silero waits on its licence question | M4 |
+| 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend is to be replaced by one with documented training data | M4 |
 | 🚧 | Anthropic and OpenAI-compatible streaming middle crates. On `work/m5-mid-compat`, not merged | M5 |
 | 🔜 | Bindings (C, Python, Node, WASM), test data, agent integrations, first STT and TTS backends | M3b, M4a, M5a, M6 |
 | 💤 | Full-duplex barge-in, overlap handling, turn-end prediction, speculative generation, latency tracer, adapters, WebSocket, fallback STT | M6a to M11 |
