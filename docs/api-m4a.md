@@ -34,15 +34,15 @@ The library half: manifest format and parser, licence allow list, cache layout, 
 
 | Item | Choice | Rejected alternative, and why |
 |---|---|---|
-| Where `voco-fetch` lives | In `voco-testdata` behind the `hf` feature until `voco-cli` exists, then it moves. Not built in this PR: see "hf-hub is blocked" | Creating `voco-cli` now for one binary: a crate with a single binary and no other content |
-| Clip format | The fetch step converts each pinned clip once to 16 kHz mono PCM16 WAV; the manifest checksums the converted file, so the loader only reads WAV | Checksumming the source and decoding at load: it puts a decoder in every test run. Decoder crates (`hf` feature only) must be MIT, Apache-2.0, BSD, ISC or Zlib; none is added yet |
+| Where `voco-fetch` lives | In `voco-testdata` behind a cargo feature until `voco-cli` exists, then it moves. Not built in this PR; it comes in M4b on our own HTTPS client (see "hf-hub is blocked") | Creating `voco-cli` now for one binary: a crate with a single binary and no other content |
+| Clip format | The fetch step converts each pinned clip once to 16 kHz mono PCM16 WAV; the manifest checksums the converted file, so the loader only reads WAV | Checksumming the source and decoding at load: it puts a decoder in every test run. Decoder crates (fetch feature only) must be MIT, Apache-2.0, BSD, ISC or Zlib; none is added yet |
 | SHA-256 | `sha2` 0.11.3 | A hand-written SHA-256 (about sixty lines): the crate is MIT OR Apache-2.0, small, and its digests are what the checksums in the manifest must match |
 | Invalid synth spec | New variant `Error::InvalidSynth(String)` for a zero rate or a range that breaks `start < end <= total` | Reusing `InvalidManifest`: a generator spec is not a manifest |
 | Dataset id | Must be a plain name (letters, digits, `.`, `-`, `_`, not `.` or `..`), since it is a cache directory name. Clip paths also refuse `:` and NUL besides the rules above | Allowing any string: a dataset id of `../x` would leave the cache like a clip path would |
 | Unknown manifest keys | Refused (`deny_unknown_fields`) | Ignoring them: a mistyped `sha256` key would pass as a missing one only by luck |
 | Cache writes | Bytes go to `<file>.part`, then rename | Writing in place: a crash would leave a half file that the checksum would then repair, but readers would see it meanwhile |
 | Fixture generator | `cargo run -p voco-testdata --example gen_fixtures` writes `tests/fixtures/tone-bursts-16k.wav`, `hiss-16k.wav` and `manifest.toml` (CC0-1.0); the byte-for-byte test guards drift | A test that rewrites the files: a test must not change the tree |
-| Hiss clip (GP, 2026-12-15: keep earshot 2.0.0 for M4, add a hiss case) | `SynthSpec::noise_amplitude` (`f32`, default `0.002`, must lie in `0.0..=1.0`, else `InvalidSynth`) and `with_noise_amplitude`. `hiss-16k.wav`: 1.5 s of white noise at amplitude 0.1 (RMS about 0.058, as loud as the bursts), seed 11, no segments, so its expected label is no speech. `SynthSpec` loses `Eq` (an `f32` field) | A separate `hiss()` generator: a second entry point for what is one parameter. Labelling the hiss with a `Noise` segment: the generator only emits `Speech`, and no segments already means no speech to the VAD check |
+| Hiss clip (GP, 2026-12-15: keep earshot 2.0.0 for M4, add a hiss case) | `SynthSpec::noise_amplitude` (`f32`, default `0.002`, must lie in `0.0..=1.0`, else `InvalidSynth`) and `with_noise_amplitude`. `hiss-16k.wav`: 1.5 s of white noise at amplitude 0.1 (RMS about 0.058, some thirty times the default floor), seed 11, no segments, so its expected label is no speech. `SynthSpec` loses `Eq` (an `f32` field) | A separate `hiss()` generator: a second entry point for what is one parameter. Labelling the hiss with a `Noise` segment: the generator only emits `Speech`, and no segments already means no speech to the VAD check |
 
 ### hf-hub is blocked
 
@@ -71,7 +71,7 @@ Checked with `cargo info` on 2026-12-15. `sha2`, `toml` and `serde` are added; `
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 | SHA-256. https://crates.io/crates/sha2 |
 | `toml` | 1.2.3 | MIT OR Apache-2.0 | manifest. https://crates.io/crates/toml |
 | `serde` (derive) | 1.0.230 | MIT OR Apache-2.0 | manifest. https://crates.io/crates/serde |
-| `hf-hub` | 1.0.0 | Apache-2.0 | feature `hf` only. https://crates.io/crates/hf-hub |
+| `hf-hub` | 1.0.0 | Apache-2.0 | not added: its tree fails the licence rule; rejected for our own client (GP, 2026-12-15). https://crates.io/crates/hf-hub |
 
 The new transitive crates of `sha2`, `toml` and `serde` are all MIT, Apache-2.0, Unicode-3.0 or a dual licence with one of those (checked with `cargo metadata`).
 
