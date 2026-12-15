@@ -117,7 +117,7 @@ fn redirect_hops_are_capped_at_exactly_the_limit() {
             None => Reply::Redirect(302, "/hop/1".into()),
         })
     };
-    let at_limit = hops(4);
+    let at_limit = hops(5);
     let fetcher = HttpFetcher::new()
         .with_base_url(at_limit.url())
         .with_max_redirects(5);
@@ -125,12 +125,15 @@ fn redirect_hops_are_capped_at_exactly_the_limit() {
         fetch_clip(&fetcher, &good_manifest()).expect("5 redirects are allowed"),
         b"end"
     );
-    let over = hops(5);
+    let over = hops(6);
     let fetcher = HttpFetcher::new()
         .with_base_url(over.url())
         .with_max_redirects(5);
     let err = fetch_clip(&fetcher, &good_manifest()).expect_err("6 redirects are refused");
-    assert!(matches!(&err, Error::Fetch(m) if m.contains("redirect")), "{err:?}");
+    assert!(
+        matches!(&err, Error::Fetch(m) if m.contains("redirect")),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -147,7 +150,10 @@ fn body_cap_accepts_at_and_under_and_refuses_over() {
         let got = fetch_clip(&fetcher, &good_manifest());
         assert_eq!(got.is_ok(), ok, "length {len}: {got:?}");
         if let Err(err) = got {
-            assert!(matches!(&err, Error::Fetch(m) if m.contains("limit")), "{err:?}");
+            assert!(
+                matches!(&err, Error::Fetch(m) if m.contains("limit")),
+                "{err:?}"
+            );
         }
     }
 }
@@ -164,7 +170,9 @@ fn body_cap_also_applies_without_a_content_length() {
 #[test]
 fn a_truncated_body_is_an_error() {
     let server = Server::start(|_| {
-        Reply::Raw(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcd".to_vec())
+        Reply::Raw(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcd".to_vec(),
+        )
     });
     assert!(matches!(fetch_with(&server.url()), Err(Error::Fetch(_))));
 }
@@ -176,7 +184,10 @@ fn a_silent_server_times_out() {
     let started = Instant::now();
     let err = fetch_clip(&fetcher, &good_manifest()).expect_err("must time out");
     assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(matches!(&err, Error::Fetch(m) if m.contains("timed out")), "{err:?}");
+    assert!(
+        matches!(&err, Error::Fetch(m) if m.contains("timed out")),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -210,9 +221,8 @@ fn no_token_means_no_authorization_header() {
 fn the_token_is_not_forwarded_to_another_host() {
     let target = Server::serving(b"cdn-bytes".to_vec());
     let target_port = target.port();
-    let origin = Server::start(move |_| {
-        Reply::Redirect(302, format!("http://localhost:{target_port}/cdn"))
-    });
+    let origin =
+        Server::start(move |_| Reply::Redirect(302, format!("http://localhost:{target_port}/cdn")));
     let fetcher = fetcher_for(&origin).with_token("secret-token");
     assert_eq!(
         fetch_clip(&fetcher, &good_manifest()).expect("fetch"),
@@ -321,9 +331,5 @@ fn wrong_bytes_from_the_server_are_rejected_and_not_cached() {
     ));
     let manifest = good_manifest();
     let (dataset, clip) = manifest.clip("burst-a").expect("clip");
-    assert!(
-        !Cache::new(dir.path())
-            .clip_path(dataset, clip)
-            .exists()
-    );
+    assert!(!Cache::new(dir.path()).clip_path(dataset, clip).exists());
 }
