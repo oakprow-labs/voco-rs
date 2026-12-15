@@ -170,11 +170,12 @@ Taken up by M4b in [plan.md](plan.md); remove this entry when M4b lands.
 **Source.** [api-m4a.md](api-m4a.md), "hf-hub is blocked" and "The bundled
 manifest has no data yet"; M4a pull request.
 
-## Latency benchmark: no hardware or speculation label, text Mids only
+## Latency benchmark: no hardware label, text Mids only
 
 **Limit.** `run_benchmark` replays scripted turns through the fake backends
-with scripted stage delays. Its report has no label for the hardware or for
-speculation on or off, and it refuses speech-to-speech Mids.
+with scripted stage delays. `run_benchmark_with` adds a speculation option and
+`BenchmarkRun::speculation` says whether a run speculated, but the report has
+no label for the hardware, and it refuses speech-to-speech Mids.
 
 **When it matters.** For the M9 acceptance check, which reports p50 and p90 on
 named hardware, with and without speculation, over the same recorded
@@ -182,12 +183,12 @@ conversations.
 
 **Options.**
 
-- Add the labels to `LatencyReport` (or a wrapper) when the real backends and
-  M8b's speculation land, and run the same `BenchTurn` list both ways
-  (recommended).
-- Keep the report bare and let the CLI print the labels.
+- Add a hardware label to `BenchmarkOptions` and `BenchmarkRun` when the real
+  backends land (recommended).
+- Keep the report bare and let the CLI print the label.
 
-**Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request.
+**Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request;
+the speculation label came with M8b part 2.
 
 ## Latency tracer: the first speech end of a turn is kept
 
@@ -278,24 +279,9 @@ tools, system, history, then the user text, with the cache breakpoint before
 the user text (recommended); keep speculation to in-process Mids.
 
 **Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt"; M8b
-pull request.
-
-### The speculator is not wired into the conversation
-
-**Limit.** `Speculator` sits beside `TurnManager`; the caller turns its
-actions into turn signals (a discard is signalled as `SpeechStarted`) and runs
-one Mid request per speculation. `Conversation` does not hold one, and the
-benchmark has no speculation option.
-
-**When it matters.** When the engine drives a live conversation, and for M9's
-with-and-without-speculation report.
-
-**Options.** Give `Conversation` an optional `Speculator` and route STT events
-and Mid output through it, and give `run_benchmark` a `SpeculationConfig`
-that records `SpeculationStart` (recommended, after M8 lands); keep the
-wiring in the engine only.
-
-**Source.** [api-m8b.md](api-m8b.md); M8b pull request.
+pull request. Checked again in M8b part 2: both crates still send only
+`[system?, user]`, so the order is left for the change that gives them history
+and tools.
 
 ### Matching ignores sentence punctuation, including a question mark
 
@@ -399,6 +385,53 @@ transport (recommended, with the framework adapters); an `agui` format option
 on the MCP `stream_events` tool.
 
 **Source.** M5a part 2.
+
+### Conversation does not own a speculation's cancel token
+
+**Limit.** `Conversation` returns `Cancel(Spec(id))` for a discarded or
+interrupted speculation, but holds no `CancelToken` for it: the caller must
+stop that Mid stream and free it.
+
+**When it matters.** In the async engine, where a forgotten cancel leaves a
+Mid request running and billing tokens.
+
+**Options.** Let the engine task own one `CancelToken` per speculation and
+fire it on `Cancel(Spec)` (recommended, when the async engine lands); have
+`Conversation` hold the tokens itself, which ties a synchronous state machine
+to the runtime.
+
+**Source.** M8b part 2 (PR #36).
+
+### The benchmark never reaches `max_speech_duration`
+
+**Limit.** `run_benchmark_with` applies a turn's STT events at the turn's
+start, so a turn is never long enough to hit `max_speech_duration`; that cap
+is only covered by the `Conversation` tests.
+
+**When it matters.** For a benchmark of long turns, where the skip changes
+the latency with speculation on.
+
+**Options.** Replay STT events at their scripted times (recommended, with the
+hardware label below); add a benchmark-only duration field to `BenchTurn`.
+
+**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
+
+### Benchmark speculation counts and multi-final turns
+
+**Limit.** The fakes take no time, so a speculation's whole output is read
+when it starts: `wasted_tokens` counts every delta of a discarded
+speculation, more than a real stream cut short would. A turn with several
+finals is sent as one request (finals joined with spaces) with speculation
+on, but final by final without it.
+
+**When it matters.** When comparing `wasted_tokens`, or the two modes, on
+scripts with several finals per turn.
+
+**Options.** Pace the fake Mid's output with the clock and cut it at the
+cancel (recommended, with real backends); send finals one by one in both
+modes.
+
+**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
 
 ### Out-of-process adapter: a fresh child per run
 
