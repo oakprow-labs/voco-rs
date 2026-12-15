@@ -28,6 +28,7 @@ Status: M3, implemented. Spec sections 3.1, 3.2, 6.1 and 7 give the data flow (d
 ## Feature and dependencies
 
 - Features: `cpal` (off by default) will hold the real backend, `CpalDevice`. It is not declared in this commit: the tests do not need it, and declaring an optional dependency adds `cpal` and its ALSA crates to `Cargo.lock`. The implementer adds the feature with the backend.
+- `CpalDevice` (feature `cpal`, `crates/voco-audio/src/cpal_device.rs`): `CpalDevice::new() -> Result<Self, AudioError>` opens the default output and input devices, `with_buffer_frames(usize)`, `stream_errors() -> u64`, and the `AudioDevice` trait. See "Real-device backend" below.
 - On the authoring box `pkg-config --exists alsa` fails and `/usr/include/alsa` is absent (only the runtime `libasound.so.2` is installed), so `alsa-sys` cannot build and `cpal` stays off here. CI needs the ALSA development package (`libasound2-dev` on Debian and Ubuntu) to build with the feature.
 - Implemented with no new dependencies; this departs from spec 3.2 and 6.1, which name `rubato` and `ringbuf`:
   - Resampler: our own polyphase windowed-sinc filter (8 zero crossings, at most 1024 phases), so the exact output-length rule above holds for any chunking. Rejected: `rubato`. The implementer's own estimate, not tested: fitting its fixed chunk sizes and filter delay to the exact-length rule would take a wrapper about as large as the filter. `rubato` was not tried.
@@ -36,9 +37,28 @@ Status: M3, implemented. Spec sections 3.1, 3.2, 6.1 and 7 give the data flow (d
   - `[profile.dev.package.voco-audio] opt-level = 3` in the root `Cargo.toml`, so the 10-minute virtual loopback test takes about 2 s in debug instead of about 51 s.
 - Candidates checked on crates.io, 2026-12-15, for later: `rubato` 5.1.1, MIT OR Apache-2.0, https://crates.io/crates/rubato (rust-version 1.87); `ringbuf` 0.6.0, MIT OR Apache-2.0, https://crates.io/crates/ringbuf; `cpal` 0.18.2, Apache-2.0, https://crates.io/crates/cpal (rust-version 1.85, behind the feature). None is added in M3.
 
+## Real-device backend
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Devices | The host's default output and default input device, at the output device's default sample rate. `config()` reports that rate and the requested buffer (default 480 frames); the buffer is passed as `BufferSize::Fixed`, clamped into the range the device reports, and left to the driver when the device reports none | Letting each side run at its own rate: `AudioDevice` has one `sample_rate`. If the input device cannot run at the output rate, `start` fails with `AudioError::Device`; resampling inside the backend is not done |
+| Channels and format | Streams are opened as `f32` with the device's default channel count. Input frames are averaged to mono (chunks of 4096 frames, no allocation in the callback); output mono is copied to every channel | Mono-only streams: many devices refuse them. Taking one channel of the input: loses a microphone that sits on the second channel |
+| Callback granularity | The callbacks are handed at most 4096 frames at a time, whatever size the driver delivers | Allocating a scratch buffer to the driver's size: a heap allocation in the real-time callback |
+| Errors | Every cpal error becomes `AudioError::Device("<step>: <cause>")`; no default device is `Device` too. Errors after start (xrun, device change) only increment `stream_errors()` | A new `AudioError` variant, or logging: both widen the public surface for something a caller can already read from the counter |
+| Lifecycle | `start` builds and plays both streams and keeps them in the device; a second `start` is `Device("device already started")`; dropping the device stops them | Restartable device: no caller needs it yet |
+
+Tests that need no sound card run everywhere: the channel conversion, buffer clamping and error mapping are plain functions in `adapt.rs` with unit tests (compiled in every test run, with or without the feature). `tests/cpal.rs` opens the real default devices; with no device, or one that will not start, a test prints `skipping: ...` and returns early (no `#[ignore]`). CI runners have no audio device, so there these tests only exercise the skip path: the cpal code is compiled, linted and its helpers tested, and device behaviour is checked by hand.
+
+### Manual hardware loopback check (macOS or Linux, with a speaker and a microphone)
+
+1. `cargo test -p voco-audio --features cpal -- --nocapture`. A line starting `skipping:` means no device was usable; fix that first (System Settings, Sound; on macOS the terminal needs microphone permission).
+2. Run a loopback of the engine on `CpalDevice`: start `AudioEngine` on `CpalDevice::new()`, read the capture queue with `read_capture`, resample 16 kHz back to the device rate and `push` it into `engine.playback()` for 10 minutes. Use headphones, or the microphone feeds the speaker.
+3. Pass when, after 10 minutes: `playback.underruns() == 0`, `engine.capture_dropped() == 0`, `device.stream_errors() == 0`, and `playback.played_frames()` is within one `buffer_frames` of the frames the output callback was asked for (count them in a wrapper callback).
+4. Repeat once with the default output switched to another device (for example Bluetooth headphones) to see the `stream_errors()` count move on a device change.
+
 ## Acceptance (spec section 8, M3)
 
-"Loopback recording shows no underruns over 10 minutes; counter matches samples played within one buffer" needs hardware. The tests run it on the fake device's virtual clock: 10 simulated minutes of capture, 48 kHz to 16 kHz and back, into the playback buffer; `underruns() == 0` at the end, and at every step `|played_frames() - device.frames_played()| <= buffer_frames`. A hardware run stays a manual check for the `cpal` backend.
+"Loopback recording shows no underruns over 10 minutes; counter matches samples played within one buffer" needs hardware. The tests run it on the fake device's virtual clock: 10 simulated minutes of capture, 48 kHz to 16 kHz and back, into the playback buffer; `underruns() == 0` at the end, and at every step `|played_frames() - device.frames_played()| <= buffer_frames`. A hardware run stays a manual check for the `cpal` backend: see the steps above.
 
 ## Test changes
 
