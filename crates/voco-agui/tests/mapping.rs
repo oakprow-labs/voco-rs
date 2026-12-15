@@ -467,3 +467,31 @@ fn very_long_text_is_one_delta() {
         }
     );
 }
+
+#[test]
+fn a_mid_error_mid_message_forms_a_valid_stream() {
+    let mut m = mapper();
+    let mut out = Vec::new();
+    out.extend(m.mid(&text(0, 0, "Hel")));
+    out.extend(m.mid(&mid_error(0, 1, "the turn stopped unexpectedly")));
+    out.extend(m.mid(&text(0, 2, "lo")));
+    out.extend(m.mid(&text(1, 0, "Hi")));
+    out.extend(m.mid(&mid_done(1, 1, Usage::default())));
+    out.extend(m.tts(&tts_done(1, 0)));
+    let out = json(&out);
+    assert_valid_stream(&out);
+    assert_eq!(
+        out,
+        vec![
+            run_started(0),
+            message_start(0),
+            content(0, "Hel"),
+            json!({"type": "RUN_ERROR", "message": "the turn stopped unexpectedly", "code": "mid_error"}),
+            run_started(1),
+            message_start(1),
+            content(1, "Hi"),
+            message_end(1),
+            finished(1, "success"),
+        ]
+    );
+}
