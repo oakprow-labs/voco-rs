@@ -105,14 +105,13 @@ impl McpServer {
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
-        let running = ServiceExt::serve(self, (reader, writer))
-            .await
-            .map_err(|error| ServeError::Transport(error.to_string()))?;
-        running
-            .waiting()
-            .await
-            .map(|_| ())
-            .map_err(|error| ServeError::Transport(error.to_string()))
+        let inner = Arc::clone(&self.inner);
+        let result = match ServiceExt::serve(self, (reader, writer)).await {
+            Ok(running) => running.waiting().await.map(|_| ()).map_err(transport),
+            Err(error) => Err(transport(error)),
+        };
+        inner.cancel_all();
+        result
     }
 
     fn session(&self, id: &str) -> Option<SharedSession> {
@@ -122,6 +121,19 @@ impl McpServer {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         registry.sessions.get(id).cloned()
+    }
+}
+
+fn transport(error: impl ToString) -> ServeError {
+    ServeError::Transport(error.to_string())
+}
+
+impl Inner {
+    fn cancel_all(&self) {
+        let registry = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        for session in registry.sessions.values() {
+            lock(session).cancel();
+        }
     }
 }
 

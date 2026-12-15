@@ -32,6 +32,7 @@ struct Turn {
     id: TurnId,
     cancel: CancelToken,
     task: Option<AbortHandle>,
+    next_mid_seq: u64,
 }
 
 pub(crate) struct Session {
@@ -100,6 +101,7 @@ impl Session {
             id,
             cancel: cancel.clone(),
             task: None,
+            next_mid_seq: 0,
         });
         self.state = State::Responding;
         Ok((id, cancel))
@@ -124,6 +126,23 @@ impl Session {
         Some(turn.id)
     }
 
+    fn abandon_turn(&mut self, id: TurnId) {
+        let Some(seq) = self
+            .turn
+            .as_ref()
+            .filter(|turn| turn.id == id)
+            .map(|turn| turn.next_mid_seq)
+        else {
+            return;
+        };
+        let message = "the turn stopped unexpectedly".to_owned();
+        self.record(
+            &Event::new(id, seq, MidOutput::Error { message }),
+            GateOf::Mid,
+        );
+        self.finish_turn(id);
+    }
+
     fn finish_turn(&mut self, id: TurnId) {
         if self.turn.as_ref().is_some_and(|turn| turn.id == id) {
             self.turn = None;
@@ -131,8 +150,8 @@ impl Session {
         }
     }
 
-    fn record<T: WireKind>(&mut self, event: &Event<T>, gate: GateOf) -> bool {
-        let gate = match gate {
+    fn record<T: WireKind>(&mut self, event: &Event<T>, kind: GateOf) -> bool {
+        let gate = match kind {
             GateOf::Mid => &mut self.mid_gate,
             GateOf::Tts => &mut self.tts_gate,
         };
@@ -142,13 +161,25 @@ impl Session {
         let Ok(encoded) = self.encoder.encode(event) else {
             return false;
         };
-        match serde_json::from_str(&encoded.json) {
-            Ok(value) => {
-                self.events.push(value);
-                true
-            }
-            Err(_) => false,
+        let Ok(value) = serde_json::from_str(&encoded.json) else {
+            return false;
+        };
+        self.events.push(value);
+        if let (GateOf::Mid, Some(turn)) = (kind, &mut self.turn) {
+            turn.next_mid_seq = event.seq + 1;
         }
+        true
+    }
+}
+
+struct TurnGuard {
+    session: SharedSession,
+    id: TurnId,
+}
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        lock(&self.session).abandon_turn(self.id);
     }
 }
 
@@ -171,6 +202,10 @@ pub(crate) fn spawn_turn(
     cancel: CancelToken,
     text: String,
 ) {
+    let guard = TurnGuard {
+        session: Arc::clone(session),
+        id,
+    };
     let input = stream::iter([Event::new(
         id,
         0,
@@ -184,30 +219,23 @@ pub(crate) fn spawn_turn(
     let mid_out = backends.mid.run(input, cancel.clone());
     let (tts_in, tts_rx) = mpsc::unbounded();
     let tts_out = backends.tts.run(tts_rx.boxed(), cancel);
-    let task = tokio::spawn(run_turn(
-        Arc::clone(session),
-        id,
-        mid_out,
-        tts_in,
-        tts_out,
-        backends.realtime,
-    ));
+    let task = tokio::spawn(run_turn(guard, mid_out, tts_in, tts_out, backends.realtime));
     lock(session).attach_task(id, task.abort_handle());
 }
 
 async fn run_turn(
-    session: SharedSession,
-    id: TurnId,
+    guard: TurnGuard,
     mid_out: voco_core::EventStream<MidOutput>,
     tts_in: mpsc::UnboundedSender<Event<TtsInput>>,
     tts_out: voco_core::EventStream<TtsOutput>,
     realtime: bool,
 ) {
+    let TurnGuard { session, id } = &guard;
     futures::join!(
-        drive_mid(&session, id, mid_out, tts_in),
-        drive_tts(&session, tts_out, realtime),
+        drive_mid(session, *id, mid_out, tts_in),
+        drive_tts(session, tts_out, realtime),
     );
-    lock(&session).finish_turn(id);
+    lock(session).finish_turn(*id);
 }
 
 async fn drive_mid(
