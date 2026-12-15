@@ -49,3 +49,38 @@ the pull request opened. None of them had merged.
   0, and `nothing_is_heard_at_sample_zero` already states that rule; review
   found that the old expectation put unheard text into the history on an
   interruption at sample 0.
+
+## M8: tests revised after the implementation started
+
+These tests were committed failing and then changed on the same branch before
+the pull request opened. None of them had merged.
+
+- `crates/voco-core/tests/overlap_classifier.rs`: `classify` takes
+  `stopped: bool, since_confirmed_ms` in place of `silence_ms: Option<u64>`,
+  so every call changed shape (`None` became `false, 0`, `Some(t)` became
+  `true, t`); the expected classes are unchanged. Review found that a
+  wordless sound that never stopped held the pause for ever (spec 3.6 step 5
+  counts the timeout from confirmation).
+- `crates/voco-core/tests/overlap.rs` and `overlap_acceptance.rs`: the timeout
+  cases now expect the resume 2000 ms after confirmation at 500 ms (at 2500
+  ms, held at 2499) instead of 2000 ms after a stop at 800 or 900 ms (2800,
+  2900). `the_timeout_counts_from_the_last_stop` became
+  `the_timeout_counts_from_confirmation_across_a_restart`, which expects the
+  resume at 2500 ms while the second segment is still voiced, where the old
+  test expected nothing.
+- `confirmation_in_a_later_segment_starts_the_timeout_there` was added and
+  removed in the same review round: a stop before confirmation always
+  decides the overlap, so the case cannot be reached.
+
+## M5a part 1: one MCP test revised after the implementation started
+
+Committed failing and changed on the same branch before the pull request
+opened; it had not merged.
+
+- `crates/voco-mcp/tests/sessions.rs`: `missing_arguments_are_a_protocol_error`
+  became `missing_arguments_are_a_tool_error_and_start_no_turn`. It expected a
+  JSON-RPC `error` object for `send_text` without `text`; rmcp 3.14.0 reports
+  argument errors as a tool result with `isError: true`, which is also what
+  MCP clients show to the model. The test now asserts `isError` and that the
+  session is still `idle` with no events, so it checks more than before. The
+  choice is recorded in [api-m5a.md](api-m5a.md), "Errors".

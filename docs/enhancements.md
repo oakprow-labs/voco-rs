@@ -7,18 +7,35 @@ first, and where it came from. Remove an entry when a milestone takes it up.
 
 ## Turn handling
 
-### Timeout resume of an unconfirmed interruption
+### Gain ducking instead of pausing
 
-**Limit.** An interruption that is confirmed but followed by no words within a
-timeout should resume playback from the unplayed text (spec section 3.6, step
-5). M2 does not do it: it needs the chunker and the playback position.
+**Limit.** Speech over the agent pauses playback (M8); the spec also allows
+ducking, lowering the volume while the overlap is classified.
 
-**When it matters.** Once playback and false-interruption recovery exist.
+**When it matters.** When pauses on coughs and backchannels sound choppy in
+user tests.
 
-**Options.** Implement it with M7/M8, which bring playback position and the
-overlap classifier (recommended).
+**Options.** Add a gain to `PlaybackBuffer` and a duck action, and decide
+whether audio played while ducked counts as heard (recommended only after
+user tests); keep pausing (current).
 
-**Source.** [api-m2.md](api-m2.md), "Not in M2".
+**Source.** [api-m8.md](api-m8.md), "Duck"; spec section 3.6 step 1.
+
+### A short word whose transcript arrives after the speech stops
+
+**Limit.** A wordless sound shorter than `min_speech_ms` is noise as soon as
+the VAD reports the stop, and playback resumes. If the STT then delivers a
+short word for it ("stop"), `Conversation::overlap` ignores it, because the
+pause is over.
+
+**When it matters.** With an STT whose transcript lags the VAD stop by more
+than a few tens of milliseconds.
+
+**Options.** Wait a short grace time after the stop for words before calling
+a short sound noise (recommended, once STT lag is measured in M6/M9); treat a
+late transcript in `AgentSpeaking` as a new overlap; keep the current rule.
+
+**Source.** [api-m8.md](api-m8.md), "Rules".
 
 ## Voice activity detection
 
@@ -263,3 +280,45 @@ unless the speculated text ends in "?"; send the final's punctuation to the
 Mid with the promotion.
 
 **Source.** [api-m8b.md](api-m8b.md), "Match"; M8b pull request.
+
+## Agent integrations
+
+### MCP events are polled
+
+**Limit.** `stream_events` returns what is recorded and does not wait, so a
+client polls it until the state is `idle`.
+
+**When it matters.** With a real model and long turns, where polling wastes
+requests or adds up to one poll interval of delay.
+
+**Options.** An optional `wait_ms` argument that holds the call until a new
+event or the timeout (recommended: additive, works with every client); MCP
+progress notifications on the `send_text` call; a resource per session with
+subscriptions. The last two depend on client support.
+
+**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Streaming".
+
+### Cancelled MCP sessions are kept
+
+**Limit.** A cancelled session stays in the server with its events so a
+client can still read them; nothing removes it until the server exits.
+
+**When it matters.** A long-running server that starts and cancels many
+sessions.
+
+**Options.** Drop a cancelled session once its events are read to the end, or
+after a timeout (recommended); a cap on retained sessions, oldest first.
+
+**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
+
+### TTS errors are not recorded in MCP sessions
+
+**Limit.** An `Err` from the TTS stream ends the turn without an event: the
+M3b wire format has no TTS error variant.
+
+**When it matters.** With a real TTS backend that can fail.
+
+**Options.** Add `tts` `error{message}` to the wire format in its next version
+(recommended); record it as a Mid error (rejected: wrong stage).
+
+**Source.** M5a part 1.

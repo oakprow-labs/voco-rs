@@ -6,6 +6,7 @@ mod fakes;
 mod harness;
 mod history;
 mod latency;
+mod overlap;
 mod speculation;
 mod turns;
 mod types;
@@ -19,6 +20,7 @@ pub use latency::{
     Clock, LatencyReport, LatencyRow, LatencyTracer, ManualClock, Mark, MonotonicClock, RowSummary,
     TraceError, TurnTrace, percentile,
 };
+pub use overlap::{OverlapClass, OverlapClassifier, OverlapConfig, OverlapCounts, OverlapInput};
 pub use speculation::{
     SpeculationAction, SpeculationConfig, SpeculationOutcome, SpeculationStats, Speculator,
 };
