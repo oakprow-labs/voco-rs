@@ -118,3 +118,22 @@ Taken up by M4b in [plan.md](plan.md); remove this entry when M4b lands.
 
 **Source.** [api-m4a.md](api-m4a.md), "hf-hub is blocked" and "The bundled
 manifest has no data yet"; M4a pull request.
+
+## Latency benchmark: no hardware or speculation label, text Mids only
+
+**Limit.** `run_benchmark` replays scripted turns through the fake backends
+with scripted stage delays. Its report has no label for the hardware or for
+speculation on or off, and it refuses speech-to-speech Mids.
+
+**When it matters.** For the M9 acceptance check, which reports p50 and p90 on
+named hardware, with and without speculation, over the same recorded
+conversations.
+
+**Options.**
+
+- Add the labels to `LatencyReport` (or a wrapper) when the real backends and
+  M8b's speculation land, and run the same `BenchTurn` list both ways
+  (recommended).
+- Keep the report bare and let the CLI print the labels.
+
+**Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request.
