@@ -84,3 +84,11 @@ All in `crates/voco-testdata/tests/`, none touches the network or downloads anyt
 1. `hf-hub` 1.0.0 fails the licence allow list (see "hf-hub is blocked"). Own HTTPS client, or an exception for MPL-2.0 and CDLA-Permissive-2.0 crates (`deny.toml` is protected)? Answered (GP, 2026-12-15): own client, in M4b.
 2. Which source for each dataset, given that none is a plain file per clip? Options: a parquet reader with range requests plus a FLAC decoder in the fetch tool (recommended only if the Hub is the required source); or take the originals from OpenSLR (LibriSpeech 12, LJSpeech from keithito.com, MUSAN 17), which are archives, so fetching a few clips needs the whole archive (hundreds of MB to 11 GB).
 3. AMI: read the contract and consent form documents linked from the ethics page before adding it.
+
+## M4b update: direct source URLs and retries
+
+- A clip may carry `url = "https://..."`. `HttpFetcher` fetches it as given instead of the Hub path, under the same rules: HTTPS only (plain http only on loopback), the 64 MiB cap and the SHA-256 check. `Clip::url` is `Option<String>`.
+- A dataset may leave out `repo` and `revision` together; then every clip must have a `url`, `Dataset::repo` and `Dataset::revision` are empty, and the cache path is `<root>/<dataset id>/<clip path>`.
+- The Hub token goes only to the origin of the Hub base URL, never to a clip URL on another host.
+- `HttpFetcher::with_retries(n)` and `with_retry_delay(d)`: up to `n` more attempts after a 429, 500, 502, 503 or 504, a dropped connection, a cut-off body or a timed-out attempt, waiting `d`, then twice as long each time. `new()` makes one attempt; `from_env()` (the `voco-fetch` tool) allows 5 retries from 3 s. The timeout applies to each attempt.
+- AMI is in the bundled manifest (answering question 3): two Mix-Headset meetings from Edinburgh's server, with `speech` and `overlap` segments from AMI's manual annotations, made by `tools/ami_labels.py`.
