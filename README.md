@@ -45,7 +45,7 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 | ✅ | Event bus, turn manager, cancellation | M2 |
 | 🚧 | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz, fake device merged; the `cpal` device backend is still to come | M3 |
 | 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend's training data is undocumented, and a replacement is under evaluation | M4 |
-| 🚧 | Anthropic and OpenAI-compatible streaming middle crates. On `work/m5-mid-compat`, not merged | M5 |
+| ✅ | Anthropic and OpenAI-compatible streaming middle crates, merged in #9 | M5 |
 | 🔜 | Bindings (C, Python, Node, WASM), test data, agent integrations, first STT and TTS backends | M3b, M4a, M5a, M6 |
 | 💤 | Full-duplex barge-in, overlap handling, turn-end prediction, speculative generation, latency tracer, adapters, WebSocket, fallback STT | M6a to M11 |
 
@@ -73,7 +73,7 @@ flowchart LR
     m1["M1<br/>traits, fakes ✅"] --> m2["M2<br/>turns, cancel ✅"]
     m1 --> m3["M3<br/>audio engine 🚧"]
     m1 --> m4["M4<br/>VAD 🚧"]
-    m1 --> m5["M5<br/>Mid crates 🚧"]
+    m1 --> m5["M5<br/>Mid crates ✅"]
     m1 --> m3b["M3b<br/>bindings 🔜"]
     m3 --> m6["M6<br/>first backends 🔜"]
     m4 --> m7
@@ -83,7 +83,7 @@ flowchart LR
     m8 --> m9["M9<br/>latency 💤"]
 ```
 
-M1 and M2 are done (✅). M3, M4 and M5 are in progress (🚧). The bindings
+M1, M2 and M5 are done (✅). M3 and M4 are in progress (🚧). The bindings
 (M3b) are planned (🔜). Full duplex and everything after it come later (💤).
 The arrows are a simplified reading of the order, not a checked dependency list; every milestone's acceptance check is in
 section 8 of the [spec](docs/spec.md), and [docs/plan.md](docs/plan.md) lists
