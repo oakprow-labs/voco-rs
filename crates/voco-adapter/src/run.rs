@@ -1,0 +1,410 @@
+use std::future::pending;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt, select_biased};
+use tokio::io::AsyncWriteExt;
+use tokio::process::Child;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
+use voco_core::{CancelToken, Capabilities, Error, Event, EventStream, TurnId};
+
+use crate::launch::{BoxWriter, Launch};
+use crate::options::AdapterOptions;
+use crate::wire::{self, Decode, Incoming, Reader};
+
+const CANCEL_POLL: Duration = Duration::from_millis(5);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Plain,
+    Flush,
+    Cancel,
+}
+
+pub(crate) struct Outgoing {
+    pub(crate) line: String,
+    pub(crate) samples: Option<Vec<f32>>,
+    pub(crate) turn: Option<TurnId>,
+    pub(crate) mark: Mark,
+}
+
+fn failure(message: impl std::fmt::Display) -> Error {
+    Error::Backend(format!("adapter: {message}"))
+}
+
+pub(crate) struct Connection {
+    reader: Reader,
+    writer: BoxWriter,
+    child: Option<Child>,
+}
+
+impl Connection {
+    pub(crate) async fn close(self, grace: Duration) {
+        let Self {
+            reader,
+            writer,
+            child,
+        } = self;
+        drop(writer);
+        drop(reader);
+        reap(child, grace).await;
+    }
+}
+
+async fn reap(child: Option<Child>, grace: Duration) {
+    if let Some(mut child) = child
+        && timeout(grace, child.wait()).await.is_err()
+    {
+        let _ = child.kill().await;
+    }
+}
+
+pub(crate) async fn connect<T: Decode>(
+    launcher: &dyn Launch,
+    options: &AdapterOptions,
+) -> Result<(Connection, Capabilities), Error> {
+    let channel = launcher.launch().await?;
+    let mut connection = Connection {
+        reader: Reader::new(channel.reader),
+        writer: channel.writer,
+        child: channel.child,
+    };
+    match handshake::<T>(&mut connection, options.reply_timeout).await {
+        Ok(capabilities) => Ok((connection, capabilities)),
+        Err(message) => {
+            connection.close(options.exit_grace).await;
+            Err(failure(message))
+        }
+    }
+}
+
+async fn handshake<T: Decode>(
+    connection: &mut Connection,
+    reply_timeout: Duration,
+) -> Result<Capabilities, String> {
+    let deadline = Instant::now() + reply_timeout;
+    let timed_out = || format!("timed out after {reply_timeout:?} waiting for the child's hello");
+    let sent = async {
+        write(&mut connection.writer, &wire::hello(T::ROLE), None).await?;
+        connection.reader.next::<T>().await
+    };
+    let reply = timeout_at(deadline, sent).await.map_err(|_| timed_out())?;
+    if Instant::now() >= deadline {
+        return Err(timed_out());
+    }
+    match reply? {
+        None => Err("the child closed its output during the handshake".into()),
+        Some(Incoming::Hello { role, capabilities }) if role == T::ROLE.name() => Ok(capabilities),
+        Some(Incoming::Hello { role, .. }) => Err(format!(
+            "hello for role {role}, expected role {}",
+            T::ROLE.name()
+        )),
+        Some(Incoming::ChildError(message)) => Err(format!("child error: {message}")),
+        Some(Incoming::Event(_)) => Err("the child sent an event before its hello".into()),
+    }
+}
+
+async fn write(writer: &mut BoxWriter, line: &str, samples: Option<&[f32]>) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(line.len() + 1 + samples.map_or(0, |s| s.len() * 4));
+    bytes.extend_from_slice(line.as_bytes());
+    bytes.push(b'\n');
+    if let Some(samples) = samples {
+        bytes.extend(wire::samples_to_bytes(samples));
+    }
+    writer
+        .write_all(&bytes)
+        .await
+        .and(writer.flush().await)
+        .map_err(|e| format!("writing to the child: {e}"))
+}
+
+enum Note<T> {
+    Message(Result<Option<Incoming<T>>, String>),
+    Flushed,
+    Ended,
+    Cancelled,
+}
+
+async fn cancelled(cancel: &CancelToken) {
+    while !cancel.is_cancelled() {
+        sleep(CANCEL_POLL).await;
+    }
+}
+
+async fn write_loop<T>(
+    mut writer: BoxWriter,
+    mut input: BoxStream<'static, Outgoing>,
+    cancel: CancelToken,
+    notes: UnboundedSender<Note<T>>,
+) {
+    let mut last_turn = None;
+    let mut ended = false;
+    loop {
+        let next = async {
+            if ended {
+                pending().await
+            } else {
+                input.next().await
+            }
+        };
+        let item = select_biased! {
+            () = cancelled(&cancel).fuse() => {
+                let _ = write(&mut writer, &wire::cancel(last_turn), None).await;
+                break;
+            }
+            item = next.fuse() => item,
+        };
+        let Some(out) = item else {
+            ended = true;
+            let _ = notes.unbounded_send(Note::Ended);
+            if write(&mut writer, &wire::end(), None).await.is_err() {
+                break;
+            }
+            continue;
+        };
+        last_turn = out.turn.or(last_turn);
+        let note = match out.mark {
+            Mark::Plain => None,
+            Mark::Flush => Some(Note::Flushed),
+            Mark::Cancel => Some(Note::Cancelled),
+        };
+        if let Some(note) = note {
+            let _ = notes.unbounded_send(note);
+        }
+        let written = write(&mut writer, &out.line, out.samples.as_deref()).await;
+        if written.is_err() || out.mark == Mark::Cancel {
+            break;
+        }
+    }
+    let _ = writer.shutdown().await;
+}
+
+async fn read_loop<T: Decode>(mut reader: Reader, notes: UnboundedSender<Note<T>>) {
+    loop {
+        let message = reader.next::<T>().await;
+        let last = !matches!(message, Ok(Some(_)));
+        if notes.unbounded_send(Note::Message(message)).is_err() || last {
+            return;
+        }
+    }
+}
+
+struct Running<T> {
+    notes: UnboundedReceiver<Note<T>>,
+    cancel: CancelToken,
+    options: AdapterOptions,
+    writer: Option<JoinHandle<()>>,
+    reader: Option<JoinHandle<()>>,
+    child: Option<Child>,
+    ended: bool,
+    open_flushes: usize,
+    last: Instant,
+}
+
+enum State<T> {
+    Starting {
+        launcher: Arc<dyn Launch>,
+        options: AdapterOptions,
+        input: BoxStream<'static, Outgoing>,
+        cancel: CancelToken,
+    },
+    Running(Running<T>),
+    Finished,
+}
+
+pub(crate) fn run<T: Decode>(
+    launcher: Arc<dyn Launch>,
+    options: AdapterOptions,
+    input: BoxStream<'static, Outgoing>,
+    cancel: CancelToken,
+) -> EventStream<T> {
+    let state = State::Starting {
+        launcher,
+        options,
+        input,
+        cancel,
+    };
+    futures::stream::unfold(state, |state| async move {
+        let (item, next) = step(state).await;
+        item.map(|item| (item, next))
+    })
+    .boxed()
+}
+
+async fn step<T: Decode>(state: State<T>) -> (Option<Result<Event<T>, Error>>, State<T>) {
+    let mut running = match state {
+        State::Starting {
+            launcher,
+            options,
+            input,
+            cancel,
+        } => match start(&*launcher, options, input, cancel).await {
+            Ok(running) => running,
+            Err(error) => return (Some(Err(error)), State::Finished),
+        },
+        State::Running(running) => running,
+        State::Finished => return (None, State::Finished),
+    };
+    let item = running.next().await;
+    let next = if matches!(item, Some(Ok(_))) {
+        State::Running(running)
+    } else {
+        State::Finished
+    };
+    (item, next)
+}
+
+async fn start<T: Decode>(
+    launcher: &dyn Launch,
+    options: AdapterOptions,
+    input: BoxStream<'static, Outgoing>,
+    cancel: CancelToken,
+) -> Result<Running<T>, Error> {
+    let (connection, _) = connect::<T>(launcher, &options).await?;
+    let (sender, notes) = unbounded();
+    let writer = tokio::spawn(write_loop(
+        connection.writer,
+        input,
+        cancel.clone(),
+        sender.clone(),
+    ));
+    let reader = tokio::spawn(read_loop(connection.reader, sender));
+    Ok(Running {
+        notes,
+        cancel,
+        options,
+        writer: Some(writer),
+        reader: Some(reader),
+        child: connection.child,
+        ended: false,
+        open_flushes: 0,
+        last: Instant::now(),
+    })
+}
+
+impl<T: Decode> Running<T> {
+    fn deadline(&self) -> Option<Instant> {
+        (self.ended || self.open_flushes > 0).then(|| self.last + self.options.reply_timeout)
+    }
+
+    async fn next(&mut self) -> Option<Result<Event<T>, Error>> {
+        loop {
+            if self.cancel.is_cancelled() {
+                self.stop_after_cancel();
+                return None;
+            }
+            let deadline = self.deadline();
+            let expired = async {
+                match deadline {
+                    Some(deadline) => sleep_until(deadline).await,
+                    None => pending().await,
+                }
+            };
+            let note = select_biased! {
+                note = self.notes.next() => note,
+                () = expired.fuse() => return self.fail(self.timed_out()).await,
+                () = sleep(CANCEL_POLL).fuse() => continue,
+            };
+            let late = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+            match note {
+                Some(Note::Message(Ok(Some(Incoming::Event(event))))) => {
+                    if late {
+                        return self.fail(self.timed_out()).await;
+                    }
+                    self.last = Instant::now();
+                    if event.kind.is_done() {
+                        self.open_flushes = self.open_flushes.saturating_sub(1);
+                    }
+                    return Some(Ok(event));
+                }
+                Some(Note::Message(Ok(Some(Incoming::ChildError(message))))) => {
+                    return self.fail(format!("child error: {message}")).await;
+                }
+                Some(Note::Message(Ok(Some(Incoming::Hello { .. })))) => {
+                    return self.fail("the child sent a second hello".into()).await;
+                }
+                Some(Note::Message(Ok(None))) if self.ended => {
+                    self.close().await;
+                    return None;
+                }
+                Some(Note::Message(Ok(None))) | None => {
+                    return self
+                        .fail("the child closed its output before the end of the run".into())
+                        .await;
+                }
+                Some(Note::Message(Err(message))) => return self.fail(message).await,
+                Some(Note::Flushed) => {
+                    if self.deadline().is_none() {
+                        self.last = Instant::now();
+                    }
+                    self.open_flushes += 1;
+                }
+                Some(Note::Ended) => {
+                    if self.deadline().is_none() {
+                        self.last = Instant::now();
+                    }
+                    self.ended = true;
+                }
+                Some(Note::Cancelled) => {
+                    self.stop_after_cancel();
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn timed_out(&self) -> String {
+        format!(
+            "timed out after {:?} waiting for the child",
+            self.options.reply_timeout
+        )
+    }
+
+    async fn fail(&mut self, message: String) -> Option<Result<Event<T>, Error>> {
+        self.close().await;
+        Some(Err(failure(message)))
+    }
+
+    async fn close(&mut self) {
+        for task in [self.writer.take(), self.reader.take()]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+            let _ = task.await;
+        }
+        reap(self.child.take(), self.options.exit_grace).await;
+    }
+
+    fn stop_after_cancel(&mut self) {
+        let writer = self.writer.take();
+        let reader = self.reader.take();
+        let child = self.child.take();
+        let grace = self.options.exit_grace;
+        tokio::spawn(async move {
+            if let Some(mut writer) = writer
+                && timeout(grace, &mut writer).await.is_err()
+            {
+                writer.abort();
+            }
+            if let Some(reader) = reader {
+                reader.abort();
+            }
+            reap(child, grace).await;
+        });
+    }
+}
+
+impl<T> Drop for Running<T> {
+    fn drop(&mut self) {
+        for task in [self.writer.take(), self.reader.take()]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+    }
+}

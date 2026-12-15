@@ -1,0 +1,335 @@
+use serde_json::{Map, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use voco_core::{AudioFrame, Capabilities, Event, SttEvent, TtsOutput, TurnId};
+use voco_wire::WIRE_VERSION;
+
+use crate::launch::BoxReader;
+
+const MAX_LINE: u64 = 1 << 20;
+const MAX_SAMPLES: u64 = 1 << 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Stt,
+    Tts,
+}
+
+impl Role {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Stt => "stt",
+            Self::Tts => "tts",
+        }
+    }
+}
+
+pub(crate) fn hello(role: Role) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"hello","role":"{}"}}"#,
+        role.name()
+    )
+}
+
+pub(crate) fn end() -> String {
+    format!(r#"{{"v":{WIRE_VERSION},"type":"end"}}"#)
+}
+
+pub(crate) fn cancel(turn: Option<TurnId>) -> String {
+    match turn {
+        Some(turn) => format!(
+            r#"{{"v":{WIRE_VERSION},"type":"cancel","turn_id":{}}}"#,
+            turn.0
+        ),
+        None => format!(r#"{{"v":{WIRE_VERSION},"type":"cancel"}}"#),
+    }
+}
+
+pub(crate) fn audio(id: u64, frame: &AudioFrame) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"audio","audio":{{"id":{id},"sample_rate":{},"samples":{}}}}}"#,
+        frame.sample_rate,
+        frame.samples.len()
+    )
+}
+
+pub(crate) fn text(turn: TurnId, seq: u64, delta: &str) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"text","turn_id":{},"seq":{seq},"delta":{}}}"#,
+        turn.0,
+        Value::from(delta)
+    )
+}
+
+pub(crate) fn flush(turn: TurnId, seq: u64) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"flush","turn_id":{},"seq":{seq}}}"#,
+        turn.0
+    )
+}
+
+pub(crate) fn samples_to_bytes(samples: &[f32]) -> Vec<u8> {
+    samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+}
+
+pub(crate) enum Incoming<T> {
+    Hello {
+        role: String,
+        capabilities: Capabilities,
+    },
+    Event(Event<T>),
+    ChildError(String),
+}
+
+pub(crate) trait Decode: Sized + Send + 'static {
+    const ROLE: Role;
+    fn decode(kind: &Map<String, Value>, audio: Option<AudioFrame>) -> Result<Self, String>;
+    fn is_done(&self) -> bool;
+}
+
+pub(crate) struct Reader {
+    inner: BufReader<BoxReader>,
+    next_audio: u64,
+}
+
+impl Reader {
+    pub(crate) fn new(reader: BoxReader) -> Self {
+        Self {
+            inner: BufReader::new(reader),
+            next_audio: 0,
+        }
+    }
+
+    /// The next message, or `None` once the child has closed its output.
+    pub(crate) async fn next<T: Decode>(&mut self) -> Result<Option<Incoming<T>>, String> {
+        let mut line = Vec::new();
+        let read = (&mut self.inner)
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .await
+            .map_err(|e| format!("reading from the child: {e}"))?;
+        if read == 0 {
+            return Ok(None);
+        }
+        if line.last() != Some(&b'\n') {
+            return Err(if read as u64 > MAX_LINE {
+                format!("malformed message: a line is longer than {MAX_LINE} bytes")
+            } else {
+                "malformed message: the output ended inside a line".into()
+            });
+        }
+        let value: Value =
+            serde_json::from_slice(&line).map_err(|e| format!("malformed message: {e}"))?;
+        let Value::Object(message) = value else {
+            return Err("malformed message: not a JSON object".into());
+        };
+        match message.get("v").and_then(Value::as_u64) {
+            Some(v) if v == u64::from(WIRE_VERSION) => {}
+            Some(v) => return Err(format!("unsupported wire version {v}")),
+            None => return Err("message has no wire version".into()),
+        }
+        if let Some(kind) = message.get("type") {
+            return control(kind, &message).map(Some);
+        }
+        self.event(&message)
+            .await
+            .map(|event| Some(Incoming::Event(event)))
+    }
+
+    async fn event<T: Decode>(&mut self, message: &Map<String, Value>) -> Result<Event<T>, String> {
+        let stage = message.get("stage").and_then(Value::as_str);
+        if stage != Some(T::ROLE.name()) {
+            return Err(format!(
+                "event for stage {}, expected stage {}",
+                stage.unwrap_or("(none)"),
+                T::ROLE.name()
+            ));
+        }
+        let turn_id = TurnId(uint(message, "turn_id")?);
+        let seq = uint(message, "seq")?;
+        let Some(Value::Object(kind)) = message.get("kind") else {
+            return Err("malformed message: event without a kind object".into());
+        };
+        let audio = match kind.get("audio") {
+            Some(Value::Object(audio)) => Some(self.audio(audio).await?),
+            Some(_) => return Err("malformed message: audio is not an object".into()),
+            None => None,
+        };
+        Ok(Event::new(turn_id, seq, T::decode(kind, audio)?))
+    }
+
+    async fn audio(&mut self, audio: &Map<String, Value>) -> Result<AudioFrame, String> {
+        let id = uint(audio, "id")?;
+        if id != self.next_audio {
+            return Err(format!("audio id {id}, expected {}", self.next_audio));
+        }
+        let sample_rate = u32::try_from(uint(audio, "sample_rate")?)
+            .map_err(|_| "malformed message: sample_rate out of range".to_string())?;
+        let samples = uint(audio, "samples")?;
+        if samples > MAX_SAMPLES {
+            return Err(format!(
+                "audio frame of {samples} samples is over the limit of {MAX_SAMPLES}"
+            ));
+        }
+        let mut bytes = vec![0; samples as usize * 4];
+        self.inner
+            .read_exact(&mut bytes)
+            .await
+            .map_err(|e| format!("the child closed its output inside an audio frame: {e}"))?;
+        self.next_audio += 1;
+        let samples = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        Ok(AudioFrame::new(samples, sample_rate))
+    }
+}
+
+fn control<T>(kind: &Value, message: &Map<String, Value>) -> Result<Incoming<T>, String> {
+    match kind.as_str() {
+        Some("hello") => Ok(Incoming::Hello {
+            role: string(message, "role")?,
+            capabilities: capabilities(message.get("capabilities"))?,
+        }),
+        Some("error") => Ok(Incoming::ChildError(string(message, "message")?)),
+        _ => Err(format!("unknown message type {kind}")),
+    }
+}
+
+fn capabilities(value: Option<&Value>) -> Result<Capabilities, String> {
+    let Some(Value::Object(caps)) = value else {
+        return Err("malformed message: hello without a capabilities object".into());
+    };
+    let flag = |name: &str| caps.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let sample_rates = match caps.get("sample_rates") {
+        None => Vec::new(),
+        Some(Value::Array(rates)) => rates
+            .iter()
+            .map(|rate| {
+                rate.as_u64()
+                    .and_then(|rate| u32::try_from(rate).ok())
+                    .ok_or_else(|| format!("malformed message: sample rate {rate}"))
+            })
+            .collect::<Result<_, _>>()?,
+        Some(other) => return Err(format!("malformed message: sample_rates {other}")),
+    };
+    Ok(Capabilities::default()
+        .takes_text(flag("takes_text"))
+        .takes_audio(flag("takes_audio"))
+        .emits_text(flag("emits_text"))
+        .emits_audio(flag("emits_audio"))
+        .can_speculate(flag("can_speculate"))
+        .native_turn_taking(flag("native_turn_taking"))
+        .sample_rates(sample_rates)
+        .needs_gpu(flag("needs_gpu")))
+}
+
+fn uint(object: &Map<String, Value>, field: &str) -> Result<u64, String> {
+    object
+        .get(field)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("malformed message: {field} is not an unsigned integer"))
+}
+
+fn index(object: &Map<String, Value>, field: &str) -> Result<usize, String> {
+    usize::try_from(uint(object, field)?)
+        .map_err(|_| format!("malformed message: {field} out of range"))
+}
+
+fn string(object: &Map<String, Value>, field: &str) -> Result<String, String> {
+    object
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("malformed message: {field} is not a string"))
+}
+
+fn kind_name(kind: &Map<String, Value>) -> Result<&str, String> {
+    kind.get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "malformed message: kind without a type".to_string())
+}
+
+fn no_audio(audio: Option<AudioFrame>, kind: &str) -> Result<(), String> {
+    match audio {
+        Some(_) => Err(format!("malformed message: {kind} carries audio")),
+        None => Ok(()),
+    }
+}
+
+impl Decode for SttEvent {
+    const ROLE: Role = Role::Stt;
+
+    fn decode(kind: &Map<String, Value>, audio: Option<AudioFrame>) -> Result<Self, String> {
+        let name = kind_name(kind)?;
+        no_audio(audio, name)?;
+        Ok(match name {
+            "partial" => Self::Partial {
+                text: string(kind, "text")?,
+                stable_prefix_len: index(kind, "stable_prefix_len")?,
+            },
+            "final" => Self::Final {
+                text: string(kind, "text")?,
+                start_ms: uint(kind, "start_ms")?,
+                end_ms: uint(kind, "end_ms")?,
+            },
+            "revision" => Self::Revision {
+                replaces_from: index(kind, "replaces_from")?,
+            },
+            "speech_started" => Self::SpeechStarted,
+            "speech_stopped" => Self::SpeechStopped,
+            "end_of_turn_hint" => Self::EndOfTurnHint {
+                p: match kind.get("p") {
+                    Some(Value::Null) => f32::NAN,
+                    Some(p) => p
+                        .as_f64()
+                        .ok_or_else(|| "malformed message: p is not a number".to_string())?
+                        as f32,
+                    None => return Err("malformed message: end_of_turn_hint without p".into()),
+                },
+            },
+            other => return Err(format!("unknown stt event kind {other}")),
+        })
+    }
+
+    fn is_done(&self) -> bool {
+        false
+    }
+}
+
+impl Decode for TtsOutput {
+    const ROLE: Role = Role::Tts;
+
+    fn decode(kind: &Map<String, Value>, audio: Option<AudioFrame>) -> Result<Self, String> {
+        match kind_name(kind)? {
+            "audio" => {
+                let frame = audio
+                    .ok_or_else(|| "malformed message: audio event without audio".to_string())?;
+                let range = match kind.get("covers_text_range") {
+                    Some(Value::Array(range)) if range.len() == 2 => range,
+                    _ => return Err("malformed message: covers_text_range is not a pair".into()),
+                };
+                let bound = |value: &Value| {
+                    value
+                        .as_u64()
+                        .and_then(|v| usize::try_from(v).ok())
+                        .ok_or_else(|| "malformed message: covers_text_range bound".to_string())
+                };
+                Ok(Self::Audio {
+                    frame,
+                    covers_text_range: bound(&range[0])?..bound(&range[1])?,
+                })
+            }
+            "done" => {
+                no_audio(audio, "done")?;
+                Ok(Self::Done)
+            }
+            other => Err(format!("unknown tts event kind {other}")),
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        matches!(self, Self::Done)
+    }
+}

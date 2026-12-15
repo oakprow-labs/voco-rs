@@ -365,3 +365,22 @@ transport (recommended, with the framework adapters); an `agui` format option
 on the MCP `stream_events` tool.
 
 **Source.** M5a part 2.
+
+### Out-of-process adapter: a fresh child per run
+
+**Limit.** `AdapterStt` and `AdapterTts` launch a new child for every `run`,
+plus one at `start` to read the capabilities. A backend that loads a model at
+start pays that load on every run.
+
+**When it matters.** For real STT and TTS backends behind the adapter whose
+model load takes longer than a turn can wait, especially a TTS run per turn.
+
+**Options.**
+
+- Keep one child per adapter and run turns on it, with a session id in the
+  wire format and a restart when the child dies (recommended, with M9a's
+  WebSocket part, which needs sessions too).
+- Keep a pool of warm children that have done the handshake, started ahead of
+  each run.
+
+**Source.** [api-m9a.md](api-m9a.md), "Child per run"; M9a part 1.
