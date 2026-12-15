@@ -1,6 +1,7 @@
 mod audio;
 mod cache;
 mod error;
+mod flac;
 mod hash;
 #[cfg(feature = "fetch")]
 mod http;
@@ -12,6 +13,7 @@ mod synth;
 pub use audio::{Audio, read_wav, write_wav};
 pub use cache::Cache;
 pub use error::Error;
+pub use flac::{read_audio, read_flac};
 pub use hash::sha256_hex;
 #[cfg(feature = "fetch")]
 pub use http::HttpFetcher;
