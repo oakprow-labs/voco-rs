@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    Audio, Cache, Clip, Dataset, Error, LicenseAllowList, Manifest, Segment, read_wav, sha256_hex,
+    Audio, Cache, Clip, Dataset, Error, LicenseAllowList, Manifest, Segment, read_audio, sha256_hex,
 };
 
 pub trait Fetcher {
@@ -140,7 +140,7 @@ impl<F: Fetcher> Store<F> {
             .manifest
             .clip(&entry.clip)
             .ok_or_else(|| Error::UnknownClip(entry.clip.clone()))?;
-        let audio = read_wav(&std::fs::read(&entry.path)?)?;
+        let audio = read_audio(&std::fs::read(&entry.path)?)?;
         if audio.sample_rate != clip.sample_rate {
             return Err(Error::InvalidWav(format!(
                 "clip {}: manifest says {} Hz, file has {} Hz",
