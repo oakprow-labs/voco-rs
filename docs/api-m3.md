@@ -61,6 +61,8 @@ Tests that need no sound card run everywhere: the channel conversion, buffer cla
 
 "Loopback recording shows no underruns over 10 minutes; counter matches samples played within one buffer" needs hardware. The tests run it on the fake device's virtual clock: 10 simulated minutes of capture, 48 kHz to 16 kHz and back, into the playback buffer; `underruns() == 0` at the end, and at every step `|played_frames() - device.frames_played()| <= buffer_frames`. A hardware run stays a manual check for the `cpal` backend: see the steps above.
 
+Update (2026-12-15): `tests/loopback.rs` adds 10-minute runs at 44.1 kHz with 512-frame buffers and at 48 kHz with 1024-frame buffers, polled at intervals that do not line up with the device period, and a stall at the exact queue boundary (no underrun) and one period past it (exactly one). The `loopback` example runs the check on either device. The hardware run is deferred to a validation day by GP's decision; [manual-validation.md](manual-validation.md) replaces the steps above.
+
 ## Test changes
 
 - `barge_in_flush_keeps_the_counter_at_what_was_handed_to_the_speaker` (tests/engine.rs): the last `advance` went from 10 ms to 20 ms. The test asserted `device.frames_played() == playback.played_frames()` right after the tick that rendered the final 100 frames, but that span ends 10 ms later, and the fake clock rule says a span counts only once it has ended. The assertion is unchanged and still exact.
