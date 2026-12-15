@@ -980,3 +980,62 @@ async fn a_cancel_input_behind_a_full_queue_takes_effect_once_the_write_finishes
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn read_ahead_fills_the_queue_again_when_a_later_write_blocks() {
+    guarded(async {
+        let mut first_batch = vec![text(0, "x".repeat(MORE_THAN_THE_PIPE))];
+        first_batch.extend(texts_totalling(1, QUEUE_CAP));
+        let first_len = first_batch.len();
+        let second_seq = first_len as u64;
+        let second_fill = texts_totalling(second_seq + 1, QUEUE_CAP);
+        let second_fill_len = second_fill.len();
+        let probe_seq = second_seq + 1 + second_fill_len as u64;
+        let mut events = first_batch;
+        events.push(text(second_seq, "y".repeat(MORE_THAN_THE_PIPE)));
+        events.extend(second_fill);
+        events.push(text(probe_seq, "probe".into()));
+
+        let (resume_tx, resume_rx) = oneshot::channel::<()>();
+        let resume_rx = Arc::new(Mutex::new(Some(resume_rx)));
+        let peer = Peer::new(move |n, mut io: PeerIo| {
+            let resume_rx = resume_rx.clone();
+            async move {
+                io.hello("tts", tts_caps()).await;
+                if n == 0 {
+                    return;
+                }
+                let resume = resume_rx.lock().unwrap().take().unwrap();
+                let _ = resume.await;
+                for _ in 0..first_len {
+                    io.reader.recv().await;
+                }
+                std::future::pending::<()>().await;
+            }
+        });
+        let tts = AdapterTts::start(peer, options()).await.unwrap();
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cancel = CancelToken::new();
+        let run = tokio::spawn(
+            tts.run(counted(events, taken.clone()), cancel.clone())
+                .collect::<Vec<_>>(),
+        );
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            taken.load(std::sync::atomic::Ordering::SeqCst),
+            first_len,
+            "the first stall must stop read-ahead at the cap"
+        );
+        resume_tx.send(()).unwrap();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            taken.load(std::sync::atomic::Ordering::SeqCst),
+            first_len + 1 + second_fill_len,
+            "read-ahead must resume after the first write and stop at the cap again"
+        );
+        assert!(!run.is_finished());
+        cancel.cancel();
+        assert!(run.await.unwrap().is_empty());
+    })
+    .await;
+}
