@@ -259,3 +259,32 @@ fn the_same_turns_report_with_and_without_speculation() -> Result<(), Error> {
     assert_eq!(clock.now(), ms(5 * 590 + 5 * 730));
     Ok(())
 }
+
+#[test]
+fn a_speculation_in_a_turn_that_never_ends_is_marked_and_discarded() -> Result<(), Error> {
+    let hinted = |tail: SttEvent| {
+        vec![BenchTurn::new(
+            vec![
+                SttEvent::SpeechStarted,
+                partial(QUESTION),
+                SttEvent::EndOfTurnHint { p: 0.9 },
+                tail,
+            ],
+            delays(),
+        )]
+    };
+    for (turns, speech_end) in [
+        (hinted(final_event(QUESTION)), None),
+        (hinted(SttEvent::SpeechStopped), Some(ms(0))),
+    ] {
+        let (run, _) = run(&turns, &ScriptedMid::new(reply), &speculating())?;
+        assert_eq!(run.agent_text, vec![String::new()]);
+        assert_eq!(mark(&run, Mark::SpeculationStart), Some(ms(0)));
+        assert_eq!(mark(&run, Mark::SpeechEnd), speech_end);
+        assert_eq!(mark(&run, Mark::MidRequest), None);
+        let stats = run.speculation.ok_or(Error::Backend("no stats".into()))?;
+        assert_eq!((stats.started, stats.hits, stats.discards), (1, 0, 1));
+        assert_eq!(stats.wasted_tokens, 3);
+    }
+    Ok(())
+}
