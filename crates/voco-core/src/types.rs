@@ -13,9 +13,19 @@ pub struct SpecId(pub u64);
 pub type TextRange = Range<usize>;
 
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AudioFrame {
     pub samples: Vec<f32>,
     pub sample_rate: u32,
+}
+
+impl AudioFrame {
+    pub fn new(samples: Vec<f32>, sample_rate: u32) -> Self {
+        Self {
+            samples,
+            sample_rate,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,22 +150,50 @@ pub enum CancelTarget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: String,
 }
 
+impl ToolCall {
+    pub fn new(id: String, name: String, arguments: String) -> Self {
+        Self {
+            id,
+            name,
+            arguments,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ToolResult {
     pub id: String,
     pub output: String,
 }
 
+impl ToolResult {
+    pub fn new(id: String, output: String) -> Self {
+        Self { id, output }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+}
+
+impl Usage {
+    pub fn new(input_tokens: u64, output_tokens: u64) -> Self {
+        Self {
+            input_tokens,
+            output_tokens,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

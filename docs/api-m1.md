@@ -43,3 +43,5 @@ Status: M1, test-author draft. Spec sections 3.7, 7 and 8 name the roles, the ev
 ## Dependencies
 
 `futures` 0.3.34, MIT OR Apache-2.0, https://crates.io/crates/futures (stream types and `executor::block_on` for tests; no tokio). `futures-core` is pulled in by it.
+
+`AudioFrame`, `ToolCall`, `ToolResult` and `Usage` are `#[non_exhaustive]` with a `new` constructor, so fields can be added later (channels, cache tokens). Rejected: plain structs, which break every caller that builds one with literal syntax when a field is added.
