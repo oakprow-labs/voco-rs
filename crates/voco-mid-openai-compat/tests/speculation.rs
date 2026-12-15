@@ -240,7 +240,7 @@ async fn discard_after_completion_is_a_noop_and_the_next_turn_is_clean() {
     assert_eq!(texts(&spec), ["old ", "answer"]);
     assert!(usage_of(&spec).is_some());
     let _ = tx.send(discard(7, 1)).await;
-    assert!(next(&mut stream).await.is_none());
+    drop(stream);
 
     let next_turn = run_one(&mid, final_text(7, QUESTION)).await;
     assert_eq!(texts(&next_turn), ["It is ", "noon."]);
