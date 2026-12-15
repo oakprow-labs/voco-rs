@@ -193,6 +193,22 @@ such as `httpdate`.
 
 **Source.** The Retry-After follow-up to M4b part 1.
 
+### No idle limit on the wait for response headers
+
+**Limit.** `HttpFetcher`'s idle timeout bounds only the gaps between body
+frames. A host that accepts the connection and never sends response headers
+is cut only by the per-attempt timeout (60 s).
+
+**When it matters.** If a host we fetch from hangs before its headers, each
+attempt waits the full minute before it is retried.
+
+**Options.** A separate header timeout, shorter than the attempt timeout,
+behind its own additive setter (recommended); count the header wait against
+the idle timeout too (rejected in PR #48: it mixes "slow to answer" with "no
+body data").
+
+**Source.** PR #48.
+
 ## Latency benchmark: no hardware label, text Mids only
 
 **Limit.** `run_benchmark` replays scripted turns through the fake backends
