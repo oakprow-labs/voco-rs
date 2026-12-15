@@ -49,3 +49,16 @@ the pull request opened. None of them had merged.
   0, and `nothing_is_heard_at_sample_zero` already states that rule; review
   found that the old expectation put unheard text into the history on an
   interruption at sample 0.
+
+## M5a part 1: one MCP test revised after the implementation started
+
+Committed failing and changed on the same branch before the pull request
+opened; it had not merged.
+
+- `crates/voco-mcp/tests/sessions.rs`: `missing_arguments_are_a_protocol_error`
+  became `missing_arguments_are_a_tool_error_and_start_no_turn`. It expected a
+  JSON-RPC `error` object for `send_text` without `text`; rmcp 3.14.0 reports
+  argument errors as a tool result with `isError: true`, which is also what
+  MCP clients show to the model. The test now asserts `isError` and that the
+  session is still `idle` with no events, so it checks more than before. The
+  choice is recorded in [api-m5a.md](api-m5a.md), "Errors".

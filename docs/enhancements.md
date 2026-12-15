@@ -225,19 +225,6 @@ after a timeout (recommended); a cap on retained sessions, oldest first.
 
 **Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
 
-### A dropped MCP connection does not end running turns
-
-**Limit.** When the client closes the stream, `serve` returns, but a turn
-already running finishes on its own instead of being cancelled. Spec section 3
-names a dropped connection as a backstop that ends the session.
-
-**When it matters.** With real backends, where a turn costs tokens and time.
-
-**Options.** Cancel every session when `serve` returns (recommended); a grace
-period first, for a client that reconnects.
-
-**Source.** M5a part 1.
-
 ### TTS errors are not recorded in MCP sessions
 
 **Limit.** An `Err` from the TTS stream ends the turn without an event: the
