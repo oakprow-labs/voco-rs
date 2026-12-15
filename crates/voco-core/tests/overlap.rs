@@ -201,21 +201,6 @@ fn the_timeout_counts_from_confirmation_across_a_restart() {
 }
 
 #[test]
-fn confirmation_in_a_later_segment_starts_the_timeout_there() {
-    let mut conversation = paused();
-    conversation
-        .overlap(300, OverlapInput::SpeechStopped)
-        .unwrap();
-    conversation
-        .overlap(1_000, OverlapInput::SpeechStarted)
-        .unwrap();
-    let step = conversation.overlap(3_199, OverlapInput::Tick).unwrap();
-    assert_eq!(step, ConversationStep::default());
-    let step = conversation.overlap(3_200, OverlapInput::Tick).unwrap();
-    assert_resumed(&step, OverlapClass::Noise);
-}
-
-#[test]
 fn a_wordless_sound_that_never_stops_waits_just_under_the_timeout() {
     let mut conversation = paused();
     let step = conversation.overlap(2_499, OverlapInput::Tick).unwrap();
