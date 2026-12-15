@@ -264,21 +264,25 @@ speculation text-only.
 
 ### The Mid crates do not answer speculative partials
 
-**Limit.** `voco-mid-anthropic` and `voco-mid-openai-compat` make no request
-for a `Partial` and do not declare `can_speculate`, so speculation runs only
-with Mids that do (today `ScriptedMid`). They send no history or tools, so the
-prefix-cache-friendly order of section 3.4 item 7 has nothing to order yet.
+**Limit.** `voco-mid-anthropic` makes no request for a `Partial` and does not
+declare `can_speculate`, so with it speculation does not run.
+`voco-mid-openai-compat` answers `UserText{speculative: true}` when its config
+sets `can_speculate(true)` (off by default). Neither crate sends history or
+tools, so the prefix-cache-friendly order of section 3.4 item 7 has nothing to
+order yet.
 
-**When it matters.** For speculation with a hosted or local LLM, and for the
-M9 run with speculation.
+**When it matters.** For speculation with Anthropic models, and for the M9 run
+with speculation on them.
 
-**Options.** Make both crates answer `UserText{speculative: true}` and declare
-`can_speculate`, and when they take history and tools, build each request as
-tools, system, history, then the user text, with the cache breakpoint before
-the user text (recommended); keep speculation to in-process Mids.
+**Options.** Make `voco-mid-anthropic` answer `UserText{speculative: true}`
+behind the same opt-in `can_speculate` setter as `voco-mid-openai-compat`, and
+when either crate takes history and tools, build each request as tools,
+system, history, then the user text, with the cache breakpoint before the user
+text (recommended); keep speculation to in-process Mids and the
+OpenAI-compatible crate.
 
-**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt"; M8b
-pull request.
+**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt" and
+"Mid crates"; M8b pull request; the OpenAI-compatible follow-up pull request.
 
 ### The speculator is not wired into the conversation
 
