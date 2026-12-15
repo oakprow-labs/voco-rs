@@ -19,7 +19,7 @@ separate decision.
 - [x] **M0. Repo hygiene.** merged: licence, `deny.toml` and CI are in the repo.
 - [x] **M1. Workspace scaffold, core traits, fake backends.** merged in #3.
 - [x] **M2. Event bus, turn manager, cancellation.** merged in #4.
-- [ ] **M3. Audio engine.** engine, playback buffer, resampler and fake device merged in #7; the `cpal` device backend and the hardware loopback check are still to come.
+- [ ] **M3. Audio engine.** engine, playback buffer, resampler and fake device merged in #7, the `cpal` device backend in #13; the hardware loopback check waits for GP.
 - [ ] **M3b. Bindings.**
 - [ ] **M4. VAD.** `Vad` trait, earshot backend and silence endpointer merged in #6. Open: earshot's training data is undocumented, and a replacement is under evaluation (see [api-m4.md](api-m4.md)).
 - [x] **M4a. Test data.** merged in #14.
