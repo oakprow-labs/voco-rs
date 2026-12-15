@@ -64,6 +64,24 @@ weights and training data alike.
   it. Reading other projects' design rationale is fine; restate it in your own
   words with attribution.
 
+## Protected files
+
+Do not create, modify or delete these without asking the maintainer first. They
+govern how work is reviewed, so changing them changes the rules rather than the
+code.
+
+- `docs/spec.md`
+- `docs/plan.md`, except ticking the box of a milestone your PR completes, which
+  is part of the normal loop. Adding, removing, reordering or rewording
+  milestones needs asking.
+- `deny.toml`
+- anything under `.github/workflows/`
+- `[workspace.lints]` and `[profile.*]` in the root `Cargo.toml`
+
+Never bypass a check: no skipping CI, no disabling a workflow, no weakening a
+lint or licence config to make something pass. If a task seems to need one of
+these files, stop and say so.
+
 ## Decisions
 
 Record each non-obvious choice, rejected approach or dead end in
