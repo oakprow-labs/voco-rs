@@ -43,7 +43,7 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 | ✅ | Licence, `deny.toml` allow-list, CI | M0 |
 | ✅ | Workspace, `Stt`/`Mid`/`Tts` traits, `Capabilities`, fake backends | M1 |
 | ✅ | Event bus, turn manager, cancellation | M2 |
-| 🚧 | Audio engine: cpal in and out, resampling, playback counter. On `work/m3-audio-engine`, not merged | M3 |
+| 🚧 | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz, fake device merged; the `cpal` device backend is still to come | M3 |
 | 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend is to be replaced by one with documented training data | M4 |
 | 🚧 | Anthropic and OpenAI-compatible streaming middle crates. On `work/m5-mid-compat`, not merged | M5 |
 | 🔜 | Bindings (C, Python, Node, WASM), test data, agent integrations, first STT and TTS backends | M3b, M4a, M5a, M6 |

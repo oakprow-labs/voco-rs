@@ -10,7 +10,7 @@ are in [enhancements.md](enhancements.md), and the design is
 - [x] M0, repo hygiene: licence (Apache-2.0), `deny.toml` and CI are in place
 - [x] M1, scaffold, core traits and fakes: merged in #3
 - [x] M2, event bus, turn manager, cancellation: merged in #4
-- [ ] M3, audio engine: in flight on `work/m3-audio-engine`
+- [ ] M3, audio engine: engine, playback buffer, resampler and fake device merged in #7; `cpal` backend still to come
 - [ ] M4, VAD and endpointing: merged in #6 except the Silero licence question
 - [ ] M5, streaming Mid crates: in flight on `work/m5-mid-compat`
 - [ ] M3b, M4a, M5a, M6 to M11: not started

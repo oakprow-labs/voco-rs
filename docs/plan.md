@@ -14,7 +14,7 @@ in it; the notes are listed in [README.md](README.md).
 - [x] **M0. Repo hygiene.** merged: licence, `deny.toml` and CI are in the repo.
 - [x] **M1. Workspace scaffold, core traits, fake backends.** merged in #3.
 - [x] **M2. Event bus, turn manager, cancellation.** merged in #4.
-- [ ] **M3. Audio engine.** in flight on `work/m3-audio-engine`.
+- [ ] **M3. Audio engine.** engine, playback buffer, resampler and fake device merged in #7; the `cpal` device backend and the hardware loopback check are still to come.
 - [ ] **M3b. Bindings.**
 - [ ] **M4. VAD.** `Vad` trait, earshot backend and silence endpointer merged in #6. Open: the owner asked (2026-12-15) for a backend whose training data is documented to replace earshot (see [api-m4.md](api-m4.md)).
 - [ ] **M4a. Test data.**
