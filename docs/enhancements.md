@@ -424,3 +424,19 @@ cancels through the input rather than the token.
 - Document that callers should cancel through the token.
 
 **Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
+
+### No test pins a reply exactly at the adapter's timeout
+
+**Limit.** `voco-adapter` treats a reply that arrives exactly at
+`reply_timeout` as a timeout (`Instant::now() >= deadline` in `run.rs`), but
+no test tells `>=` from `>`: under tokio's paused clock the timeout timer wins
+the tie at the deadline either way.
+
+**When it matters.** Only if the check is later changed: the rule would then
+hold by scheduling order rather than by the code.
+
+**Options.** A unit test that calls the deadline check directly with an
+injected clock (recommended: small, pins the rule); accept the gap, since the
+timer already enforces it.
+
+**Source.** M9a part 1 (PR #37).
