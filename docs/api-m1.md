@@ -17,6 +17,7 @@ Status: M1, test-author draft. Spec sections 3.7, 7 and 8 name the roles, the ev
 | Text kind | `TextKind { Partial, Final }` | `bool is_final`: unreadable at call sites. |
 | Cancel target | `CancelTarget { Turn(TurnId), Spec(SpecId) }` inside `MidInput::Cancel` | Two variants: duplicates the Cancel meaning. |
 | Tool and usage | `ToolCall { id, name, arguments: String }`, `ToolResult { id, output: String }`, `Usage { input_tokens, output_tokens: u64 }` | Typed JSON arguments: needs `serde_json`; strings keep the core dependency-free. |
+| Stream alias | `EventStream<T> = BoxStream<'static, Result<Event<T>, Error>>` | Writing the type out at each trait: noisy. |
 | Traits | `fn capabilities(&self) -> Capabilities` and `fn run(&self, input: BoxStream<'static, X>, cancel: CancelToken) -> BoxStream<'static, Result<Event<Y>, Error>>` | `async_trait` or a `Sink` argument: extra crate or two-sided plumbing; `BoxStream` keeps traits object-safe and tokio-free (spec section 5). `&self` so one backend serves many turns. |
 | Cancellation | `CancelToken`: cloneable, `Arc<AtomicBool>`, `cancel()`, `is_cancelled()`; a backend stops yielding once it is set | `tokio_util::CancellationToken`: forces tokio on every backend. Spec names no token type. |
 | Errors | One `#[non_exhaustive] enum Error { Cancelled, Unsupported(String), Backend(String) }` | One error per role: more public names and no gain yet. |
