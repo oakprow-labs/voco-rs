@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use voco_core::{
-    Capabilities, Error, MidInput, MidOutput, SpecId, SpeculationAction, SpeculationConfig,
-    SpeculationOutcome, SpeculationStats, Speculator, SttEvent, TextKind, ToolCall, TtsInput,
-    Usage,
+    AudioFrame, Capabilities, Error, MidInput, MidOutput, SpecId, SpeculationAction,
+    SpeculationConfig, SpeculationOutcome, SpeculationStats, Speculator, SttEvent, TextKind,
+    ToolCall, TtsInput, Usage,
 };
 
 const QUESTION: &str = "what time is it";
@@ -691,4 +691,149 @@ fn counters_are_exact_over_several_turns() -> Result<(), Error> {
     assert_eq!(stats.wasted_tokens, 2);
     assert_eq!(stats.saved, ms(200) + ms(50));
     Ok(())
+}
+
+fn final_outcome(speculated: &str, final_text: &str) -> Result<SpeculationOutcome, Error> {
+    let mut s = speculator(config());
+    speculating(&mut s, speculated, SpecId(0))?;
+    s.end_of_turn(ms(900), final_text)
+}
+
+#[test]
+fn symbols_inside_words_are_part_of_the_match() -> Result<(), Error> {
+    for (speculated, final_text) in [
+        ("what is 3.5", "what is 35"),
+        ("send 1,000 dollars", "send 1000 dollars"),
+        ("set it to -5", "set it to 5"),
+        ("do you know C++", "do you know C"),
+        ("it costs $5", "it costs 5"),
+    ] {
+        for (a, b) in [(speculated, final_text), (final_text, speculated)] {
+            assert!(
+                matches!(final_outcome(a, b)?, SpeculationOutcome::Restart { .. }),
+                "{a:?} then {b:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sentence_punctuation_and_quotes_at_word_edges_are_ignored() -> Result<(), Error> {
+    for (speculated, final_text) in [
+        ("what is 3.5", "What is 3.5?"),
+        ("send 1,000 dollars", "Send 1,000 dollars."),
+        ("set it to -5", "Set it to -5!"),
+        ("do you know C++", "Do you know C++?"),
+        ("it costs $5", "It costs $5..."),
+        ("say hello", "Say \"hello\"."),
+        ("say hello okay", "Say \u{201c}hello\u{201d}; okay:"),
+    ] {
+        assert!(
+            matches!(
+                final_outcome(speculated, final_text)?,
+                SpeculationOutcome::Promote { .. }
+            ),
+            "{final_text:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_later_partial_that_changes_a_symbol_discards_the_speculation() -> Result<(), Error> {
+    let mut s = speculator(config());
+    speculating(&mut s, "what is 3.5", SpecId(0))?;
+    assert_eq!(
+        s.observe(ms(750), &stable("what is 35")),
+        vec![SpeculationAction::Discard(SpecId(0)), start("what is 35")]
+    );
+    Ok(())
+}
+
+fn tool_call() -> MidOutput {
+    MidOutput::ToolCall(ToolCall::new("1".into(), "clock".into(), "{}".into()))
+}
+
+fn audio() -> MidOutput {
+    MidOutput::AudioFrame {
+        frame: AudioFrame::new(vec![0.0; 160], 16_000),
+    }
+}
+
+#[test]
+fn non_text_output_after_promotion_is_refused_not_dropped() -> Result<(), Error> {
+    for output in [tool_call(), audio()] {
+        let mut s = speculator(config());
+        speculating(&mut s, QUESTION, SpecId(0))?;
+        s.mid_output(SpecId(0), &delta("It is "))?;
+        assert!(matches!(
+            s.end_of_turn(ms(900), QUESTION)?,
+            SpeculationOutcome::Promote { .. }
+        ));
+        assert!(
+            matches!(s.mid_output(SpecId(0), &output), Err(Error::Unsupported(_))),
+            "{output:?}"
+        );
+        assert_eq!(s.mid_output(SpecId(0), &delta("noon."))?, vec![]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_speculation_that_emitted_audio_is_not_promoted() -> Result<(), Error> {
+    let mut s = speculator(config());
+    speculating(&mut s, QUESTION, SpecId(0))?;
+    assert_eq!(s.mid_output(SpecId(0), &audio())?, vec![]);
+    assert!(matches!(
+        s.end_of_turn(ms(900), QUESTION)?,
+        SpeculationOutcome::Restart {
+            cancel: Some(SpecId(0)),
+            ..
+        }
+    ));
+    Ok(())
+}
+
+fn start_announced(text: &str) -> Speculator {
+    let mut s = speculator(config());
+    heard(&mut s, text);
+    s.observe(ms(500), &SttEvent::SpeechStopped);
+    assert_eq!(s.tick(ms(700)), vec![start(text)]);
+    s
+}
+
+#[test]
+fn a_changed_stable_text_replaces_an_announced_start() -> Result<(), Error> {
+    let mut s = start_announced("what time");
+    assert_eq!(s.observe(ms(750), &stable(QUESTION)), vec![start(QUESTION)]);
+    assert_eq!(
+        s.start(ms(750), SpecId(0))?,
+        MidInput::UserText {
+            kind: TextKind::Partial,
+            text: QUESTION.into(),
+            speculative: true,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn an_announced_start_is_withdrawn_when_the_stable_text_no_longer_qualifies() {
+    let mut s = start_announced(QUESTION);
+    assert_eq!(s.observe(ms(750), &partial(QUESTION, 4)), vec![]);
+    assert!(matches!(
+        s.start(ms(750), SpecId(0)),
+        Err(Error::InvalidTransition(_))
+    ));
+
+    let mut revised = start_announced(QUESTION);
+    assert_eq!(
+        revised.observe(ms(750), &SttEvent::Revision { replaces_from: 5 }),
+        vec![]
+    );
+    assert!(matches!(
+        revised.start(ms(750), SpecId(0)),
+        Err(Error::InvalidTransition(_))
+    ));
 }
