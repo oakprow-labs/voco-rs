@@ -3,7 +3,9 @@
 mod aec;
 mod error;
 mod passthrough;
+mod reframe;
 
 pub use aec::Aec;
 pub use error::AecError;
 pub use passthrough::PassthroughAec;
+pub use reframe::Reframer;
