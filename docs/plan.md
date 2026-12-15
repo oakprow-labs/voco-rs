@@ -31,7 +31,7 @@ separate decision.
 - [ ] **M7. Full-duplex.**
 - [x] **M8. Overlap handling.**
 - [ ] **M8a. Turn-end prediction.**
-- [x] **M8b. Speculative generation.**
+- [ ] **M8b. Speculative generation.**
 - [ ] **M9. Latency tracer and benchmark.**
 - [ ] **M9a. Out-of-process adapter.**
 - [ ] **M10. WebSocket client transport.**
