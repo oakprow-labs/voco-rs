@@ -11,15 +11,15 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-fn detector() -> TurnEndDetector {
-    TurnEndDetector::new(HoldConfig::default()).unwrap()
+fn detector() -> Result<TurnEndDetector, TurnEndError> {
+    TurnEndDetector::new(HoldConfig::default())
 }
 
-fn custom() -> TurnEndDetector {
+fn custom() -> Result<TurnEndDetector, TurnEndError> {
     let config = HoldConfig::default()
         .with_complete_threshold(0.7)
         .with_incomplete_threshold(0.3);
-    TurnEndDetector::new(config).unwrap()
+    TurnEndDetector::new(config)
 }
 
 fn assert_ends_exactly_at(detector: &TurnEndDetector, tail: &str, p: Option<f32>, hold: Duration) {
@@ -67,7 +67,10 @@ fn config_setters() {
     assert_eq!(config.safety_timeout(), ms(4_000));
     assert_eq!(config.complete_threshold(), 0.8);
     assert_eq!(config.incomplete_threshold(), 0.2);
-    assert_eq!(TurnEndDetector::new(config.clone()).unwrap().config(), &config);
+    assert_eq!(
+        TurnEndDetector::new(config.clone()).unwrap().config(),
+        &config
+    );
 }
 
 #[test]
@@ -75,12 +78,18 @@ fn rejects_thresholds_outside_unit_range() {
     for t in [-0.01, 1.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let complete = HoldConfig::default().with_complete_threshold(t);
         assert!(
-            matches!(TurnEndDetector::new(complete), Err(TurnEndError::InvalidConfig(_))),
+            matches!(
+                TurnEndDetector::new(complete),
+                Err(TurnEndError::InvalidConfig(_))
+            ),
             "complete threshold {t}"
         );
         let incomplete = HoldConfig::default().with_incomplete_threshold(t);
         assert!(
-            matches!(TurnEndDetector::new(incomplete), Err(TurnEndError::InvalidConfig(_))),
+            matches!(
+                TurnEndDetector::new(incomplete),
+                Err(TurnEndError::InvalidConfig(_))
+            ),
             "incomplete threshold {t}"
         );
     }
@@ -101,7 +110,10 @@ fn incomplete_threshold_may_equal_but_not_exceed_complete_threshold() {
     let over = HoldConfig::default()
         .with_complete_threshold(0.6)
         .with_incomplete_threshold(0.600_001);
-    assert!(matches!(TurnEndDetector::new(over), Err(TurnEndError::InvalidConfig(_))));
+    assert!(matches!(
+        TurnEndDetector::new(over),
+        Err(TurnEndError::InvalidConfig(_))
+    ));
 }
 
 #[test]
@@ -110,12 +122,18 @@ fn holds_must_be_ordered_shortened_base_extended() {
     let at = HoldConfig::default().with_shortened_hold(base);
     assert!(TurnEndDetector::new(at).is_ok());
     let over = HoldConfig::default().with_shortened_hold(base + NANO);
-    assert!(matches!(TurnEndDetector::new(over), Err(TurnEndError::InvalidConfig(_))));
+    assert!(matches!(
+        TurnEndDetector::new(over),
+        Err(TurnEndError::InvalidConfig(_))
+    ));
 
     let at = HoldConfig::default().with_extended_hold(base);
     assert!(TurnEndDetector::new(at).is_ok());
     let under = HoldConfig::default().with_extended_hold(base - NANO);
-    assert!(matches!(TurnEndDetector::new(under), Err(TurnEndError::InvalidConfig(_))));
+    assert!(matches!(
+        TurnEndDetector::new(under),
+        Err(TurnEndError::InvalidConfig(_))
+    ));
 }
 
 #[test]
@@ -123,19 +141,30 @@ fn safety_timeout_must_not_be_shorter_than_the_shortened_hold() {
     let at = HoldConfig::default().with_safety_timeout(ms(200));
     assert!(TurnEndDetector::new(at).is_ok());
     let under = HoldConfig::default().with_safety_timeout(ms(200) - NANO);
-    assert!(matches!(TurnEndDetector::new(under), Err(TurnEndError::InvalidConfig(_))));
+    assert!(matches!(
+        TurnEndDetector::new(under),
+        Err(TurnEndError::InvalidConfig(_))
+    ));
 }
 
 #[test]
 fn neutral_text_without_probability_uses_the_base_hold() {
-    assert_ends_exactly_at(&detector(), "what time is it", None, ms(600));
+    assert_ends_exactly_at(&detector().unwrap(), "what time is it", None, ms(600));
 }
 
 #[test]
 fn terminal_punctuation_uses_the_shortened_hold() {
-    for tail in ["What time is it?", "Stop.", "Wow!", "今日は晴れです。", "你好吗？", "好！", "ok｡"] {
+    for tail in [
+        "What time is it?",
+        "Stop.",
+        "Wow!",
+        "今日は晴れです。",
+        "你好吗？",
+        "好！",
+        "ok｡",
+    ] {
         assert_eq!(text_cue(tail), TextCue::Complete, "{tail:?}");
-        assert_ends_exactly_at(&detector(), tail, None, ms(200));
+        assert_ends_exactly_at(&detector().unwrap(), tail, None, ms(200));
     }
 }
 
@@ -171,7 +200,7 @@ fn comma_conjunction_or_ellipsis_uses_the_extended_hold() {
         "the list:",
     ] {
         assert_eq!(text_cue(tail), TextCue::Incomplete, "{tail:?}");
-        assert_ends_exactly_at(&detector(), tail, None, ms(3_000));
+        assert_ends_exactly_at(&detector().unwrap(), tail, None, ms(3_000));
     }
 }
 
@@ -186,13 +215,13 @@ fn conjunction_must_be_a_whole_word() {
 fn empty_and_whitespace_only_transcripts_are_neutral() {
     for tail in ["", " ", "\n\t", "\u{3000}"] {
         assert_eq!(text_cue(tail), TextCue::Neutral, "{tail:?}");
-        assert_ends_exactly_at(&detector(), tail, None, ms(600));
+        assert_ends_exactly_at(&detector().unwrap(), tail, None, ms(600));
     }
 }
 
 #[test]
 fn complete_threshold_is_strictly_greater() {
-    let d = custom();
+    let d = custom().unwrap();
     assert_ends_exactly_at(&d, "what time is it", Some(0.700_001), ms(200));
     assert_ends_exactly_at(&d, "what time is it", Some(0.7), ms(600));
     assert_ends_exactly_at(&d, "what time is it", Some(0.699_999), ms(600));
@@ -200,7 +229,7 @@ fn complete_threshold_is_strictly_greater() {
 
 #[test]
 fn incomplete_threshold_is_less_or_equal() {
-    let d = custom();
+    let d = custom().unwrap();
     assert_ends_exactly_at(&d, "what time is it", Some(0.299_999), ms(3_000));
     assert_ends_exactly_at(&d, "what time is it", Some(0.3), ms(3_000));
     assert_ends_exactly_at(&d, "what time is it", Some(0.300_001), ms(600));
@@ -208,7 +237,7 @@ fn incomplete_threshold_is_less_or_equal() {
 
 #[test]
 fn default_thresholds_split_at_one_half() {
-    let d = detector();
+    let d = detector().unwrap();
     assert_ends_exactly_at(&d, "what time is it", Some(0.500_001), ms(200));
     assert_ends_exactly_at(&d, "what time is it", Some(0.5), ms(3_000));
     assert_ends_exactly_at(&d, "what time is it", Some(0.499_999), ms(3_000));
@@ -218,14 +247,14 @@ fn default_thresholds_split_at_one_half() {
 
 #[test]
 fn a_decisive_probability_overrides_the_text_cue() {
-    let d = custom();
+    let d = custom().unwrap();
     assert_eq!(d.hold("I want a pizza and", Some(0.9)), ms(200));
     assert_eq!(d.hold("What time is it?", Some(0.1)), ms(3_000));
 }
 
 #[test]
 fn between_the_thresholds_the_text_cue_decides() {
-    let d = custom();
+    let d = custom().unwrap();
     assert_eq!(d.hold("What time is it?", Some(0.5)), ms(200));
     assert_eq!(d.hold("I want a pizza and", Some(0.5)), ms(3_000));
     assert_eq!(d.hold("what time is it", Some(0.5)), ms(600));
@@ -233,7 +262,7 @@ fn between_the_thresholds_the_text_cue_decides() {
 
 #[test]
 fn an_invalid_probability_is_treated_as_absent() {
-    let d = detector();
+    let d = detector().unwrap();
     for p in [f32::NAN, -0.01, 1.01, f32::INFINITY] {
         assert_eq!(d.hold("Stop.", Some(p)), ms(200), "{p}");
         assert_eq!(d.hold("and", Some(p)), ms(3_000), "{p}");
@@ -267,7 +296,7 @@ fn safety_timeout_equal_to_the_extended_hold() {
 
 #[test]
 fn wait_reports_the_remaining_hold() {
-    let d = detector();
+    let d = detector().unwrap();
     assert_eq!(
         d.decide("what", None, Duration::ZERO),
         TurnEndDecision::Wait { remaining: ms(600) }
@@ -276,7 +305,10 @@ fn wait_reports_the_remaining_hold() {
         d.decide("what", None, ms(250)),
         TurnEndDecision::Wait { remaining: ms(350) }
     );
-    assert_eq!(d.decide("what", None, Duration::MAX), TurnEndDecision::EndOfTurn);
+    assert_eq!(
+        d.decide("what", None, Duration::MAX),
+        TurnEndDecision::EndOfTurn
+    );
 }
 
 struct FixedModel {
@@ -348,7 +380,7 @@ fn the_model_sees_at_most_its_window_and_the_latest_audio() {
 
 #[test]
 fn a_model_error_falls_back_to_the_text_heuristic() {
-    let d = detector();
+    let d = detector().unwrap();
     let mut model = FixedModel::new(Err(TurnEndError::Backend("session failed".into())));
     let p = predict_completion(&mut model, &[0.0; 1_600]);
     assert_eq!(p, None);
@@ -371,7 +403,10 @@ fn turn_end_error_display() {
         TurnEndError::InvalidConfig("x".into()).to_string(),
         "invalid configuration: x"
     );
-    assert_eq!(TurnEndError::Backend("y".into()).to_string(), "backend error: y");
+    assert_eq!(
+        TurnEndError::Backend("y".into()).to_string(),
+        "backend error: y"
+    );
     assert_eq!(
         TurnEndError::InvalidWindow { max: 4, got: 5 }.to_string(),
         "audio window has 5 samples, at most 4 allowed"
