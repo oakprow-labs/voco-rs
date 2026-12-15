@@ -51,3 +51,35 @@ fn every_direct_clip_url_is_https() {
         }
     }
 }
+
+#[test]
+fn every_clip_is_a_wav_or_flac_file() {
+    for d in bundled().datasets() {
+        for c in &d.clips {
+            assert!(
+                c.path.ends_with(".wav") || c.path.ends_with(".flac"),
+                "{}: {}",
+                c.id,
+                c.path
+            );
+        }
+    }
+}
+
+#[test]
+fn noise_clips_carry_no_speech_label() {
+    use voco_testdata::SegmentLabel;
+    for c in bundled()
+        .datasets()
+        .iter()
+        .filter(|d| d.id == "musan")
+        .flat_map(|d| &d.clips)
+    {
+        assert!(!c.segments.is_empty(), "{}", c.id);
+        assert!(
+            c.segments.iter().all(|s| s.label == SegmentLabel::Noise),
+            "{}",
+            c.id
+        );
+    }
+}
