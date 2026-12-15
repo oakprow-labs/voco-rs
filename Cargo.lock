@@ -1620,6 +1620,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-adapter"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "serde_json",
+ "tokio",
+ "voco-core",
+ "voco-wire",
+]
+
+[[package]]
 name = "voco-aec"
 version = "0.1.0"
 
