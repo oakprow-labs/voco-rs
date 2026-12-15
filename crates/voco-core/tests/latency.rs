@@ -15,6 +15,7 @@ fn millis(values: &[u64]) -> Vec<Duration> {
 }
 
 fn capacity(value: usize) -> NonZeroUsize {
+    assert_ne!(value, 0, "a tracer needs room for at least one turn");
     NonZeroUsize::new(value).unwrap_or(NonZeroUsize::MIN)
 }
 
@@ -213,6 +214,52 @@ fn memory_is_bounded_by_evicting_the_oldest_turn() {
     let ids: Vec<_> = tracer.turns().map(|turn| turn.turn_id()).collect();
     assert_eq!(ids, vec![TurnId(2), TurnId(3)]);
     assert_eq!(tracer.evicted(), 1);
+}
+
+#[test]
+fn a_mark_for_an_evicted_turn_is_rejected_and_changes_nothing() {
+    let (clock, mut tracer) = tracer(2);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 10);
+    record_at(&clock, &mut tracer, 2, Mark::SpeechEnd, 20);
+    record_at(&clock, &mut tracer, 3, Mark::SpeechEnd, 30);
+    assert_eq!(tracer.evicted(), 1);
+
+    clock.set(ms(40));
+    assert_eq!(
+        tracer.record(TurnId(1), Mark::FirstSpeakerSample),
+        Err(TraceError::TurnEvicted { turn_id: TurnId(1) })
+    );
+    assert_eq!(
+        tracer.begin(TurnId(1)),
+        Err(TraceError::TurnEvicted { turn_id: TurnId(1) })
+    );
+    let ids: Vec<_> = tracer.turns().map(|turn| turn.turn_id()).collect();
+    assert_eq!(ids, vec![TurnId(2), TurnId(3)]);
+    assert_eq!(tracer.evicted(), 1);
+}
+
+#[test]
+fn the_turn_just_after_the_newest_evicted_one_is_still_live() {
+    let (clock, mut tracer) = tracer(2);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 10);
+    record_at(&clock, &mut tracer, 2, Mark::SpeechEnd, 20);
+    record_at(&clock, &mut tracer, 3, Mark::SpeechEnd, 30);
+    record_at(&clock, &mut tracer, 2, Mark::FirstSpeakerSample, 40);
+    let oldest = tracer.turns().next().unwrap();
+    assert_eq!(oldest.turn_id(), TurnId(2));
+    assert_eq!(oldest.row(LatencyRow::Total), Some(ms(20)));
+    assert_eq!(tracer.evicted(), 1);
+}
+
+#[test]
+fn a_new_turn_after_an_eviction_is_accepted() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 10);
+    record_at(&clock, &mut tracer, 2, Mark::SpeechEnd, 20);
+    assert_eq!(tracer.begin(TurnId(3)), Ok(()));
+    let ids: Vec<_> = tracer.turns().map(|turn| turn.turn_id()).collect();
+    assert_eq!(ids, vec![TurnId(3)]);
+    assert_eq!(tracer.evicted(), 2);
 }
 
 #[test]
