@@ -30,6 +30,7 @@ pub struct Segment {
 pub struct Clip {
     pub id: String,
     pub path: String,
+    pub url: Option<String>,
     pub sha256: String,
     pub sample_rate: u32,
     pub segments: Vec<Segment>,
@@ -70,8 +71,8 @@ struct RawDataset {
     license: String,
     license_url: String,
     source_url: String,
-    repo: String,
-    revision: String,
+    repo: Option<String>,
+    revision: Option<String>,
     attribution: String,
     #[serde(default)]
     clip: Vec<RawClip>,
@@ -82,6 +83,7 @@ struct RawDataset {
 struct RawClip {
     id: String,
     path: String,
+    url: Option<String>,
     sha256: String,
     sample_rate: u32,
     #[serde(default)]
@@ -151,19 +153,41 @@ fn build_dataset(raw: RawDataset, clip_ids: &mut HashSet<String>) -> Result<Data
         ("license", &raw.license),
         ("license_url", &raw.license_url),
         ("source_url", &raw.source_url),
-        ("repo", &raw.repo),
         ("attribution", &raw.attribution),
     ] {
         if value.trim().is_empty() {
             return Err(invalid(format!("dataset {}: {field} is blank", raw.id)));
         }
     }
-    if !is_lower_hex(&raw.revision, 40) {
-        return Err(invalid(format!(
-            "dataset {}: revision must be 40 lowercase hex digits",
-            raw.id
-        )));
-    }
+    let (repo, revision) = match (raw.repo, raw.revision) {
+        (Some(repo), Some(revision)) => {
+            if repo.trim().is_empty() {
+                return Err(invalid(format!("dataset {}: repo is blank", raw.id)));
+            }
+            if !is_lower_hex(&revision, 40) {
+                return Err(invalid(format!(
+                    "dataset {}: revision must be 40 lowercase hex digits",
+                    raw.id
+                )));
+            }
+            (repo, revision)
+        }
+        (None, None) => {
+            if let Some(clip) = raw.clip.iter().find(|clip| clip.url.is_none()) {
+                return Err(invalid(format!(
+                    "dataset {}: clip {} has no url and the dataset has no repo",
+                    raw.id, clip.id
+                )));
+            }
+            (String::new(), String::new())
+        }
+        _ => {
+            return Err(invalid(format!(
+                "dataset {}: repo and revision must be given together",
+                raw.id
+            )));
+        }
+    };
     let mut clips = Vec::with_capacity(raw.clip.len());
     for raw_clip in raw.clip {
         if !clip_ids.insert(raw_clip.id.clone()) {
@@ -177,8 +201,8 @@ fn build_dataset(raw: RawDataset, clip_ids: &mut HashSet<String>) -> Result<Data
         license: raw.license,
         license_url: raw.license_url,
         source_url: raw.source_url,
-        repo: raw.repo,
-        revision: raw.revision,
+        repo,
+        revision,
         attribution: raw.attribution,
         clips,
     })
@@ -190,6 +214,14 @@ fn build_clip(raw: RawClip) -> Result<Clip, Error> {
     }
     if !is_safe_path(&raw.path) {
         return Err(Error::InvalidPath(raw.path));
+    }
+    if let Some(url) = &raw.url
+        && !is_absolute_url(url)
+    {
+        return Err(invalid(format!(
+            "clip {}: url {url:?} is not an absolute URL",
+            raw.id
+        )));
     }
     if !is_lower_hex(&raw.sha256, 64) {
         return Err(invalid(format!(
@@ -217,9 +249,20 @@ fn build_clip(raw: RawClip) -> Result<Clip, Error> {
     Ok(Clip {
         id: raw.id,
         path: raw.path,
+        url: raw.url,
         sha256: raw.sha256,
         sample_rate: raw.sample_rate,
         segments,
+    })
+}
+
+fn is_absolute_url(url: &str) -> bool {
+    url.split_once("://").is_some_and(|(scheme, rest)| {
+        !scheme.is_empty()
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric())
+            && !rest.is_empty()
+            && !rest.starts_with('/')
+            && !url.chars().any(char::is_whitespace)
     })
 }
 
