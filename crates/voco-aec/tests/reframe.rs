@@ -4,13 +4,15 @@ fn ramp(len: usize) -> Vec<f32> {
     (0..len).map(|i| i as f32 / 512.0 - 0.25).collect()
 }
 
-fn collect(reframer: &mut Reframer, chunk: &[f32], frames: &mut Vec<Vec<f32>>) -> usize {
-    reframer
-        .push(chunk, |frame| {
-            frames.push(frame.to_vec());
-            Ok(())
-        })
-        .unwrap()
+fn collect(
+    reframer: &mut Reframer,
+    chunk: &[f32],
+    frames: &mut Vec<Vec<f32>>,
+) -> Result<usize, AecError> {
+    reframer.push(chunk, |frame| {
+        frames.push(frame.to_vec());
+        Ok(())
+    })
 }
 
 #[test]
@@ -25,7 +27,10 @@ fn zero_frame_length_is_refused() {
 fn a_frame_length_of_one_passes_every_sample_alone() {
     let mut reframer = Reframer::new(1).unwrap();
     let mut frames = Vec::new();
-    assert_eq!(collect(&mut reframer, &[0.1, 0.2, 0.3], &mut frames), 3);
+    assert_eq!(
+        collect(&mut reframer, &[0.1, 0.2, 0.3], &mut frames).unwrap(),
+        3
+    );
     assert_eq!(frames, vec![vec![0.1], vec![0.2], vec![0.3]]);
     assert_eq!(reframer.pending(), 0);
 }
@@ -36,7 +41,7 @@ fn chunks_of_one_sample_make_a_frame_at_the_last_sample() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
     for (i, sample) in input.iter().enumerate() {
-        let emitted = collect(&mut reframer, &[*sample], &mut frames);
+        let emitted = collect(&mut reframer, &[*sample], &mut frames).unwrap();
         if i < 3 {
             assert_eq!(emitted, 0);
             assert_eq!(reframer.pending(), i + 1);
@@ -53,10 +58,16 @@ fn a_chunk_one_short_of_a_frame_is_kept_until_the_next_sample() {
     let input = ramp(160);
     let mut reframer = Reframer::new(160).unwrap();
     let mut frames = Vec::new();
-    assert_eq!(collect(&mut reframer, &input[..159], &mut frames), 0);
+    assert_eq!(
+        collect(&mut reframer, &input[..159], &mut frames).unwrap(),
+        0
+    );
     assert_eq!(reframer.pending(), 159);
     assert!(frames.is_empty());
-    assert_eq!(collect(&mut reframer, &input[159..], &mut frames), 1);
+    assert_eq!(
+        collect(&mut reframer, &input[159..], &mut frames).unwrap(),
+        1
+    );
     assert_eq!(reframer.pending(), 0);
     assert_eq!(frames, vec![input]);
 }
@@ -66,7 +77,7 @@ fn a_chunk_of_exactly_one_frame_is_one_frame() {
     let input = ramp(160);
     let mut reframer = Reframer::new(160).unwrap();
     let mut frames = Vec::new();
-    assert_eq!(collect(&mut reframer, &input, &mut frames), 1);
+    assert_eq!(collect(&mut reframer, &input, &mut frames).unwrap(), 1);
     assert_eq!(reframer.pending(), 0);
     assert_eq!(frames, vec![input]);
 }
@@ -76,7 +87,7 @@ fn a_chunk_one_past_a_frame_keeps_one_sample() {
     let input = ramp(161);
     let mut reframer = Reframer::new(160).unwrap();
     let mut frames = Vec::new();
-    assert_eq!(collect(&mut reframer, &input, &mut frames), 1);
+    assert_eq!(collect(&mut reframer, &input, &mut frames).unwrap(), 1);
     assert_eq!(reframer.pending(), 1);
     assert_eq!(frames, vec![input[..160].to_vec()]);
     assert_eq!(reframer.flush(), &input[160..]);
@@ -87,7 +98,7 @@ fn many_frames_at_once_come_out_in_order() {
     let input = ramp(160 * 7 + 3);
     let mut reframer = Reframer::new(160).unwrap();
     let mut frames = Vec::new();
-    assert_eq!(collect(&mut reframer, &input, &mut frames), 7);
+    assert_eq!(collect(&mut reframer, &input, &mut frames).unwrap(), 7);
     assert_eq!(reframer.pending(), 3);
     for (i, frame) in frames.iter().enumerate() {
         assert_eq!(frame[..], input[i * 160..(i + 1) * 160]);
@@ -101,7 +112,7 @@ fn the_remainder_is_carried_across_pushes() {
     let mut frames = Vec::new();
     let mut start = 0;
     for len in [100, 100, 161, 0, 319, 1, 159, 160] {
-        collect(&mut reframer, &input[start..start + len], &mut frames);
+        collect(&mut reframer, &input[start..start + len], &mut frames).unwrap();
         start += len;
         assert_eq!(reframer.pending(), start % 160);
     }
@@ -115,9 +126,9 @@ fn the_remainder_is_carried_across_pushes() {
 fn an_empty_chunk_changes_nothing() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
-    assert_eq!(collect(&mut reframer, &[], &mut frames), 0);
-    collect(&mut reframer, &[1.0, 2.0], &mut frames);
-    assert_eq!(collect(&mut reframer, &[], &mut frames), 0);
+    assert_eq!(collect(&mut reframer, &[], &mut frames).unwrap(), 0);
+    collect(&mut reframer, &[1.0, 2.0], &mut frames).unwrap();
+    assert_eq!(collect(&mut reframer, &[], &mut frames).unwrap(), 0);
     assert_eq!(reframer.pending(), 2);
     assert!(frames.is_empty());
 }
@@ -126,11 +137,11 @@ fn an_empty_chunk_changes_nothing() {
 fn reset_drops_the_remainder() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0, 3.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0, 3.0], &mut frames).unwrap();
     reframer.reset();
     assert_eq!(reframer.pending(), 0);
     assert!(reframer.flush().is_empty());
-    collect(&mut reframer, &[5.0, 6.0, 7.0, 8.0, 9.0], &mut frames);
+    collect(&mut reframer, &[5.0, 6.0, 7.0, 8.0, 9.0], &mut frames).unwrap();
     assert_eq!(frames, vec![vec![5.0, 6.0, 7.0, 8.0]]);
     assert_eq!(reframer.pending(), 1);
 }
@@ -139,7 +150,7 @@ fn reset_drops_the_remainder() {
 fn flush_returns_the_remainder_as_a_short_frame_and_empties_it() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &mut frames).unwrap();
     assert_eq!(reframer.flush(), &[5.0, 6.0]);
     assert_eq!(reframer.pending(), 0);
     assert!(reframer.flush().is_empty());
@@ -150,7 +161,7 @@ fn flush_with_nothing_pending_is_empty() {
     let mut reframer = Reframer::new(4).unwrap();
     assert!(reframer.flush().is_empty());
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0], &mut frames).unwrap();
     assert!(reframer.flush().is_empty());
 }
 
@@ -158,7 +169,7 @@ fn flush_with_nothing_pending_is_empty() {
 fn flush_padded_fills_the_frame_with_zeros() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0, 5.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0, 5.0], &mut frames).unwrap();
     assert_eq!(reframer.flush_padded(), Some(&[5.0, 0.0, 0.0, 0.0][..]));
     assert_eq!(reframer.pending(), 0);
     assert_eq!(reframer.flush_padded(), None);
@@ -168,7 +179,7 @@ fn flush_padded_fills_the_frame_with_zeros() {
 fn flush_padded_one_short_of_a_frame_pads_one_zero() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0, 3.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0, 3.0], &mut frames).unwrap();
     assert_eq!(reframer.flush_padded(), Some(&[1.0, 2.0, 3.0, 0.0][..]));
 }
 
@@ -177,7 +188,7 @@ fn flush_padded_with_nothing_pending_gives_no_frame() {
     let mut reframer = Reframer::new(4).unwrap();
     assert_eq!(reframer.flush_padded(), None);
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0], &mut frames).unwrap();
     assert_eq!(reframer.flush_padded(), None);
 }
 
@@ -185,9 +196,9 @@ fn flush_padded_with_nothing_pending_gives_no_frame() {
 fn padding_does_not_leak_into_later_frames() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0], &mut frames);
+    collect(&mut reframer, &[1.0], &mut frames).unwrap();
     reframer.flush_padded();
-    collect(&mut reframer, &[2.0, 3.0, 4.0, 5.0, 6.0, 7.0], &mut frames);
+    collect(&mut reframer, &[2.0, 3.0, 4.0, 5.0, 6.0, 7.0], &mut frames).unwrap();
     assert_eq!(frames, vec![vec![2.0, 3.0, 4.0, 5.0]]);
     assert_eq!(reframer.flush(), &[6.0, 7.0]);
 }
@@ -205,7 +216,7 @@ fn an_error_from_the_callback_stops_the_push_and_drops_the_remainder() {
     assert_eq!(seen, 1);
     assert_eq!(reframer.pending(), 0);
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0, 3.0, 4.0], &mut frames).unwrap();
     assert_eq!(frames, vec![vec![1.0, 2.0, 3.0, 4.0]]);
 }
 
@@ -213,7 +224,7 @@ fn an_error_from_the_callback_stops_the_push_and_drops_the_remainder() {
 fn an_error_on_a_buffered_frame_drops_the_remainder() {
     let mut reframer = Reframer::new(4).unwrap();
     let mut frames = Vec::new();
-    collect(&mut reframer, &[1.0, 2.0], &mut frames);
+    collect(&mut reframer, &[1.0, 2.0], &mut frames).unwrap();
     let result = reframer.push(&[3.0, 4.0, 5.0], |_| Err(AecError::Backend("x".into())));
     assert!(result.is_err());
     assert_eq!(reframer.pending(), 0);
