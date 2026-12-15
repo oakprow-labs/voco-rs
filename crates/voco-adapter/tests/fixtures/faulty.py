@@ -38,6 +38,30 @@ def first_event():
         proto.Events("tts").emit(0, kind, [0.0] * 160, 16000)
 
 
+def read_slowly():
+    """Read each message after a pause, check the seq order, and answer a
+    flush with one audio event covering all text so far, then done."""
+    events = proto.Events(ROLE)
+    expected = 0
+    size = 0
+    while True:
+        message, _ = proto.receive()
+        if message is None or message["type"] == "end":
+            return
+        time.sleep(0.002)
+        if message["seq"] != expected:
+            proto.send({"v": 1, "type": "error", "message": f"seq {message['seq']}, expected {expected}"})
+            wait_for("end")
+            return
+        expected += 1
+        if message["type"] == "text":
+            size += len(message["delta"].encode("utf-8"))
+        elif message["type"] == "flush":
+            kind = {"type": "audio", "audio": None, "covers_text_range": [0, size]}
+            events.emit(message["turn_id"], kind, [0.0] * 160, 16000)
+            events.emit(message["turn_id"], {"type": "done"})
+
+
 def main():
     pid_file = os.environ.get("VOCO_TEST_PID_FILE")
     if pid_file:
@@ -78,6 +102,9 @@ def main():
     if FAULT in ("ignore_cancel", "stop_reading"):
         first_event()
         time.sleep(60)
+        return
+    if FAULT == "slow_reader":
+        read_slowly()
         return
     if FAULT == "hang_after_end":
         wait_for("end")

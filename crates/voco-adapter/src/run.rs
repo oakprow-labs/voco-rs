@@ -424,3 +424,32 @@ impl<T> Drop for Running<T> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NANO: Duration = Duration::from_nanos(1);
+
+    fn deadline() -> Instant {
+        Instant::now() + Duration::from_secs(1)
+    }
+
+    #[test]
+    fn a_reply_just_under_the_deadline_is_in_time() {
+        let deadline = deadline();
+        assert!(!deadline_reached(deadline - NANO, deadline));
+    }
+
+    #[test]
+    fn a_reply_exactly_at_the_deadline_has_timed_out() {
+        let deadline = deadline();
+        assert!(deadline_reached(deadline, deadline));
+    }
+
+    #[test]
+    fn a_reply_just_over_the_deadline_has_timed_out() {
+        let deadline = deadline();
+        assert!(deadline_reached(deadline + NANO, deadline));
+    }
+}
