@@ -43,8 +43,8 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 | ✅ | Licence, `deny.toml` allow-list, CI | M0 |
 | ✅ | Workspace, `Stt`/`Mid`/`Tts` traits, `Capabilities`, fake backends | M1 |
 | ✅ | Event bus, turn manager, cancellation | M2 |
-| 🚧 | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz, fake device merged; the `cpal` device backend is still to come | M3 |
-| 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend's training data is undocumented, and a replacement is under evaluation | M4 |
+| 🚧 | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz and fake device merged, and the `cpal` device backend behind the off-by-default `cpal` feature. The backend is experimental, not yet validated on hardware: that check waits for a [validation day](docs/manual-validation.md) | M3 |
+| 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend's training data is undocumented. 0.1.0 uses it until our own VAD replaces it | M4 |
 | ✅ | Anthropic and OpenAI-compatible streaming middle crates, merged in #9 | M5 |
 | 🔜 | Bindings (C, Python, Node, WASM), test data, agent integrations, first STT and TTS backends | M3b, M4a, M5a, M6 |
 | 💤 | Full-duplex barge-in, overlap handling, turn-end prediction, speculative generation, latency tracer, adapters, WebSocket, fallback STT | M6a to M11 |
@@ -53,14 +53,15 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 progress lands on `gpullela/dev` first; its
 [STATUS.md](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md)
 is the live view, and [docs/plan.md](docs/plan.md) is the checklist this table
-follows.
+follows. [docs/known-limits.md](docs/known-limits.md) lists the known limits of
+the next release.
 
 ## How it fits together
 
 | Crate | Holds |
 |---|---|
 | [`voco-core`](crates/voco-core) | The traits, `Capabilities`, events, the event bus, the turn manager, and the scripted fakes and conversation harness used in tests |
-| [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine` |
+| [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad` and the silence `Endpointer` |
 
 Every crate sets `publish = false`; none is released. The planned crates and
