@@ -34,7 +34,7 @@ Status: M1, test-author draft. Spec sections 3.7, 7 and 8 name the roles, the ev
 ## Fake behaviour (what the tests pin down)
 
 - `ScriptedStt` yields its script in order with `seq` 0, 1, 2, and stops, without error, once the token is cancelled.
-- `EchoMid` answers a `Final` text with `TextDelta("echo: " + text)` then `Done`; it ignores `Partial` text, unless the input is `speculative`, which it also ignores in M1.
+- `EchoMid` answers a `Final` text with `TextDelta("echo: " + text)` then `Done`; it ignores `Partial` text (speculation is M8b).
 - `LoopbackAudioMid` returns each `UserAudio` frame as an `AudioFrame`, then `Done` when the input ends.
 - `ScriptedTts` returns one `Audio` frame per `Text` delta (16 samples per byte, 16000 Hz), its `covers_text_range` the bytes of that delta in the running text, `Done` on `Flush`, and nothing after `Cancel`.
 
