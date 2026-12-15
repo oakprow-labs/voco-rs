@@ -38,6 +38,7 @@ pub enum Error {
     Cancelled,
     Unsupported(String),
     Backend(String),
+    InvalidTransition(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
