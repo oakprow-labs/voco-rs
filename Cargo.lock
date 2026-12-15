@@ -124,6 +124,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "earshot"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e25fc3bc3dc392046ff3341d3501200d669860a6c0904d3a55c663a8294f405"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -745,6 +751,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "voco-audio"
+version = "0.1.0"
+
+[[package]]
 name = "voco-core"
 version = "0.1.0"
 dependencies = [
@@ -789,6 +799,13 @@ name = "voco-test-sse"
 version = "0.1.0"
 dependencies = [
  "tokio",
+]
+
+[[package]]
+name = "voco-vad"
+version = "0.1.0"
+dependencies = [
+ "earshot",
 ]
 
 [[package]]
