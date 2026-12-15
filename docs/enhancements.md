@@ -83,3 +83,38 @@ minimum silence (320 ms) are starting points.
 Not a milestone yet: it waits on the owner's decision.
 
 **Source.** Licence checks of 2026-12-15: https://huggingface.co/FireRedTeam/FireRedVAD, https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0, https://github.com/snakers4/silero-vad/wiki/FAQ, https://raw.githubusercontent.com/NVIDIA/NeMo/main/LICENSE, https://raw.githubusercontent.com/MontrealCorpusTools/Montreal-Forced-Aligner/main/LICENSE, https://mfa-models.readthedocs.io/en/latest/acoustic/English/English%20MFA%20acoustic%20model%20v3_0_0.html, https://github.com/sonos/tract.
+
+## Test data
+
+### Bundled real-data clips
+
+**Limit.** The bundled manifest of `voco-testdata` (`Manifest::bundled()`)
+lists no datasets and no clips. Only generated clips (tone bursts and hiss)
+exist, so nothing checks a VAD or STT backend against real speech. The two
+tests that require real clips, `lists_the_datasets_the_spec_names_for_use` and
+`clips_carry_labelled_speech_for_the_vad_sets`, sit in
+`tests/bundled_real_data.rs` and skip unless `VOCO_REAL_DATA` is set.
+
+**When it matters.** For the M4 acceptance check on real speech and for every
+later milestone that measures accuracy or latency on real audio (M6, M7, M9).
+
+**Options.**
+
+- Download tool: our own small HTTPS client on the hyper and rustls crates
+  that M5 already uses, fetching pinned `resolve/<revision>/<path>` files
+  (decided by GP, 2026-12-15: "Go with own client"). `hf-hub` 1.0.0 was
+  rejected: it pulls in `colored` and `option-ext` (MPL-2.0) and
+  `webpki-root-certs` (CDLA-Permissive-2.0), which the licence rule refuses,
+  and it has no feature that drops them.
+- Clip source, open for GP: parquet range reads plus a FLAC decoder from the
+  Hugging Face shards (recommended if the Hub is to be the pinned source), or
+  the OpenSLR archives, which must be downloaded whole (hundreds of MB to
+  11 GB) to take a few clips.
+- AMI, open for GP: its contract text and consent form, linked from
+  https://groups.inf.ed.ac.uk/ami/corpus/ethicsandconsent.shtml, are unread;
+  AMI stays out until they are read and show nothing beyond CC BY 4.0.
+
+Taken up by M4b in [plan.md](plan.md); remove this entry when M4b lands.
+
+**Source.** [api-m4a.md](api-m4a.md), "hf-hub is blocked" and "The bundled
+manifest has no data yet"; M4a pull request.
