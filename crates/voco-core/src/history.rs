@@ -47,6 +47,9 @@ impl HeardTextTracker {
     }
 
     pub fn heard_text(&self, played: PlayedUpTo) -> &str {
+        if played.0 == 0 {
+            return "";
+        }
         let heard = self
             .chunks
             .partition_point(|&(ends_at, _)| ends_at <= played.0);

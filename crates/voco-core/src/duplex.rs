@@ -103,24 +103,28 @@ impl Conversation {
         if !self.agent_has_turn() || self.current_turn() != Some(event.turn_id) {
             return Ok(false);
         }
-        if !self.tts_gate.admit(event) {
+        if !self.tts_gate.would_admit(event) {
             return Ok(false);
         }
-        match &event.kind {
+        let play = match &event.kind {
             TtsOutput::Audio {
                 frame,
                 covers_text_range,
             } => {
                 self.tracker
                     .push_audio(frame.samples.len(), covers_text_range.clone())?;
-                Ok(true)
+                true
             }
-            _ => Ok(false),
-        }
+            _ => false,
+        };
+        self.tts_gate.admit(event);
+        Ok(play)
     }
 
     pub fn played_up_to(&mut self, played: PlayedUpTo) {
-        self.played = self.played.max(played);
+        if self.agent_has_turn() {
+            self.played = self.played.max(played);
+        }
     }
 
     fn agent_has_turn(&self) -> bool {
