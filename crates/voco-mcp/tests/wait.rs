@@ -1,7 +1,7 @@
 mod common;
 
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use common::{Client, Running, connect, fake, instant, of_kind};
@@ -9,10 +9,11 @@ use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::stream::{self, BoxStream};
 use serde_json::{Value, json};
+use tokio::time::error::Elapsed;
 use voco_core::{
     CancelToken, Capabilities, Event, EventStream, Mid, MidInput, MidOutput, ScriptedTts, TurnId,
 };
-use voco_mcp::McpServer;
+use voco_mcp::{McpServer, ServeError};
 
 const LIMIT: Duration = Duration::from_secs(20);
 const PROMPT: Duration = Duration::from_secs(2);
@@ -32,20 +33,25 @@ impl Mid for GatedMid {
         _input: BoxStream<'static, Event<MidInput>>,
         _cancel: CancelToken,
     ) -> EventStream<MidOutput> {
-        match self.output.lock().unwrap().take() {
+        match self
+            .output
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
             Some(output) => output.map(Ok).boxed(),
             None => stream::empty().boxed(),
         }
     }
 }
 
-async fn gated() -> (Running, UnboundedSender<Event<MidOutput>>) {
+async fn gated() -> Result<(Running, UnboundedSender<Event<MidOutput>>), ServeError> {
     let (sender, receiver) = mpsc::unbounded();
     let mid = GatedMid {
         output: Mutex::new(Some(receiver)),
     };
-    let server = McpServer::new(Arc::new(mid), Arc::new(ScriptedTts::new()), instant()).unwrap();
-    (connect(server).await, sender)
+    let server = McpServer::new(Arc::new(mid), Arc::new(ScriptedTts::new()), instant())?;
+    Ok((connect(server).await, sender))
 }
 
 fn delta(seq: u64, text: &str) -> Event<MidOutput> {
@@ -58,10 +64,8 @@ fn delta(seq: u64, text: &str) -> Event<MidOutput> {
     )
 }
 
-async fn limited<F: Future>(test: F) -> F::Output {
-    tokio::time::timeout(LIMIT, test)
-        .await
-        .expect("the test ran past its time limit")
+async fn limited<F: Future>(test: F) -> Result<F::Output, Elapsed> {
+    tokio::time::timeout(LIMIT, test).await
 }
 
 async fn responding_session<R, W>(client: &mut Client<R, W>) -> String
@@ -109,13 +113,14 @@ async fn the_input_schema_offers_an_optional_integer_wait_ms() {
         let required = schema["required"].as_array().cloned().unwrap_or_default();
         assert!(!required.contains(&json!("wait_ms")));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_returns_at_once_when_events_are_already_at_the_cursor() {
     limited(async {
-        let (mut run, mid) = gated().await;
+        let (mut run, mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
         mid.unbounded_send(delta(0, "ready")).unwrap();
@@ -130,13 +135,14 @@ async fn a_wait_returns_at_once_when_events_are_already_at_the_cursor() {
         assert_eq!(page["state"], json!("responding"));
         assert_eq!(page["events"][0]["kind"]["text"], json!("ready"));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_returns_when_a_new_event_is_recorded() {
     limited(async {
-        let (mut run, mid) = gated().await;
+        let (mut run, mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
         tokio::spawn(async move {
@@ -158,13 +164,14 @@ async fn a_wait_returns_when_a_new_event_is_recorded() {
         assert_eq!(deltas[0]["kind"]["text"], json!("late"));
         assert!(page["next_cursor"].as_u64().unwrap() >= 1);
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_at_the_end_of_the_events_waits_for_the_next_one() {
     limited(async {
-        let (mut run, mid) = gated().await;
+        let (mut run, mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
         mid.unbounded_send(delta(0, "first")).unwrap();
@@ -185,13 +192,14 @@ async fn a_wait_at_the_end_of_the_events_waits_for_the_next_one() {
         assert!(elapsed < PROMPT, "waited {elapsed:?}");
         assert_eq!(page["events"][0]["kind"]["text"], json!("second"));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_with_no_new_event_returns_empty_once_wait_ms_has_passed() {
     limited(async {
-        let (mut run, _mid) = gated().await;
+        let (mut run, _mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
 
@@ -212,13 +220,14 @@ async fn a_wait_with_no_new_event_returns_empty_once_wait_ms_has_passed() {
         assert_eq!(page["next_cursor"], json!(0));
         assert_eq!(page["state"], json!("responding"));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_returns_when_the_turn_ends() {
     limited(async {
-        let (mut run, mid) = gated().await;
+        let (mut run, mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
         tokio::spawn(async move {
@@ -235,13 +244,14 @@ async fn a_wait_returns_when_the_turn_ends() {
         assert_eq!(page["state"], json!("idle"));
         assert_eq!(page["events"], json!([]));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_returns_when_the_session_is_cancelled_and_does_not_block_cancel() {
     limited(async {
-        let (mut run, _mid) = gated().await;
+        let (mut run, _mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
 
@@ -266,13 +276,14 @@ async fn a_wait_returns_when_the_session_is_cancelled_and_does_not_block_cancel(
         assert_eq!(replies[0].content["events"], json!([]));
         assert_eq!(replies[1].content["cancelled_turn"], json!(0));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_above_the_cap_is_clamped_not_refused() {
     limited(async {
-        let (mut run, mid) = gated().await;
+        let (mut run, mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
         tokio::spawn(async move {
@@ -290,13 +301,14 @@ async fn a_wait_above_the_cap_is_clamped_not_refused() {
         assert!(elapsed < PROMPT, "waited {elapsed:?}");
         assert_eq!(page["events"][0]["kind"]["text"], json!("capped"));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn no_wait_ms_and_a_wait_ms_of_zero_return_at_once_as_before() {
     limited(async {
-        let (mut run, _mid) = gated().await;
+        let (mut run, _mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
         for arguments in [
@@ -312,7 +324,8 @@ async fn no_wait_ms_and_a_wait_ms_of_zero_return_at_once_as_before() {
             );
         }
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -339,13 +352,14 @@ async fn a_wait_on_a_session_that_is_not_responding_returns_at_once() {
         assert!(elapsed < PROMPT, "waited {elapsed:?}");
         assert_eq!(page["state"], json!("cancelled"));
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn a_wait_keeps_the_existing_error_codes() {
     limited(async {
-        let (mut run, _mid) = gated().await;
+        let (mut run, _mid) = gated().await.unwrap();
         let client = &mut run.client;
         let session = responding_session(client).await;
         let started = Instant::now();
@@ -369,7 +383,8 @@ async fn a_wait_keeps_the_existing_error_codes() {
         );
         assert!(started.elapsed() < PROMPT);
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -406,5 +421,6 @@ async fn a_client_reads_a_whole_turn_with_waits_instead_of_polling() {
         assert_eq!(of_kind(&Value::Array(events), "tts", "done").len(), 1);
         assert!(calls <= 5, "{calls} calls");
     })
-    .await;
+    .await
+    .unwrap();
 }
