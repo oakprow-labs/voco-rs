@@ -252,8 +252,22 @@ fn a_no_word_noise_after_confirmation_resumes() {
         &[
             (500, OverlapInput::Tick),
             (900, OverlapInput::SpeechStopped),
-            (2_899, OverlapInput::Tick),
-            (2_900, OverlapInput::Tick),
+            (2_499, OverlapInput::Tick),
+            (2_500, OverlapInput::Tick),
+        ],
+        OverlapClass::Noise,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_no_word_noise_that_never_stops_resumes_at_the_timeout() {
+    resumed_without_interruption(
+        130,
+        &[
+            (500, OverlapInput::Tick),
+            (2_499, OverlapInput::Tick),
+            (2_500, OverlapInput::Tick),
         ],
         OverlapClass::Noise,
     )
@@ -268,7 +282,7 @@ fn the_confirmed_noise_holds_the_pause_until_the_timeout() {
     let steps = call
         .overlap(&[
             (900, OverlapInput::SpeechStopped),
-            (2_899, OverlapInput::Tick),
+            (2_499, OverlapInput::Tick),
         ])
         .unwrap();
     assert_eq!(steps, []);

@@ -157,10 +157,10 @@ fn a_confirmed_sound_without_words_resumes_at_the_timeout() {
     conversation
         .overlap(800, OverlapInput::SpeechStopped)
         .unwrap();
-    let step = conversation.overlap(2_799, OverlapInput::Tick).unwrap();
+    let step = conversation.overlap(2_499, OverlapInput::Tick).unwrap();
     assert_eq!(step, ConversationStep::default());
     assert_eq!(conversation.state(), TurnState::AgentPaused);
-    let step = conversation.overlap(2_800, OverlapInput::Tick).unwrap();
+    let step = conversation.overlap(2_500, OverlapInput::Tick).unwrap();
     assert_resumed(&step, OverlapClass::Noise);
     assert_eq!(conversation.overlap_counts(), counts(1, 0, 0));
 }
@@ -171,7 +171,7 @@ fn words_just_before_the_timeout_interrupt() {
     conversation
         .overlap(800, OverlapInput::SpeechStopped)
         .unwrap();
-    let step = conversation.overlap(2_799, transcript("hold on")).unwrap();
+    let step = conversation.overlap(2_499, transcript("hold on")).unwrap();
     assert_interrupted(&conversation, &step);
 }
 
@@ -181,12 +181,12 @@ fn words_at_the_timeout_instant_win_when_they_arrive_first() {
     conversation
         .overlap(800, OverlapInput::SpeechStopped)
         .unwrap();
-    let step = conversation.overlap(2_800, transcript("hold on")).unwrap();
+    let step = conversation.overlap(2_500, transcript("hold on")).unwrap();
     assert_interrupted(&conversation, &step);
 }
 
 #[test]
-fn the_timeout_counts_from_the_last_stop() {
+fn the_timeout_counts_from_confirmation_across_a_restart() {
     let mut conversation = paused();
     conversation
         .overlap(600, OverlapInput::SpeechStopped)
@@ -194,15 +194,59 @@ fn the_timeout_counts_from_the_last_stop() {
     conversation
         .overlap(1_000, OverlapInput::SpeechStarted)
         .unwrap();
-    let step = conversation.overlap(2_700, OverlapInput::Tick).unwrap();
+    let step = conversation.overlap(2_499, OverlapInput::Tick).unwrap();
     assert_eq!(step, ConversationStep::default());
-    let step = conversation
-        .overlap(3_000, OverlapInput::SpeechStopped)
+    let step = conversation.overlap(2_500, OverlapInput::Tick).unwrap();
+    assert_resumed(&step, OverlapClass::Noise);
+}
+
+#[test]
+fn confirmation_in_a_later_segment_starts_the_timeout_there() {
+    let mut conversation = paused();
+    conversation
+        .overlap(300, OverlapInput::SpeechStopped)
         .unwrap();
+    conversation
+        .overlap(1_000, OverlapInput::SpeechStarted)
+        .unwrap();
+    let step = conversation.overlap(3_199, OverlapInput::Tick).unwrap();
     assert_eq!(step, ConversationStep::default());
-    let step = conversation.overlap(4_999, OverlapInput::Tick).unwrap();
+    let step = conversation.overlap(3_200, OverlapInput::Tick).unwrap();
+    assert_resumed(&step, OverlapClass::Noise);
+}
+
+#[test]
+fn a_wordless_sound_that_never_stops_waits_just_under_the_timeout() {
+    let mut conversation = paused();
+    let step = conversation.overlap(2_499, OverlapInput::Tick).unwrap();
     assert_eq!(step, ConversationStep::default());
-    let step = conversation.overlap(5_000, OverlapInput::Tick).unwrap();
+    assert_eq!(conversation.state(), TurnState::AgentPaused);
+}
+
+#[test]
+fn a_wordless_sound_that_never_stops_resumes_at_the_timeout() {
+    let mut conversation = paused();
+    let step = conversation.overlap(2_500, OverlapInput::Tick).unwrap();
+    assert_resumed(&step, OverlapClass::Noise);
+    assert_eq!(conversation.overlap_counts(), counts(1, 0, 0));
+}
+
+#[test]
+fn a_wordless_sound_that_never_stops_resumes_just_after_the_timeout() {
+    let mut conversation = paused();
+    let step = conversation.overlap(2_501, OverlapInput::Tick).unwrap();
+    assert_resumed(&step, OverlapClass::Noise);
+}
+
+#[test]
+fn times_at_the_end_of_the_clock_do_not_overflow() {
+    let mut conversation = paused();
+    conversation
+        .overlap(600, OverlapInput::SpeechStopped)
+        .unwrap();
+    let step = conversation
+        .overlap(u64::MAX, OverlapInput::SpeechStarted)
+        .unwrap();
     assert_resumed(&step, OverlapClass::Noise);
 }
 
