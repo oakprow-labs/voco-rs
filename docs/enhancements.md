@@ -137,3 +137,23 @@ conversations.
 - Keep the report bare and let the CLI print the labels.
 
 **Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request.
+
+## Latency tracer: the first speech end of a turn is kept
+
+**Limit.** `TurnTrace` keeps the first time of each mark. If the user pauses,
+the endpointer starts speculating, and the user resumes within the same turn
+(spec section 3.5, Speculating back to UserSpeaking), the second speech end is
+ignored, so the Endpointing and Total rows count the pause as latency.
+
+**When it matters.** Once the engine records marks from a live conversation
+with speculation (M8b and the later M9 parts). The replay benchmark cannot
+produce a second speech end.
+
+**Options.**
+
+- Make `SpeechEnd` last-wins (and clear the marks that follow it) while the
+  turn has not reached its endpoint decision (recommended).
+- Have the turn manager start a new turn id on resume, so each speech end
+  belongs to its own turn.
+
+**Source.** [api-m9.md](api-m9.md), "Repeated mark"; M9 part 1 pull request.
