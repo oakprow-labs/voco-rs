@@ -37,6 +37,40 @@ late transcript in `AgentSpeaking` as a new overlap; keep the current rule.
 
 **Source.** [api-m8.md](api-m8.md), "Rules".
 
+### Smart Turn backend for the end-of-turn model
+
+**Limit.** M8a part 1 has the `TurnEndModel` trait and the hold logic but no
+model backend, so the hybrid endpointer runs on silence and the text cue only.
+
+**When it matters.** For the M8a acceptance check (false cut-offs and recall
+against silence-only on a labelled clip set), and whenever the transcript has
+no punctuation.
+
+**Options.** A Smart Turn v3.2 backend through `ort`, pinned exactly, behind a
+feature, once the owner accepts the pre-release `ort` (open question 8) and the
+training-data licence question is closed or recorded (open question 11)
+(recommended); a pure-Rust ONNX runtime such as `tract`, if it runs the model
+(unchecked); Kyutai STT's semantic VAD as the signal instead (strategy 2,
+1B model only).
+
+**Source.** [api-m8a.md](api-m8a.md), "Not in this part"; spec sections 3.3,
+6.2 and 6.7.
+
+### End-of-turn hold defaults not yet measured
+
+**Limit.** The hold defaults (200 ms, 600 ms, 3 s, safety 5 s) and the 0.5
+thresholds come from Pipecat's documentation and Smart Turn's reference
+script, not from our clips. The text cue knows English conjunctions only.
+
+**When it matters.** For the M8a acceptance check, and for non-English
+transcripts without punctuation.
+
+**Options.** Tune them on the M8a labelled clip set together with the
+endpointer's 320 ms minimum silence (recommended); add conjunction lists per
+language when a non-English STT backend lands.
+
+**Source.** [api-m8a.md](api-m8a.md), "Defaults" and "Text cue".
+
 ## Voice activity detection
 
 ### Silero backend and its licence
