@@ -35,9 +35,11 @@ The `loopback` example runs that check. It opens the default devices, reads
 the microphone through the engine's 16 kHz capture queue, resamples back to the
 device rate and plays it into the headphones, for the time given. It counts the
 frames the device's output callback asked for in a wrapper around the device,
-separately from the playback buffer's `played_frames()` counter, and reports
-the largest gap between the two. It prints a line a minute and a report at the
-end, and exits 0 on PASS, 1 on FAIL and 2 on an error.
+next to the playback buffer's `played_frames()` counter, and reports the
+largest gap between the two. It also reports how far the frames the device
+asked for are from elapsed time multiplied by the sample rate, in parts per
+million. It prints a line a minute and a report at the end, and exits 0 on PASS,
+1 on FAIL and 2 on an error.
 
 ### Step 1. Device tests
 
@@ -86,7 +88,9 @@ Pass, for each run, all of these in the report:
 | `worst_counter_gap` | at most `largest_callback_frames` |
 | `result` | `PASS` |
 
-and you heard no click or dropout.
+and you heard no click or dropout. `rate_offset_ppm` does not gate the result:
+record it. A value far from zero (in the thousands) means the device runs at a
+different rate from the one it reported.
 
 Two points for GP to confirm on the day, since the spec does not settle them:
 
@@ -94,18 +98,23 @@ Two points for GP to confirm on the day, since the spec does not settle them:
   If the device ignores the requested size, that line differs from
   `buffer_frames`: record both. The stricter reading would compare against
   `buffer_frames`.
-- The reference for "samples played" is the frames the operating system asked
-  the output callback for. A recording of the headphone output (for example a
-  second machine or an audio interface looping output to input) would be a
-  stronger reference; it is optional.
+- The counter gap is not an independent check. The wrapper and the playback
+  buffer count in the same output callback, so the two differ only when a
+  render comes up short, which is already an underrun, or by one callback when
+  the report reads them mid-callback. The line mostly restates `underruns: 0`.
+  The independent numbers are `rate_offset_ppm` (against the wall clock) and,
+  optionally, a recording of the headphone output (a second machine, or an
+  audio interface looping output to input) compared with what was pushed. GP
+  decides whether the recording is part of the check.
 
 ### Step 4. Device change (expected to fail, recorded only)
 
 Start step 3 again with `--seconds 120`, and after about a minute switch the
 output device in System Settings (for example to the Mac's speakers with the
-volume at zero, or to Bluetooth headphones). Expected: `stream_errors` above 0
-and `result: FAIL`. Record what the report and your ears show; this is not part
-of the acceptance check.
+volume at zero, or to Bluetooth headphones). Record what happens: the report
+(especially `stream_errors` and `result`), whether sound moved to the new
+device, and whether the run kept going. This is not part of the acceptance
+check; what macOS does here is not known yet.
 
 ### Step 5. Under load (optional)
 
@@ -132,8 +141,9 @@ lands; until then each line only says what the day will need.
 
 For each step: the date, the commit, the machine lines from "Before you
 start", the device names and rates, the report files (`m3-loopback-*.txt`),
-what you heard, and PASS or FAIL. Paste them into a comment on the validation
-pull request or hand them to the agent; nothing needs to be formatted.
+what you heard, and PASS or FAIL. Hand them to the agent (paste them into the
+session, or leave the files in the checkout and say where); nothing needs to be
+formatted. The agent opens the follow-up PR with them.
 
 - All of step 1 and step 3 pass: M3's hardware check is met. A follow-up PR
   records the results in `docs/decisions/`, ticks M3 in `docs/plan.md`, and

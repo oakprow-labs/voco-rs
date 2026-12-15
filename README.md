@@ -29,8 +29,8 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
   number, a turn manager runs the turn state machine, and cancelling a turn
   stops its late events.
 - **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
-  The current `earshot` backend's training data is undocumented, and a
-  replacement is under evaluation.
+  The current `earshot` backend's training data is undocumented; 0.1.0 uses it
+  until our own VAD replaces it.
 - **Tested with fakes.** Scripted STT and TTS and echo middles run whole
   conversations in the tests, with no network or audio device.
 - **Few dependencies.** Licences are limited to MIT, Apache-2.0, BSD, ISC, Zlib

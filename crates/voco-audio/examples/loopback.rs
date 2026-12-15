@@ -97,6 +97,7 @@ struct Report {
     requested_frames: u64,
     largest_callback: u64,
     worst_counter_gap: u64,
+    rate_offset_ppm: f64,
     stream_errors: Option<u64>,
 }
 
@@ -125,6 +126,7 @@ impl Report {
         println!("played_frames: {}", self.played_frames);
         println!("requested_frames: {}", self.requested_frames);
         println!("worst_counter_gap: {}", self.worst_counter_gap);
+        println!("rate_offset_ppm: {:.0}", self.rate_offset_ppm);
         println!("result: {}", if self.passed() { "PASS" } else { "FAIL" });
     }
 }
@@ -140,7 +142,6 @@ fn run<D: AudioDevice>(
     let playback = engine.playback();
     let mut up = Resampler::new(CAPTURE_SAMPLE_RATE, config.sample_rate)?;
     let mut captured = vec![0.0; 16_384];
-    let unfed = tap.requested.frames.load(Ordering::Relaxed);
     let prefill = vec![0.0; PREFILL_BUFFERS * config.buffer_frames];
     let mut report = Report {
         sample_rate: config.sample_rate,
@@ -150,6 +151,8 @@ fn run<D: AudioDevice>(
     if playback.push(&prefill) != prefill.len() {
         report.pushed_short += 1;
     }
+    let unfed = tap.requested.frames.load(Ordering::Relaxed);
+    let fed_at = elapsed(&tap.inner);
     let total = Duration::from_secs(seconds);
     let mut next_minute = 60;
     while elapsed(&tap.inner) < total {
@@ -159,8 +162,9 @@ fn run<D: AudioDevice>(
         if playback.push(&frames) != frames.len() {
             report.pushed_short += 1;
         }
+        let played = playback.played_frames();
         let requested = tap.requested.frames.load(Ordering::Relaxed) - unfed;
-        let gap = playback.played_frames().abs_diff(requested);
+        let gap = played.abs_diff(requested);
         report.worst_counter_gap = report.worst_counter_gap.max(gap);
         if elapsed(&tap.inner).as_secs() >= next_minute {
             eprintln!(
@@ -178,6 +182,10 @@ fn run<D: AudioDevice>(
     report.played_frames = playback.played_frames();
     report.requested_frames = tap.requested.frames.load(Ordering::Relaxed) - unfed;
     report.largest_callback = tap.requested.largest.load(Ordering::Relaxed);
+    let expected = (elapsed(&tap.inner) - fed_at).as_secs_f64() * f64::from(config.sample_rate);
+    if expected > 0.0 {
+        report.rate_offset_ppm = (report.requested_frames as f64 - expected) / expected * 1e6;
+    }
     Ok(report)
 }
 
