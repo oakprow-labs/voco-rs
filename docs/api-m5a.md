@@ -92,6 +92,6 @@ None new: `serde` 1.0.230 (MIT OR Apache-2.0) and, for tests, `serde_json` 1.0.1
 
 ### Not in part 2
 
-The framework adapters, an AG-UI transport (HTTP with server-sent events), AG-UI output from `voco-mcp`, and `CUSTOM` events for audio, transcripts or the heard text after an interruption.
+The framework adapters, an AG-UI transport (HTTP with server-sent events), AG-UI output from `voco-mcp`, and `CUSTOM` events for audio, partial transcripts or the heard text after an interruption.
 
 The M5a follow-up adds the final-transcript `CUSTOM` event (rows marked "M5a follow-up" above). Still not mapped: partial transcripts, playback events, the heard text after an interruption, and `MESSAGES_SNAPSHOT`.
