@@ -1,12 +1,16 @@
 //! Core types and traits of the voco-rs voice pipeline.
 
+mod duplex;
 mod fakes;
 mod harness;
+mod history;
 mod turns;
 mod types;
 
+pub use duplex::{Conversation, ConversationStep};
 pub use fakes::{EchoMid, LoopbackAudioMid, ScriptedStt, ScriptedTts};
 pub use harness::{ConversationReport, Stage, run_conversation};
+pub use history::{HeardTextTracker, History, HistoryEntry, PlayedUpTo, Role};
 pub use turns::{EventBus, TurnAction, TurnGate, TurnManager, TurnSignal, TurnState};
 pub use types::{
     AudioFrame, CancelTarget, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput,
