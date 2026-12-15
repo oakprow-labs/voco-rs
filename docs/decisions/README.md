@@ -9,7 +9,8 @@ would be made>`. Entries are append-only: correct an earlier one by adding an
 
 Add the file in the same pull request, once the number exists.
 
-Choices made before this directory existed are recorded in the per-milestone
-API notes, whose "Chosen in M<n>" tables give each choice with the rejected
-alternative: [M1](../api-m1.md), [M2](../api-m2.md), [M4](../api-m4.md). They
-are not copied here.
+The merged pull requests before this directory existed, #1 to #6, have their
+files here too, written afterwards from each PR's body and its API note. The
+API notes' "Chosen in M<n>" tables give every choice with the rejected
+alternative: [M1](../api-m1.md), [M2](../api-m2.md), [M4](../api-m4.md). The
+entries link those tables rather than copy them.
