@@ -194,3 +194,58 @@ in the turn (rejected for now: a report taken before the turn's audio arrives
 would be lost).
 
 **Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
+
+## Agent integrations
+
+### MCP events are polled
+
+**Limit.** `stream_events` returns what is recorded and does not wait, so a
+client polls it until the state is `idle`.
+
+**When it matters.** With a real model and long turns, where polling wastes
+requests or adds up to one poll interval of delay.
+
+**Options.** An optional `wait_ms` argument that holds the call until a new
+event or the timeout (recommended: additive, works with every client); MCP
+progress notifications on the `send_text` call; a resource per session with
+subscriptions. The last two depend on client support.
+
+**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Streaming".
+
+### Cancelled MCP sessions are kept
+
+**Limit.** A cancelled session stays in the server with its events so a
+client can still read them; nothing removes it until the server exits.
+
+**When it matters.** A long-running server that starts and cancels many
+sessions.
+
+**Options.** Drop a cancelled session once its events are read to the end, or
+after a timeout (recommended); a cap on retained sessions, oldest first.
+
+**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
+
+### A dropped MCP connection does not end running turns
+
+**Limit.** When the client closes the stream, `serve` returns, but a turn
+already running finishes on its own instead of being cancelled. Spec section 3
+names a dropped connection as a backstop that ends the session.
+
+**When it matters.** With real backends, where a turn costs tokens and time.
+
+**Options.** Cancel every session when `serve` returns (recommended); a grace
+period first, for a client that reconnects.
+
+**Source.** M5a part 1.
+
+### TTS errors are not recorded in MCP sessions
+
+**Limit.** An `Err` from the TTS stream ends the turn without an event: the
+M3b wire format has no TTS error variant.
+
+**When it matters.** With a real TTS backend that can fail.
+
+**Options.** Add `tts` `error{message}` to the wire format in its next version
+(recommended); record it as a Mid error (rejected: wrong stage).
+
+**Source.** M5a part 1.

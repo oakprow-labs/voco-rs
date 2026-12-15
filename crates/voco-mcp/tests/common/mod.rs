@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::unwrap_used, clippy::panic)]
 
 use std::time::Duration;
 
@@ -44,7 +44,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Client<R, W> {
             loop {
                 let mut line = String::new();
                 let read = self.reader.read_line(&mut line).await.unwrap();
-                assert!(read > 0, "server closed the stream before answering {method}");
+                assert!(
+                    read > 0,
+                    "server closed the stream before answering {method}"
+                );
                 let message: Value = serde_json::from_str(&line).unwrap();
                 if message["id"] == json!(id) {
                     return message;

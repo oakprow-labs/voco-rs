@@ -8,8 +8,8 @@ use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use serde_json::json;
 use voco_core::{
-    CancelToken, Capabilities, EchoMid, Error, Event, EventStream, LoopbackAudioMid, Mid,
-    MidInput, MidOutput, ScriptedTts,
+    CancelToken, Capabilities, EchoMid, Error, Event, EventStream, LoopbackAudioMid, Mid, MidInput,
+    MidOutput, ScriptedTts,
 };
 use voco_mcp::{McpServer, ServeError, ServerOptions};
 
@@ -138,10 +138,7 @@ async fn the_cursor_at_the_end_is_empty_and_past_it_is_an_error() {
     assert_eq!(at["events"], json!([]));
     assert_eq!(at["next_cursor"], json!(4));
     let over = client
-        .err(
-            "stream_events",
-            json!({"session_id": session, "cursor": 5}),
-        )
+        .err("stream_events", json!({"session_id": session, "cursor": 5}))
         .await;
     assert_eq!(over, "cursor_out_of_range");
 }
@@ -214,7 +211,10 @@ async fn cancel_during_a_turn_stops_its_audio_within_100_ms() {
     let started = Instant::now();
     let cancelled = client.ok("cancel", json!({"session_id": session})).await;
     let elapsed = started.elapsed();
-    assert!(elapsed < Duration::from_millis(100), "cancel took {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_millis(100),
+        "cancel took {elapsed:?}"
+    );
     assert_eq!(cancelled["cancelled_turn"], json!(turn));
     assert_eq!(cancelled["state"], json!("cancelled"));
 
@@ -309,14 +309,17 @@ async fn empty_text_is_rejected_and_starts_no_turn() {
 }
 
 #[tokio::test]
-async fn missing_arguments_are_a_protocol_error() {
+async fn missing_arguments_are_a_tool_error_and_start_no_turn() {
     let mut run = fake(instant()).await;
     let client = &mut run.client;
     let session = client.start_session().await;
-    let response = client
-        .call_raw("send_text", json!({"session_id": session}))
+    let reply = client
+        .call("send_text", json!({"session_id": session}))
         .await;
-    assert!(response["error"].is_object(), "{response}");
+    assert!(reply.is_error);
+    let page = client.events(&session, 0).await;
+    assert_eq!(page["state"], json!("idle"));
+    assert_eq!(page["events"], json!([]));
 }
 
 #[tokio::test]
