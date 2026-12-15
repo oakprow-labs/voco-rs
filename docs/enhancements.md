@@ -540,3 +540,21 @@ while the caller is slow to poll; frames of 10 to 100 ms keep it under 128 KiB.
 
 **Source.** [api-m9a.md](api-m9a.md), "Behaviour"; PR #42, whose bounded
 channel replaced the unbounded queue of M9a part 1.
+
+### Out-of-process adapter: a TTS cancel behind a full read-ahead queue waits
+
+**Limit.** While a write to the TTS child is blocked, `AdapterTts` reads its
+input ahead only until 64 KiB is queued. A `TtsInput::Cancel` that arrives
+after that waits until the write finishes; the `CancelToken` still ends the
+run at once. The queue can pass the cap by one item of any size, because an
+item's size is known only after it is read.
+
+**When it matters.** A caller that cancels through the input rather than the
+token, while a child has stopped reading and the producer has already sent
+64 KiB of text; or a producer that sends one very large delta.
+
+**Options.** Cancel through the `CancelToken` (works today, recommended); a
+separate cancel channel next to the input, which changes how `Tts::run` takes
+a cancel in the core trait and so needs GP's approval.
+
+**Source.** PR #49.
