@@ -7,6 +7,7 @@ mod error;
 mod fake;
 mod playback;
 mod resample;
+mod ring;
 
 pub use device::{AudioDevice, DeviceConfig, InputCallback, OutputCallback};
 pub use engine::{AudioEngine, CAPTURE_SAMPLE_RATE, EngineConfig};

@@ -1,4 +1,8 @@
-use crate::{AudioDevice, AudioError, PlaybackBuffer};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::ring::{Ring, lock};
+use crate::{AudioDevice, AudioError, InputCallback, OutputCallback, PlaybackBuffer, Resampler};
 
 pub const CAPTURE_SAMPLE_RATE: u32 = 16_000;
 
@@ -32,26 +36,63 @@ impl Default for EngineConfig {
 
 #[derive(Debug)]
 pub struct AudioEngine {
-    _private: (),
+    playback: PlaybackBuffer,
+    capture: Arc<Mutex<Ring>>,
+    dropped: Arc<AtomicU64>,
 }
 
 impl AudioEngine {
-    pub fn start(
-        _device: &mut impl AudioDevice,
-        _config: EngineConfig,
-    ) -> Result<Self, AudioError> {
-        todo!()
+    pub fn start(device: &mut impl AudioDevice, config: EngineConfig) -> Result<Self, AudioError> {
+        let device_config = device.config();
+        if device_config.buffer_frames == 0 {
+            return Err(AudioError::InvalidConfig(
+                "device buffer must be at least one frame".into(),
+            ));
+        }
+        if config.capture_capacity_frames == 0 {
+            return Err(AudioError::InvalidConfig(
+                "capture capacity must be at least one frame".into(),
+            ));
+        }
+        let playback = PlaybackBuffer::new(config.playback_capacity_frames)?;
+        let mut resampler = Resampler::new(device_config.sample_rate, CAPTURE_SAMPLE_RATE)?;
+        let capture = Arc::new(Mutex::new(Ring::new(config.capture_capacity_frames)));
+        let dropped = Arc::new(AtomicU64::new(0));
+
+        let speaker = playback.clone();
+        let output: OutputCallback = Box::new(move |out| {
+            speaker.render_audible(out);
+        });
+
+        let queue = Arc::clone(&capture);
+        let drops = Arc::clone(&dropped);
+        let mut resampled = Vec::with_capacity(device_config.buffer_frames);
+        let input: InputCallback = Box::new(move |samples| {
+            resampled.clear();
+            if resampler.process_into(samples, &mut resampled).is_err() {
+                return;
+            }
+            let accepted = lock(&queue).push(&resampled);
+            drops.fetch_add((resampled.len() - accepted) as u64, Ordering::Relaxed);
+        });
+
+        device.start(output, input)?;
+        Ok(Self {
+            playback,
+            capture,
+            dropped,
+        })
     }
 
     pub fn playback(&self) -> PlaybackBuffer {
-        todo!()
+        self.playback.clone()
     }
 
-    pub fn read_capture(&mut self, _out: &mut [f32]) -> usize {
-        todo!()
+    pub fn read_capture(&mut self, out: &mut [f32]) -> usize {
+        lock(&self.capture).pop(out)
     }
 
     pub fn capture_dropped(&self) -> u64 {
-        todo!()
+        self.dropped.load(Ordering::Relaxed)
     }
 }
