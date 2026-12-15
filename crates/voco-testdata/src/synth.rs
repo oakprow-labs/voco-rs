@@ -15,6 +15,9 @@ pub struct SynthSpec {
     pub total: Duration,
     pub speech: Vec<(Duration, Duration)>,
     pub seed: u64,
+    /// Peak of the uniform white noise under the whole clip, as a linear
+    /// fraction of full scale (1.0), not decibels. Must lie in `0.0..=1.0`;
+    /// defaults to 0.002.
     pub noise_amplitude: f32,
 }
 
@@ -39,6 +42,7 @@ impl SynthSpec {
         self
     }
 
+    /// Sets [`SynthSpec::noise_amplitude`]: linear, a fraction of full scale.
     pub fn with_noise_amplitude(mut self, amplitude: f32) -> Self {
         self.noise_amplitude = amplitude;
         self
