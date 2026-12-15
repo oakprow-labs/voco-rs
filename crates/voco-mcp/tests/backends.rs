@@ -156,6 +156,64 @@ async fn closing_the_connection_cancels_running_turns() {
     );
 }
 
+struct HangingTts(Arc<Probe>);
+
+impl Tts for HangingTts {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default().takes_text(true).emits_audio(true)
+    }
+
+    fn run(
+        &self,
+        input: BoxStream<'static, Event<TtsInput>>,
+        cancel: CancelToken,
+    ) -> EventStream<TtsOutput> {
+        *self.0.token.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel);
+        let flag = DropFlag(Arc::clone(&self.0.dropped));
+        let frame = Event::new(
+            voco_core::TurnId(0),
+            0,
+            TtsOutput::Audio {
+                frame: AudioFrame::new(vec![0.0; 80], 16_000),
+                covers_text_range: 0..0,
+            },
+        );
+        stream::iter([Ok(frame)])
+            .chain(stream::pending())
+            .chain(stream::once(async move {
+                drop((input, flag));
+                Ok(Event::new(voco_core::TurnId(0), 1, TtsOutput::Done))
+            }))
+            .boxed()
+    }
+}
+
+#[tokio::test]
+async fn cancel_drops_a_tts_stream_that_waits_without_emitting() {
+    let probe = Arc::new(Probe::default());
+    let server = McpServer::new(
+        Arc::new(EchoMid::new()),
+        Arc::new(HangingTts(Arc::clone(&probe))),
+        instant(),
+    )
+    .unwrap();
+    let mut run = connect(server).await;
+    let client = &mut run.client;
+    let session = client.start_session().await;
+    client
+        .ok("send_text", json!({"session_id": session, "text": "hi"}))
+        .await;
+    client.wait_for_event(&session, "tts", "audio").await;
+    assert!(!probe.dropped());
+    client.ok("cancel", json!({"session_id": session})).await;
+    assert!(
+        within(Duration::from_millis(100), &probe).await,
+        "token cancelled {}, stream dropped {}",
+        probe.cancelled(),
+        probe.dropped()
+    );
+}
+
 struct PanickingMid;
 
 impl Mid for PanickingMid {
