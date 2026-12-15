@@ -58,6 +58,44 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Client<R, W> {
         .unwrap()
     }
 
+    pub async fn begin_call(&mut self, tool: &str, arguments: Value) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                         "params": {"name": tool, "arguments": arguments}}))
+            .await;
+        id
+    }
+
+    pub async fn replies(&mut self, ids: &[u64]) -> Vec<ToolReply> {
+        let mut found: Vec<Option<Value>> = vec![None; ids.len()];
+        tokio::time::timeout(DEADLINE, async {
+            while found.iter().any(Option::is_none) {
+                let mut line = String::new();
+                let read = self.reader.read_line(&mut line).await.unwrap();
+                assert!(read > 0, "server closed the stream before answering");
+                let message: Value = serde_json::from_str(&line).unwrap();
+                if let Some(slot) = ids.iter().position(|id| message["id"] == json!(id)) {
+                    found[slot] = Some(message);
+                }
+            }
+        })
+        .await
+        .unwrap();
+        found
+            .into_iter()
+            .map(|message| {
+                let message = message.unwrap();
+                let result = &message["result"];
+                assert!(result.is_object(), "no result: {result}");
+                ToolReply {
+                    is_error: result["isError"] == json!(true),
+                    content: result["structuredContent"].clone(),
+                }
+            })
+            .collect()
+    }
+
     pub async fn initialize(&mut self) -> Value {
         let response = self
             .request(
