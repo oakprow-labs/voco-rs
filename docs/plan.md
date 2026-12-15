@@ -11,14 +11,19 @@ grows past that, split it into two PRs rather than one large one.
 An API note per milestone (`api-m<n>.md`) records the names and shapes chosen
 in it; the notes are listed in [README.md](README.md).
 
+Releases go from `gpullela/dev` to `main`: 0.1.0 once M3 and M4 are done, then a
+minor release (0.x.0) for each later major milestone. Releases stay pre-1.0
+(alpha or beta) until the public API is settled; when to release 1.0.0 is a
+separate decision.
+
 - [x] **M0. Repo hygiene.** merged: licence, `deny.toml` and CI are in the repo.
 - [x] **M1. Workspace scaffold, core traits, fake backends.** merged in #3.
 - [x] **M2. Event bus, turn manager, cancellation.** merged in #4.
 - [ ] **M3. Audio engine.** engine, playback buffer, resampler and fake device merged in #7; the `cpal` device backend and the hardware loopback check are still to come.
 - [ ] **M3b. Bindings.**
 - [ ] **M4. VAD.** `Vad` trait, earshot backend and silence endpointer merged in #6. Open: earshot's training data is undocumented, and a replacement is under evaluation (see [api-m4.md](api-m4.md)).
-- [ ] **M4a. Test data.**
-- [ ] **M4b. Real-data test clips.** Fill the bundled manifest of `voco-testdata` with a few dozen pinned real clips: our own small HTTPS download client on the hyper and rustls crates M5 already uses (not `hf-hub`), a chosen clip source, a reading of AMI's consent documents, and the two tests in `crates/voco-testdata/tests/bundled_real_data.rs` passing with `VOCO_REAL_DATA=1`. Split out of M4a (GP, 2026-12-15); spec section 8 has no row for it yet.
+- [x] **M4a. Test data.** merged in #14.
+- [ ] **M4b. Real-data test clips.** Fill the bundled manifest of `voco-testdata` with a few dozen pinned real clips: our own small HTTPS download client on the hyper and rustls crates M5 already uses (not `hf-hub`), a chosen clip source, a reading of AMI's consent documents, and the two tests in `crates/voco-testdata/tests/bundled_real_data.rs` passing with `VOCO_REAL_DATA=1`. Split out of M4a (GP, 2026-12-15); its spec row is in section 8 (#16).
 - [x] **M5. Anthropic and OpenAI-compatible Mid crates.** merged in #9.
 - [ ] **M5a. Agent integrations.**
 - [ ] **M6. First STT backend.**
