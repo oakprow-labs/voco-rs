@@ -29,7 +29,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             playback_capacity_frames: 48_000,
-            capture_capacity_frames: 16_000,
+            capture_capacity_frames: 32_000,
         }
     }
 }

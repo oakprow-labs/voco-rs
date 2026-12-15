@@ -135,7 +135,7 @@ fn barge_in_flush_keeps_the_counter_at_what_was_handed_to_the_speaker() {
     assert_eq!(playback.played_frames(), 2 * BUFFER as u64);
     assert_eq!(playback.underruns(), 0);
     playback.push(&vec![0.5; 100]);
-    device.advance(Duration::from_millis(10));
+    device.advance(Duration::from_millis(20));
     assert_eq!(playback.played_frames(), 2 * BUFFER as u64 + 100);
     assert_eq!(device.frames_played(), playback.played_frames());
 }
