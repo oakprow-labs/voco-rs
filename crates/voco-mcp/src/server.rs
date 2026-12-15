@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -8,10 +9,13 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, t
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::time::Instant;
 use voco_core::{EchoMid, Mid, ScriptedTts, Tts};
 
 use crate::options::{ServeError, ServerOptions};
-use crate::session::{Backends, SendError, Session, SharedSession, State, lock, spawn_turn};
+use crate::session::{Backends, Page, SendError, Session, SharedSession, State, lock, spawn_turn};
+
+const WAIT_CAP_MS: u64 = 30_000;
 
 const INSTRUCTIONS: &str = "Voice sessions: start_session, then send_text to run a turn, \
     stream_events with a cursor to read its events, and cancel to stop the session.";
@@ -50,6 +54,26 @@ struct StreamEventsArgs {
     session_id: String,
     #[serde(default)]
     cursor: u64,
+    #[serde(default)]
+    #[schemars(
+        description = "Milliseconds to wait while no event is at or after cursor and the \
+                       state is responding. The call returns early on a new event, the end of \
+                       the turn or a cancel. Absent or 0 returns at once; values above 30000 \
+                       wait 30000."
+    )]
+    wait_ms: u64,
+}
+
+fn wait_budget(wait_ms: u64) -> Duration {
+    Duration::from_millis(wait_ms.min(WAIT_CAP_MS))
+}
+
+fn page_result(page: Page) -> CallToolResult {
+    CallToolResult::structured(json!({
+        "events": Value::Array(page.events),
+        "next_cursor": page.next_cursor,
+        "state": page.state.name(),
+    }))
 }
 
 fn failure(code: &str, message: impl Into<String>) -> CallToolResult {
@@ -207,7 +231,9 @@ impl McpServer {
 
     #[tool(
         description = "Read a session's events from cursor (default 0). Returns the events, \
-                       next_cursor to pass next time, and the state: idle, responding or cancelled."
+                       next_cursor to pass next time, and the state: idle, responding or cancelled. \
+                       With wait_ms, waits up to that long (at most 30000) for an event while the \
+                       state is responding, instead of returning an empty page at once."
     )]
     async fn stream_events(
         &self,
@@ -216,21 +242,30 @@ impl McpServer {
         let Some(session) = self.session(&args.session_id) else {
             return Ok(unknown(&args.session_id));
         };
-        let session = lock(&session);
-        let page = usize::try_from(args.cursor)
-            .ok()
-            .and_then(|cursor| session.page(cursor));
-        let Some(page) = page else {
-            return Ok(failure(
-                "cursor_out_of_range",
-                format!("cursor {} is past the end of the events", args.cursor),
-            ));
-        };
-        Ok(CallToolResult::structured(json!({
-            "events": Value::Array(page.events),
-            "next_cursor": page.next_cursor,
-            "state": page.state.name(),
-        })))
+        let cursor = usize::try_from(args.cursor).ok();
+        let mut deadline = Instant::now() + wait_budget(args.wait_ms);
+        loop {
+            let (page, mut changes) = {
+                let session = lock(&session);
+                (cursor.and_then(|at| session.page(at)), session.changes())
+            };
+            let Some(page) = page else {
+                return Ok(failure(
+                    "cursor_out_of_range",
+                    format!("cursor {} is past the end of the events", args.cursor),
+                ));
+            };
+            let waiting = page.events.is_empty() && page.state == State::Responding;
+            if !waiting || Instant::now() >= deadline {
+                return Ok(page_result(page));
+            }
+            if !matches!(
+                tokio::time::timeout_at(deadline, changes.changed()).await,
+                Ok(Ok(()))
+            ) {
+                deadline = Instant::now();
+            }
+        }
     }
 
     #[tool(
@@ -259,5 +294,20 @@ impl ServerHandler for McpServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("voco-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_is_clamped_to_the_cap() {
+        assert_eq!(wait_budget(0), Duration::ZERO);
+        assert_eq!(wait_budget(1), Duration::from_millis(1));
+        assert_eq!(wait_budget(WAIT_CAP_MS - 1), Duration::from_millis(29_999));
+        assert_eq!(wait_budget(WAIT_CAP_MS), Duration::from_secs(30));
+        assert_eq!(wait_budget(WAIT_CAP_MS + 1), Duration::from_secs(30));
+        assert_eq!(wait_budget(u64::MAX), Duration::from_secs(30));
     }
 }

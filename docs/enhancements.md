@@ -364,21 +364,6 @@ Mid with the promotion.
 
 ## Agent integrations
 
-### MCP events are polled
-
-**Limit.** `stream_events` returns what is recorded and does not wait, so a
-client polls it until the state is `idle`.
-
-**When it matters.** With a real model and long turns, where polling wastes
-requests or adds up to one poll interval of delay.
-
-**Options.** An optional `wait_ms` argument that holds the call until a new
-event or the timeout (recommended: additive, works with every client); MCP
-progress notifications on the `send_text` call; a resource per session with
-subscriptions. The last two depend on client support.
-
-**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Streaming".
-
 ### Cancelled MCP sessions are kept
 
 **Limit.** A cancelled session stays in the server with its events so a
