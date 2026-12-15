@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Empty};
-use hyper::body::Bytes;
+use hyper::body::{Body, Bytes};
 use hyper::header::{AUTHORIZATION, CONTENT_LENGTH, LOCATION, RETRY_AFTER, USER_AGENT};
 use hyper::{Method, Request, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -12,6 +12,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::{ClientConfig, RootCertStore};
+use tokio::time::{Instant, timeout};
 
 use crate::{Clip, Dataset, Error, Fetcher};
 
@@ -19,6 +20,7 @@ const DEFAULT_BASE_URL: &str = "https://huggingface.co";
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_MAX_REDIRECTS: usize = 5;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const ENV_RETRIES: u32 = 5;
 const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(3);
 const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -35,6 +37,7 @@ pub struct HttpFetcher {
     max_bytes: u64,
     max_redirects: usize,
     timeout: Duration,
+    idle_timeout: Duration,
     retries: u32,
     retry_delay: Duration,
     max_retry_after: Duration,
@@ -82,6 +85,7 @@ impl Default for HttpFetcher {
             max_bytes: DEFAULT_MAX_BYTES,
             max_redirects: DEFAULT_MAX_REDIRECTS,
             timeout: DEFAULT_TIMEOUT,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
             retries: 0,
             retry_delay: DEFAULT_RETRY_DELAY,
             max_retry_after: DEFAULT_MAX_RETRY_AFTER,
@@ -124,6 +128,11 @@ impl HttpFetcher {
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
+        self.idle_timeout = idle_timeout;
         self
     }
 
@@ -238,29 +247,47 @@ impl HttpFetcher {
         &self,
         response: hyper::Response<hyper::body::Incoming>,
     ) -> Result<Vec<u8>, Failure> {
-        let limit_error =
-            || Failure::permanent(format!("body exceeds the {} byte limit", self.max_bytes));
         let declared = response
             .headers()
             .get(CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         if declared.is_some_and(|n| n > self.max_bytes) {
-            return Err(limit_error());
+            return Err(limit_error(self.max_bytes));
         }
-        let mut body = response.into_body();
-        let mut bytes = Vec::new();
-        while let Some(frame) = body.frame().await {
-            let frame =
-                frame.map_err(|e| Failure::transient(format!("reading body: {}", describe(&e))))?;
-            if let Some(data) = frame.data_ref() {
-                if (bytes.len() + data.len()) as u64 > self.max_bytes {
-                    return Err(limit_error());
-                }
-                bytes.extend_from_slice(data);
+        read_frames(response.into_body(), self.max_bytes, self.idle_timeout).await
+    }
+}
+
+async fn read_frames<B>(mut body: B, max_bytes: u64, idle: Duration) -> Result<Vec<u8>, Failure>
+where
+    B: Body<Data = Bytes> + Unpin,
+    B::Error: std::error::Error,
+{
+    let stalled = || {
+        Failure::transient(format!(
+            "reading body: stalled, no data for {} ms",
+            idle.as_millis()
+        ))
+    };
+    let mut bytes = Vec::new();
+    loop {
+        let started = Instant::now();
+        let frame = timeout(idle, body.frame()).await.map_err(|_| stalled())?;
+        let Some(frame) = frame else {
+            return Ok(bytes);
+        };
+        if started.elapsed() >= idle {
+            return Err(stalled());
+        }
+        let frame =
+            frame.map_err(|e| Failure::transient(format!("reading body: {}", describe(&e))))?;
+        if let Some(data) = frame.data_ref() {
+            if (bytes.len() + data.len()) as u64 > max_bytes {
+                return Err(limit_error(max_bytes));
             }
+            bytes.extend_from_slice(data);
         }
-        Ok(bytes)
     }
 }
 
@@ -283,6 +310,10 @@ impl Fetcher for HttpFetcher {
         }
         Err(fetch_error(format!("GET {url}: no attempt made")))
     }
+}
+
+fn limit_error(max_bytes: u64) -> Failure {
+    Failure::permanent(format!("body exceeds the {max_bytes} byte limit"))
 }
 
 fn retry_after_wait(value: &str, max: Duration) -> Option<Duration> {
@@ -390,7 +421,7 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
-    use hyper::body::{Body, Frame};
+    use hyper::body::Frame;
     use tokio::time::Sleep;
 
     use super::*;
@@ -470,6 +501,10 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
 
     fn read_paced(gaps: &[Duration]) -> (Result<Vec<u8>, Failure>, Duration) {
+        read_paced_with(gaps, IDLE)
+    }
+
+    fn read_paced_with(gaps: &[Duration], idle: Duration) -> (Result<Vec<u8>, Failure>, Duration) {
         let body = Timed {
             frames: gaps
                 .iter()
@@ -484,7 +519,7 @@ mod tests {
             .expect("runtime");
         runtime.block_on(async {
             let started = tokio::time::Instant::now();
-            let got = read_frames(body, u64::MAX, IDLE).await;
+            let got = read_frames(body, u64::MAX, idle).await;
             (got, started.elapsed())
         })
     }
@@ -539,6 +574,12 @@ mod tests {
         let (got, took) = read_paced(&gaps);
         assert_eq!(read_ok(got).len(), 100);
         assert_eq!(took, (IDLE - MS) * 100);
+    }
+
+    #[test]
+    fn the_longest_idle_timeout_does_not_overflow() {
+        let (got, _) = read_paced_with(&[IDLE * 10], Duration::MAX);
+        assert_eq!(read_ok(got), b"x");
     }
 
     #[test]
