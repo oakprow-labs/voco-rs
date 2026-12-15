@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Bytes;
-use hyper::header::{AUTHORIZATION, CONTENT_LENGTH, LOCATION, USER_AGENT};
+use hyper::header::{AUTHORIZATION, CONTENT_LENGTH, LOCATION, RETRY_AFTER, USER_AGENT};
 use hyper::{Method, Request, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
@@ -21,8 +21,10 @@ const DEFAULT_MAX_REDIRECTS: usize = 5;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const ENV_RETRIES: u32 = 5;
 const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(3);
+const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const TRANSIENT: [u16; 5] = [429, 500, 502, 503, 504];
+const HONOURS_RETRY_AFTER: [u16; 2] = [429, 503];
 
 type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
@@ -35,11 +37,13 @@ pub struct HttpFetcher {
     timeout: Duration,
     retries: u32,
     retry_delay: Duration,
+    max_retry_after: Duration,
 }
 
 struct Failure {
     error: Error,
     transient: bool,
+    retry_after: Option<Duration>,
 }
 
 impl Failure {
@@ -47,6 +51,7 @@ impl Failure {
         Self {
             error: fetch_error(message),
             transient: false,
+            retry_after: None,
         }
     }
 
@@ -54,6 +59,7 @@ impl Failure {
         Self {
             error: fetch_error(message),
             transient: true,
+            retry_after: None,
         }
     }
 }
@@ -63,6 +69,7 @@ impl From<Error> for Failure {
         Self {
             error,
             transient: false,
+            retry_after: None,
         }
     }
 }
@@ -77,6 +84,7 @@ impl Default for HttpFetcher {
             timeout: DEFAULT_TIMEOUT,
             retries: 0,
             retry_delay: DEFAULT_RETRY_DELAY,
+            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
         }
     }
 }
@@ -129,6 +137,11 @@ impl HttpFetcher {
         self
     }
 
+    pub fn with_max_retry_after(mut self, max: Duration) -> Self {
+        self.max_retry_after = max;
+        self
+    }
+
     fn clip_url(&self, dataset: &Dataset, clip: &Clip) -> String {
         if let Some(url) = &clip.url {
             return url.clone();
@@ -172,7 +185,16 @@ impl HttpFetcher {
             if status != 200 {
                 let message = format!("GET {current}: status {status}");
                 return Err(if TRANSIENT.contains(&status) {
-                    Failure::transient(message)
+                    let retry_after = HONOURS_RETRY_AFTER
+                        .contains(&status)
+                        .then(|| response.headers().get(RETRY_AFTER))
+                        .flatten()
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| retry_after_wait(v, self.max_retry_after));
+                    Failure {
+                        retry_after,
+                        ..Failure::transient(message)
+                    }
                 } else {
                     Failure::permanent(message)
                 });
@@ -253,7 +275,7 @@ impl Fetcher for HttpFetcher {
             match runtime.block_on(self.attempt(&url)) {
                 Ok(bytes) => return Ok(bytes),
                 Err(failure) if failure.transient && attempt < self.retries => {
-                    std::thread::sleep(delay);
+                    std::thread::sleep(failure.retry_after.unwrap_or(delay));
                     delay = delay.saturating_mul(2);
                 }
                 Err(failure) => return Err(failure.error),
@@ -261,6 +283,15 @@ impl Fetcher for HttpFetcher {
         }
         Err(fetch_error(format!("GET {url}: no attempt made")))
     }
+}
+
+fn retry_after_wait(value: &str, max: Duration) -> Option<Duration> {
+    let value = value.trim();
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let seconds = Duration::from_secs(value.parse().unwrap_or(u64::MAX));
+    Some(if seconds <= max { seconds } else { max })
 }
 
 fn fetch_error(message: String) -> Error {
@@ -349,4 +380,59 @@ fn percent_encode(path: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_value_at_the_cap_is_kept_and_one_over_is_held_to_it() {
+        assert_eq!(retry_after_wait("1", SECOND), Some(SECOND));
+        assert_eq!(retry_after_wait("2", SECOND), Some(SECOND));
+        assert_eq!(
+            retry_after_wait("1", SECOND - Duration::from_nanos(1)),
+            Some(SECOND - Duration::from_nanos(1))
+        );
+        assert_eq!(
+            retry_after_wait("1", SECOND + Duration::from_nanos(1)),
+            Some(SECOND)
+        );
+    }
+
+    #[test]
+    fn only_delta_seconds_are_read() {
+        assert_eq!(retry_after_wait("0", SECOND), Some(Duration::ZERO));
+        assert_eq!(retry_after_wait(" 1 ", SECOND), Some(SECOND));
+        for value in [
+            "",
+            " ",
+            "soon",
+            "-1",
+            "+1",
+            "1.5",
+            "1s",
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+        ] {
+            assert_eq!(retry_after_wait(value, SECOND), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn an_overflowing_value_is_held_to_the_cap() {
+        assert_eq!(
+            retry_after_wait("99999999999999999999999999", SECOND),
+            Some(SECOND)
+        );
+    }
+
+    #[test]
+    fn the_default_cap_is_thirty_seconds() {
+        assert_eq!(
+            HttpFetcher::default().max_retry_after,
+            Duration::from_secs(30)
+        );
+    }
 }

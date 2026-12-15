@@ -535,3 +535,149 @@ fn from_env_retries_transient_failures() {
     );
     assert_eq!(server.count(), 2);
 }
+
+fn status_with_retry_after(code: u16, value: &str) -> Reply {
+    Reply::Raw(
+        format!(
+            "HTTP/1.1 {code} X\r\nRetry-After: {value}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .into_bytes(),
+    )
+}
+
+fn once_then_ok(first: Reply) -> Server {
+    counting(vec![first], ok_body)
+}
+
+fn timed_fetch(fetcher: HttpFetcher, limit: Duration) -> Duration {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let got = fetch_clip(&fetcher, &good_manifest());
+        let _ = tx.send((got, started.elapsed()));
+    });
+    let (got, took) = rx
+        .recv_timeout(limit)
+        .expect("fetch did not finish within its time limit");
+    assert_eq!(got.expect("retried"), b"done");
+    took
+}
+
+fn retry_after_fetcher(server: &Server, delay: Duration, cap: Duration) -> HttpFetcher {
+    fetcher_for(server)
+        .with_retries(1)
+        .with_retry_delay(delay)
+        .with_max_retry_after(cap)
+}
+
+#[test]
+fn retry_after_seconds_replace_the_doubling_delay() {
+    for code in [429u16, 503] {
+        let server = once_then_ok(status_with_retry_after(code, "1"));
+        let fetcher =
+            retry_after_fetcher(&server, Duration::from_millis(10), Duration::from_secs(5));
+        let took = timed_fetch(fetcher, Duration::from_secs(5));
+        assert!(took >= Duration::from_secs(1), "{code}: {took:?}");
+        assert!(took < Duration::from_secs(4), "{code}: {took:?}");
+        assert_eq!(server.count(), 2, "{code}");
+    }
+}
+
+#[test]
+fn retry_after_exactly_at_the_cap_waits_the_full_value() {
+    let server = once_then_ok(status_with_retry_after(503, "1"));
+    let fetcher = retry_after_fetcher(&server, Duration::from_millis(10), Duration::from_secs(1));
+    let took = timed_fetch(fetcher, Duration::from_secs(5));
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
+#[test]
+fn retry_after_over_the_cap_waits_only_the_cap() {
+    let server = once_then_ok(status_with_retry_after(503, "2"));
+    let fetcher = retry_after_fetcher(
+        &server,
+        Duration::from_millis(10),
+        Duration::from_millis(1999),
+    );
+    let took = timed_fetch(fetcher, Duration::from_secs(5));
+    assert!(took >= Duration::from_millis(1999), "{took:?}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
+
+    let server = once_then_ok(status_with_retry_after(503, "60"));
+    let fetcher = retry_after_fetcher(
+        &server,
+        Duration::from_millis(10),
+        Duration::from_millis(300),
+    );
+    let took = timed_fetch(fetcher, Duration::from_secs(5));
+    assert!(took >= Duration::from_millis(300), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
+#[test]
+fn a_zero_retry_after_retries_at_once() {
+    let server = once_then_ok(status_with_retry_after(503, "0"));
+    let fetcher = retry_after_fetcher(&server, Duration::from_secs(3), Duration::from_secs(5));
+    let took = timed_fetch(fetcher, Duration::from_secs(5));
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(server.count(), 2);
+}
+
+#[test]
+fn without_retry_after_the_doubling_delay_is_unchanged() {
+    let server = counting(vec![Reply::Status(503), Reply::Status(503)], ok_body);
+    let fetcher = fetcher_for(&server)
+        .with_retries(2)
+        .with_retry_delay(Duration::from_millis(200))
+        .with_max_retry_after(Duration::from_millis(10));
+    let took = timed_fetch(fetcher, Duration::from_secs(5));
+    assert!(took >= Duration::from_millis(200 + 400), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert_eq!(server.count(), 3);
+}
+
+#[test]
+fn an_unusable_retry_after_falls_back_to_the_doubling_delay() {
+    for value in [
+        "soon",
+        "-3",
+        "3.5",
+        "+3",
+        "0x10",
+        "Wed, 21 Oct 2015 07:28:00 GMT",
+    ] {
+        let server = once_then_ok(status_with_retry_after(503, value));
+        let fetcher =
+            retry_after_fetcher(&server, Duration::from_millis(300), Duration::from_secs(5));
+        let took = timed_fetch(fetcher, Duration::from_secs(5));
+        assert!(took >= Duration::from_millis(300), "{value}: {took:?}");
+        assert!(took < Duration::from_secs(2), "{value}: {took:?}");
+        assert_eq!(server.count(), 2, "{value}");
+    }
+}
+
+#[test]
+fn retry_after_on_other_transient_statuses_is_ignored() {
+    for code in [500u16, 502, 504] {
+        let server = once_then_ok(status_with_retry_after(code, "0"));
+        let fetcher =
+            retry_after_fetcher(&server, Duration::from_millis(300), Duration::from_secs(5));
+        let took = timed_fetch(fetcher, Duration::from_secs(5));
+        assert!(took >= Duration::from_millis(300), "{code}: {took:?}");
+        assert_eq!(server.count(), 2, "{code}");
+    }
+}
+
+#[test]
+fn a_huge_retry_after_is_held_to_the_cap() {
+    let server = once_then_ok(status_with_retry_after(503, "99999999999999999999999999"));
+    let fetcher = retry_after_fetcher(
+        &server,
+        Duration::from_millis(10),
+        Duration::from_millis(300),
+    );
+    let took = timed_fetch(fetcher, Duration::from_secs(5));
+    assert!(took >= Duration::from_millis(300), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
