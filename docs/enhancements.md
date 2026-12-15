@@ -365,3 +365,78 @@ transport (recommended, with the framework adapters); an `agui` format option
 on the MCP `stream_events` tool.
 
 **Source.** M5a part 2.
+
+### Out-of-process adapter: a fresh child per run
+
+**Limit.** `AdapterStt` and `AdapterTts` launch a new child for every `run`,
+plus one at `start` to read the capabilities. A backend that loads a model at
+start pays that load on every run.
+
+**When it matters.** For real STT and TTS backends behind the adapter whose
+model load takes longer than a turn can wait, especially a TTS run per turn.
+
+**Options.**
+
+- Keep one child per adapter and run turns on it, with a session id in the
+  wire format and a restart when the child dies (recommended, with M9a's
+  WebSocket part, which needs sessions too).
+- Keep a pool of warm children that have done the handshake, started ahead of
+  each run.
+
+**Source.** [api-m9a.md](api-m9a.md), "Child per run"; M9a part 1.
+
+### Out-of-process adapter: events from the child are buffered without limit
+
+**Limit.** The adapter's reader task parses each message from the child into
+an unbounded channel. A child that writes events faster than the caller polls
+the run's stream grows memory without a bound, up to 2^24 samples (64 MiB) per
+audio frame, and the child never feels backpressure.
+
+**When it matters.** For a backend that produces audio much faster than real
+time while the pipeline is slow to consume it, or a caller that stops polling
+without cancelling or dropping the stream.
+
+**Options.**
+
+- A bounded channel for the child's messages only, kept apart from the
+  writer's notes so that a cancel still goes out while the stream is not
+  polled (recommended).
+- A cap on buffered samples that ends the run with an error when it is passed.
+
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
+
+### Out-of-process adapter: a `TtsInput::Cancel` waits behind a blocked write
+
+**Limit.** The writer reads the next input only after the previous write has
+finished. If the child stops reading stdin and the pipe is full, a
+`TtsInput::Cancel` that follows in the input stream is not seen until the
+write ends, so neither the cancel line nor the end of the run happens. A
+`CancelToken` is not affected: it cuts the write off at once.
+
+**When it matters.** For a TTS child that stops reading while the parent has
+more text queued than the pipe holds (64 KiB on Linux), and a caller that
+cancels through the input rather than the token.
+
+**Options.**
+
+- Read the input while a write is in flight and treat a `TtsInput::Cancel`
+  like the token (recommended).
+- Document that callers should cancel through the token.
+
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
+
+### No test pins a reply exactly at the adapter's timeout
+
+**Limit.** `voco-adapter` treats a reply that arrives exactly at
+`reply_timeout` as a timeout (`Instant::now() >= deadline` in `run.rs`), but
+no test tells `>=` from `>`: under tokio's paused clock the timeout timer wins
+the tie at the deadline either way.
+
+**When it matters.** Only if the check is later changed: the rule would then
+hold by scheduling order rather than by the code.
+
+**Options.** A unit test that calls the deadline check directly with an
+injected clock (recommended: small, pins the rule); accept the gap, since the
+timer already enforces it.
+
+**Source.** M9a part 1 (PR #37).
