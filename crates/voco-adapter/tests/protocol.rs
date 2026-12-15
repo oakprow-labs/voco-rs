@@ -720,3 +720,263 @@ async fn a_cancel_during_a_blocked_write_closes_the_input_without_waiting_for_th
     })
     .await;
 }
+
+/// The cap on the TTS text queued while a write to the child is in flight,
+/// as documented in docs/api-m9a.md; counted in the bytes of the queued lines,
+/// newline included.
+const QUEUE_CAP: usize = 64 * 1024;
+const MORE_THAN_THE_PIPE: usize = 1 << 18;
+
+fn text_line_len(seq: u64, delta: &str) -> usize {
+    json!({"v": 1, "type": "text", "turn_id": 7, "seq": seq, "delta": delta})
+        .to_string()
+        .len()
+        + 1
+}
+
+fn text(seq: u64, delta: String) -> Event<TtsInput> {
+    Event::new(TurnId(7), seq, TtsInput::Text { delta })
+}
+
+/// Text events from `first_seq` on whose lines add up to exactly `total`
+/// bytes, each line about 1 KiB.
+fn texts_totalling(first_seq: u64, total: usize) -> Vec<Event<TtsInput>> {
+    let mut events = Vec::new();
+    let mut left = total;
+    let mut seq = first_seq;
+    while left > 0 {
+        let empty = text_line_len(seq, "");
+        let line = if left >= 1024 + 2 * empty { 1024 } else { left };
+        assert!(line >= empty, "no line of {line} bytes for seq {seq}");
+        let delta = "a".repeat(line - empty);
+        assert_eq!(text_line_len(seq, &delta), line);
+        events.push(text(seq, delta));
+        left -= line;
+        seq += 1;
+    }
+    events
+}
+
+fn counted(
+    events: Vec<Event<TtsInput>>,
+    taken: Arc<std::sync::atomic::AtomicUsize>,
+) -> futures::stream::BoxStream<'static, Event<TtsInput>> {
+    stream::iter(events)
+        .inspect(move |_| {
+            taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })
+        .chain(stream::pending())
+        .boxed()
+}
+
+fn stalled_tts_peer() -> Peer {
+    Peer::new(|_, mut io: PeerIo| async move {
+        io.hello("tts", tts_caps()).await;
+        std::future::pending::<()>().await;
+    })
+}
+
+/// Blocks a write behind a child that stops reading, then offers text whose
+/// queued lines add up to `queued` bytes, then two probe texts. Returns how
+/// many probes the run took.
+async fn probes_taken_after_queueing(queued: usize) -> usize {
+    let tts = AdapterTts::start(stalled_tts_peer(), options())
+        .await
+        .unwrap();
+    let fill = texts_totalling(1, queued);
+    let first_probe = 1 + fill.len() as u64;
+    let mut events = vec![text(0, "x".repeat(MORE_THAN_THE_PIPE))];
+    let offered = 1 + fill.len();
+    events.extend(fill);
+    events.push(text(first_probe, "probe".into()));
+    events.push(text(first_probe + 1, "probe".into()));
+    let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let cancel = CancelToken::new();
+    let run = tokio::spawn(
+        tts.run(counted(events, taken.clone()), cancel.clone())
+            .collect::<Vec<_>>(),
+    );
+    sleep(Duration::from_secs(1)).await;
+    let taken = taken.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(!run.is_finished());
+    cancel.cancel();
+    assert!(run.await.unwrap().is_empty());
+    assert!(taken >= offered, "took {taken} of the {offered} fill items");
+    taken - offered
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_ahead_stops_when_the_queue_is_exactly_at_the_cap() {
+    guarded(async {
+        assert_eq!(probes_taken_after_queueing(QUEUE_CAP).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_ahead_stops_when_the_queue_is_one_byte_over_the_cap() {
+    guarded(async {
+        assert_eq!(probes_taken_after_queueing(QUEUE_CAP + 1).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_ahead_goes_on_while_the_queue_is_one_byte_under_the_cap() {
+    guarded(async {
+        assert_eq!(probes_taken_after_queueing(QUEUE_CAP - 1).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_held_back_at_the_cap_arrives_in_order_once_the_child_reads_again() {
+    guarded(async {
+        let (resume_tx, resume_rx) = oneshot::channel::<()>();
+        let (seen_tx, seen_rx) = oneshot::channel();
+        let resume_rx = Arc::new(Mutex::new(Some(resume_rx)));
+        let seen_tx = Arc::new(Mutex::new(Some(seen_tx)));
+        let peer = Peer::new(move |n, mut io: PeerIo| {
+            let resume_rx = resume_rx.clone();
+            let seen_tx = seen_tx.clone();
+            async move {
+                io.hello("tts", tts_caps()).await;
+                if n == 0 {
+                    return;
+                }
+                let resume = resume_rx.lock().unwrap().take().unwrap();
+                let _ = resume.await;
+                let mut seen = Vec::new();
+                while let Some((message, _)) = io.reader.recv().await {
+                    let end = message["type"] == "end";
+                    seen.push(message);
+                    if end {
+                        break;
+                    }
+                }
+                if let Some(tx) = seen_tx.lock().unwrap().take() {
+                    let _ = tx.send(seen);
+                }
+            }
+        });
+        let tts = AdapterTts::start(peer, options()).await.unwrap();
+        let mut events = vec![text(0, "x".repeat(MORE_THAN_THE_PIPE))];
+        events.extend(texts_totalling(1, 4 * QUEUE_CAP));
+        let expected: Vec<_> = events
+            .iter()
+            .map(|event| match &event.kind {
+                TtsInput::Text { delta } => {
+                    json!({"v": 1, "type": "text", "turn_id": 7, "seq": event.seq, "delta": delta})
+                }
+                other => panic!("unexpected input {other:?}"),
+            })
+            .chain([json!({"v": 1, "type": "end"})])
+            .collect();
+        let offered = events.len();
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let input = stream::iter(events)
+            .inspect({
+                let taken = taken.clone();
+                move |_| {
+                    taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+            .boxed();
+        let run = tokio::spawn(tts.run(input, CancelToken::new()).collect::<Vec<_>>());
+        sleep(Duration::from_secs(1)).await;
+        let held = taken.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            held < offered,
+            "all {offered} items were taken while stalled"
+        );
+        resume_tx.send(()).unwrap();
+        let seen = seen_rx.await.unwrap();
+        assert_eq!(seen.len(), expected.len());
+        assert!(
+            seen == expected,
+            "the child got the text out of order or changed"
+        );
+        assert!(run.await.unwrap().is_empty());
+        assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), offered);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_token_ends_a_run_with_a_full_queue_at_once() {
+    guarded(async {
+        let tts = AdapterTts::start(stalled_tts_peer(), options())
+            .await
+            .unwrap();
+        let mut events = vec![text(0, "x".repeat(MORE_THAN_THE_PIPE))];
+        events.extend(texts_totalling(1, 2 * QUEUE_CAP));
+        let offered = events.len();
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cancel = CancelToken::new();
+        let run = tokio::spawn(
+            tts.run(counted(events, taken.clone()), cancel.clone())
+                .collect::<Vec<_>>(),
+        );
+        sleep(Duration::from_secs(1)).await;
+        assert!(taken.load(std::sync::atomic::Ordering::SeqCst) < offered);
+        let cancelled = Instant::now();
+        cancel.cancel();
+        assert!(run.await.unwrap().is_empty());
+        assert!(cancelled.elapsed() < Duration::from_millis(100));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_input_behind_a_full_queue_takes_effect_once_the_write_finishes() {
+    guarded(async {
+        let (resume_tx, resume_rx) = oneshot::channel::<()>();
+        let resume_rx = Arc::new(Mutex::new(Some(resume_rx)));
+        let peer = Peer::new(move |n, mut io: PeerIo| {
+            let resume_rx = resume_rx.clone();
+            async move {
+                io.hello("tts", tts_caps()).await;
+                if n == 0 {
+                    return;
+                }
+                let resume = resume_rx.lock().unwrap().take().unwrap();
+                let _ = resume.await;
+                while io.reader.recv().await.is_some() {}
+            }
+        });
+        let tts = AdapterTts::start(peer, options()).await.unwrap();
+        let mut events = vec![text(0, "x".repeat(MORE_THAN_THE_PIPE))];
+        events.extend(texts_totalling(1, QUEUE_CAP));
+        let before_cancel = events.len();
+        let cancel_seq = before_cancel as u64;
+        events.push(Event::new(
+            TurnId(7),
+            cancel_seq,
+            TtsInput::Cancel { turn_id: TurnId(7) },
+        ));
+        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run = tokio::spawn(
+            tts.run(counted(events, taken.clone()), CancelToken::new())
+                .collect::<Vec<_>>(),
+        );
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(
+            taken.load(std::sync::atomic::Ordering::SeqCst),
+            before_cancel,
+            "the cancel must wait behind the full queue"
+        );
+        assert!(
+            !run.is_finished(),
+            "the run ended before the write finished"
+        );
+        let resumed = Instant::now();
+        resume_tx.send(()).unwrap();
+        assert!(run.await.unwrap().is_empty());
+        assert!(resumed.elapsed() < Duration::from_millis(100));
+        assert_eq!(
+            taken.load(std::sync::atomic::Ordering::SeqCst),
+            before_cancel + 1
+        );
+    })
+    .await;
+}

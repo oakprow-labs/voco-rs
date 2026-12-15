@@ -840,3 +840,57 @@ fn a_child_that_closes_its_input_early_still_delivers_its_output() {
     );
     assert!(backend_message(&events[3]).contains("closed its output"));
 }
+
+const QUEUE_CAP: usize = 64 * 1024;
+
+#[tokio::test]
+async fn a_child_that_stops_reading_holds_a_fast_producer_at_the_queue_cap() {
+    const DELTA: usize = 1024;
+    const OFFERED: u64 = 1024;
+    let pid = PidFile::new("held-at-cap");
+    let tts = AdapterTts::start(
+        pid.command("tts", "stop_reading"),
+        options().exit_grace(Duration::from_secs(2)),
+    )
+    .await
+    .unwrap();
+    let taken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rest = stream::iter(1..OFFERED)
+        .map(|seq| {
+            Event::new(
+                TurnId(4),
+                seq,
+                TtsInput::Text {
+                    delta: "y".repeat(DELTA),
+                },
+            )
+        })
+        .inspect({
+            let taken = taken.clone();
+            move |_| {
+                taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        })
+        .chain(stream::pending())
+        .boxed();
+    let cancel = CancelToken::new();
+    let mut events = tts.run(
+        tts_text(&"x".repeat(MORE_THAN_A_PIPE), rest),
+        cancel.clone(),
+    );
+    let first = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    assert!(matches!(first, Some(Ok(_))), "{first:?}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let held = taken.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        held <= QUEUE_CAP.div_ceil(DELTA),
+        "{held} texts of {DELTA} bytes were taken while the child read nothing"
+    );
+    assert!(held > 0, "nothing was read ahead");
+    let cancelled = Instant::now();
+    cancel.cancel();
+    let rest = collect(events).await;
+    assert!(rest.is_empty(), "{rest:?}");
+    assert!(cancelled.elapsed() < CANCEL_BOUND);
+    pid.assert_reaped(Duration::from_secs(1)).await;
+}
