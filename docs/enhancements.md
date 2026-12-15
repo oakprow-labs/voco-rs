@@ -100,15 +100,15 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [api-m4.md](api-m4.md), "Config".
 
-### The input callback may still allocate
+### No end-to-end allocation count on the callbacks
 
-**Limit.** The capture path takes no lock, but `Resampler::process_into` extends `Vec`s (the output and the filter's pending input). If a callback delivers more samples than the reserved capacity, the allocator runs inside the real-time callback, and some allocators take a lock.
+**Limit.** The callbacks split input into `buffer_frames` chunks and resample into buffers reserved at `start`, and tests check that those buffers never move or grow. No test counts allocations on the callbacks themselves, so a new allocation elsewhere in the callback path (a temporary `Vec`, a clone) would pass. A counting `#[global_allocator]` needs `unsafe impl GlobalAlloc`, which the workspace's `unsafe_code = "forbid"` refuses in voco-audio's tests.
 
-**When it matters.** On devices whose callback size varies or exceeds `buffer_frames`, and under memory pressure.
+**When it matters.** When the callback code changes, and before a release claims allocation-free callbacks.
 
-**Options.** Preallocate the pending and output buffers for the largest callback the device can report, and refuse or split larger ones (recommended). Alternatively, resample outside the callback, on the reader's side.
+**Options.** Give voco-audio its own lint table with `unsafe_code = "deny"`, allowed only in a `tests/no_alloc.rs` test binary (recommended; a draft test is on branch `work/m3-rt-alloc-count`, not yet compiled in the repo under the current lints). Alternatively, a test-only workspace crate holding the allocator, which keeps voco-audio at `forbid`. Both change lint rules and wait on GP.
 
-**Source.** [PR #11](https://github.com/oakprow-labs/voco-rs/pull/11); `crates/voco-audio/src/engine.rs`, `resample.rs`.
+**Source.** [PR #39](https://github.com/oakprow-labs/voco-rs/pull/39); `crates/voco-audio/src/engine.rs`.
 
 ### An underrun right after a flush may go uncounted
 
@@ -170,11 +170,12 @@ Taken up by M4b in [plan.md](plan.md); remove this entry when M4b lands.
 **Source.** [api-m4a.md](api-m4a.md), "hf-hub is blocked" and "The bundled
 manifest has no data yet"; M4a pull request.
 
-## Latency benchmark: no hardware or speculation label, text Mids only
+## Latency benchmark: no hardware label, text Mids only
 
 **Limit.** `run_benchmark` replays scripted turns through the fake backends
-with scripted stage delays. Its report has no label for the hardware or for
-speculation on or off, and it refuses speech-to-speech Mids.
+with scripted stage delays. `run_benchmark_with` adds a speculation option and
+`BenchmarkRun::speculation` says whether a run speculated, but the report has
+no label for the hardware, and it refuses speech-to-speech Mids.
 
 **When it matters.** For the M9 acceptance check, which reports p50 and p90 on
 named hardware, with and without speculation, over the same recorded
@@ -182,12 +183,12 @@ conversations.
 
 **Options.**
 
-- Add the labels to `LatencyReport` (or a wrapper) when the real backends and
-  M8b's speculation land, and run the same `BenchTurn` list both ways
-  (recommended).
-- Keep the report bare and let the CLI print the labels.
+- Add a hardware label to `BenchmarkOptions` and `BenchmarkRun` when the real
+  backends land (recommended).
+- Keep the report bare and let the CLI print the label.
 
-**Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request.
+**Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request;
+the speculation label came with M8b part 2.
 
 ## Latency tracer: the first speech end of a turn is kept
 
@@ -283,6 +284,8 @@ OpenAI-compatible crate.
 
 **Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt" and
 "Mid crates"; M8b pull request; the OpenAI-compatible follow-up pull request.
+Checked again in M8b part 2: both crates still send only `[system?, user]`, so
+the order is left for the change that gives them history and tools.
 
 ### The Anthropic Mid emits buffered output after a cancel
 
@@ -304,23 +307,6 @@ share one run loop between the two Mid crates, which would need a crate or
 module both depend on; leave it to callers to ignore output after they cancel.
 
 **Source.** PR #40 review; `crates/voco-mid-anthropic/src/run.rs`, `next()`.
-
-### The speculator is not wired into the conversation
-
-**Limit.** `Speculator` sits beside `TurnManager`; the caller turns its
-actions into turn signals (a discard is signalled as `SpeechStarted`) and runs
-one Mid request per speculation. `Conversation` does not hold one, and the
-benchmark has no speculation option.
-
-**When it matters.** When the engine drives a live conversation, and for M9's
-with-and-without-speculation report.
-
-**Options.** Give `Conversation` an optional `Speculator` and route STT events
-and Mid output through it, and give `run_benchmark` a `SpeculationConfig`
-that records `SpeculationStart` (recommended, after M8 lands); keep the
-wiring in the engine only.
-
-**Source.** [api-m8b.md](api-m8b.md); M8b pull request.
 
 ### Matching ignores sentence punctuation, including a question mark
 
@@ -425,6 +411,53 @@ on the MCP `stream_events` tool.
 
 **Source.** M5a part 2.
 
+### Conversation does not own a speculation's cancel token
+
+**Limit.** `Conversation` returns `Cancel(Spec(id))` for a discarded or
+interrupted speculation, but holds no `CancelToken` for it: the caller must
+stop that Mid stream and free it.
+
+**When it matters.** In the async engine, where a forgotten cancel leaves a
+Mid request running and billing tokens.
+
+**Options.** Let the engine task own one `CancelToken` per speculation and
+fire it on `Cancel(Spec)` (recommended, when the async engine lands); have
+`Conversation` hold the tokens itself, which ties a synchronous state machine
+to the runtime.
+
+**Source.** M8b part 2 (PR #36).
+
+### The benchmark never reaches `max_speech_duration`
+
+**Limit.** `run_benchmark_with` applies a turn's STT events at the turn's
+start, so a turn is never long enough to hit `max_speech_duration`; that cap
+is only covered by the `Conversation` tests.
+
+**When it matters.** For a benchmark of long turns, where the skip changes
+the latency with speculation on.
+
+**Options.** Replay STT events at their scripted times (recommended, with the
+hardware label below); add a benchmark-only duration field to `BenchTurn`.
+
+**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
+
+### Benchmark speculation counts and multi-final turns
+
+**Limit.** The fakes take no time, so a speculation's whole output is read
+when it starts: `wasted_tokens` counts every delta of a discarded
+speculation, more than a real stream cut short would. A turn with several
+finals is sent as one request (finals joined with spaces) with speculation
+on, but final by final without it.
+
+**When it matters.** When comparing `wasted_tokens`, or the two modes, on
+scripts with several finals per turn.
+
+**Options.** Pace the fake Mid's output with the clock and cut it at the
+cancel (recommended, with real backends); send finals one by one in both
+modes.
+
+**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
+
 ### Out-of-process adapter: a fresh child per run
 
 **Limit.** `AdapterStt` and `AdapterTts` launch a new child for every `run`,
@@ -464,38 +497,28 @@ without cancelling or dropping the stream.
 
 **Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
 
-### Out-of-process adapter: a `TtsInput::Cancel` waits behind a blocked write
+### Out-of-process adapter: TTS input read during a blocked write is queued without limit
 
-**Limit.** The writer reads the next input only after the previous write has
-finished. If the child stops reading stdin and the pipe is full, a
-`TtsInput::Cancel` that follows in the input stream is not seen until the
-write ends, so neither the cancel line nor the end of the run happens. A
-`CancelToken` is not affected: it cuts the write off at once.
+**Limit.** While a write to the child is in flight, an `AdapterTts` run keeps
+reading its input so that a `TtsInput::Cancel` behind the write is seen. Every
+other item read then goes into an unbounded queue, to be sent once the write
+finishes. A child that stops reading no longer slows the producer, so a fast
+producer grows memory without a bound until the child reads again, the run is
+cancelled or the stream is dropped. The reply timeout does not cover this: it
+starts only after a `flush` or the `end`.
 
-**When it matters.** For a TTS child that stops reading while the parent has
-more text queued than the pipe holds (64 KiB on Linux), and a caller that
-cancels through the input rather than the token.
+**When it matters.** For a TTS child that stalls while the caller keeps
+producing text faster than an LLM writes it, for a long time and without a
+flush. TTS input is text, so this takes far longer than with audio.
 
 **Options.**
 
-- Read the input while a write is in flight and treat a `TtsInput::Cancel`
-  like the token (recommended).
-- Document that callers should cancel through the token.
+- Cap the queue (by bytes) and stop reading ahead at the cap, so the producer
+  feels backpressure again (recommended). Its cost: a `TtsInput::Cancel`
+  behind a full queue waits for the write again, while the `CancelToken`
+  still cuts it off at once.
+- A separate cancel channel next to the input, so the writer never has to
+  read text to find a cancel. This changes how `Tts::run` takes a cancel, so
+  it touches the core trait.
 
-**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
-
-### No test pins a reply exactly at the adapter's timeout
-
-**Limit.** `voco-adapter` treats a reply that arrives exactly at
-`reply_timeout` as a timeout (`Instant::now() >= deadline` in `run.rs`), but
-no test tells `>=` from `>`: under tokio's paused clock the timeout timer wins
-the tie at the deadline either way.
-
-**When it matters.** Only if the check is later changed: the rule would then
-hold by scheduling order rather than by the code.
-
-**Options.** A unit test that calls the deadline check directly with an
-injected clock (recommended: small, pins the rule); accept the gap, since the
-timer already enforces it.
-
-**Source.** M9a part 1 (PR #37).
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; review of PR #41.

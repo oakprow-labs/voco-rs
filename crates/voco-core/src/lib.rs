@@ -11,7 +11,9 @@ mod speculation;
 mod turns;
 mod types;
 
-pub use bench::{BenchTurn, BenchmarkRun, StageDelays, run_benchmark};
+pub use bench::{
+    BenchTurn, BenchmarkOptions, BenchmarkRun, StageDelays, run_benchmark, run_benchmark_with,
+};
 pub use duplex::{Conversation, ConversationStep};
 pub use fakes::{EchoMid, LoopbackAudioMid, ScriptedMid, ScriptedStt, ScriptedTts};
 pub use harness::{ConversationReport, Stage, run_conversation};

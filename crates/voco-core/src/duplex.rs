@@ -1,9 +1,17 @@
+use std::time::Duration;
+
 use crate::history::{HeardTextTracker, History, HistoryEntry, PlayedUpTo};
 use crate::overlap::{
     OverlapClass, OverlapClassifier, OverlapConfig, OverlapCounts, OverlapInput, OverlapTracker,
 };
+use crate::speculation::{
+    SpeculationAction, SpeculationConfig, SpeculationOutcome, SpeculationStats, Speculator,
+};
 use crate::turns::{TurnAction, TurnGate, TurnManager, TurnSignal, TurnState};
-use crate::types::{CancelToken, Error, Event, MidInput, TtsOutput, TurnId};
+use crate::types::{
+    CancelTarget, CancelToken, Capabilities, Error, Event, MidInput, MidOutput, SpecId, SttEvent,
+    TextKind, TtsInput, TtsOutput, TurnId,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
@@ -11,6 +19,9 @@ pub struct ConversationStep {
     pub actions: Vec<TurnAction>,
     pub mid_input: Vec<MidInput>,
     pub overlap: Option<OverlapClass>,
+    pub speculation: Option<(SpecId, MidInput)>,
+    pub promoted: Option<SpecId>,
+    pub tts_input: Vec<TtsInput>,
 }
 
 #[derive(Debug, Default)]
@@ -23,6 +34,8 @@ pub struct Conversation {
     classifier: OverlapClassifier,
     overlap: OverlapTracker,
     counts: OverlapCounts,
+    speculator: Option<Speculator>,
+    promoted: Option<SpecId>,
 }
 
 impl Conversation {
@@ -35,6 +48,120 @@ impl Conversation {
             classifier: OverlapClassifier::new(config),
             ..Self::default()
         }
+    }
+
+    pub fn with_speculation(mut self, config: SpeculationConfig, mid: &Capabilities) -> Self {
+        self.speculator = Some(Speculator::new(config, mid));
+        self
+    }
+
+    pub fn speculation_config(&self) -> Option<&SpeculationConfig> {
+        self.speculator.as_ref().map(Speculator::config)
+    }
+
+    pub fn speculation_stats(&self) -> SpeculationStats {
+        self.speculator
+            .as_ref()
+            .map_or_else(SpeculationStats::default, Speculator::stats)
+    }
+
+    pub(crate) fn abandon_speculation(&mut self) {
+        if let Some(speculator) = self.speculator.as_mut() {
+            speculator.abandon();
+        }
+    }
+
+    pub fn stt_event(&mut self, at: Duration, event: &SttEvent) -> Result<ConversationStep, Error> {
+        let mut step = ConversationStep::default();
+        if self.state() == TurnState::Listening && *event == SttEvent::SpeechStarted {
+            step = self.handle(TurnSignal::SpeechStarted)?;
+        }
+        if !self.user_has_turn() {
+            return Ok(step);
+        }
+        let actions = match self.speculator.as_mut() {
+            Some(speculator) => speculator.observe(at, event),
+            None => Vec::new(),
+        };
+        self.speculate(at, actions, &mut step)?;
+        Ok(step)
+    }
+
+    pub fn tick(&mut self, at: Duration) -> Result<ConversationStep, Error> {
+        let mut step = ConversationStep::default();
+        if !self.user_has_turn() {
+            return Ok(step);
+        }
+        let actions = match self.speculator.as_mut() {
+            Some(speculator) => speculator.tick(at),
+            None => Vec::new(),
+        };
+        self.speculate(at, actions, &mut step)?;
+        Ok(step)
+    }
+
+    pub fn end_of_turn(
+        &mut self,
+        at: Duration,
+        final_text: &str,
+    ) -> Result<ConversationStep, Error> {
+        if !self.user_has_turn() {
+            return Err(Error::InvalidTransition(format!(
+                "end of turn in {:?}",
+                self.state()
+            )));
+        }
+        self.user_text(final_text)?;
+        let mut step = self.handle(TurnSignal::EndOfTurn)?;
+        let outcome = match self.speculator.as_mut() {
+            Some(speculator) => speculator.end_of_turn(at, final_text)?,
+            None => SpeculationOutcome::Restart {
+                cancel: None,
+                input: MidInput::UserText {
+                    kind: TextKind::Final,
+                    text: final_text.to_owned(),
+                    speculative: false,
+                },
+            },
+        };
+        match outcome {
+            SpeculationOutcome::Promote { spec_id, tts } => {
+                if !tts.contains(&TtsInput::Flush) {
+                    self.promoted = Some(spec_id);
+                }
+                self.record_agent_text(&tts);
+                step.promoted = Some(spec_id);
+                step.tts_input = tts;
+            }
+            SpeculationOutcome::Restart { cancel, input } => {
+                if let Some(id) = cancel {
+                    step.actions.push(self.cancel_spec(id));
+                }
+                step.mid_input.push(input);
+            }
+        }
+        Ok(step)
+    }
+
+    pub fn speculation_output(
+        &mut self,
+        spec_id: SpecId,
+        output: &MidOutput,
+    ) -> Result<Vec<TtsInput>, Error> {
+        let promoted = self.promoted == Some(spec_id);
+        let Some(speculator) = self.speculator.as_mut() else {
+            return Ok(Vec::new());
+        };
+        if !promoted && speculator.in_flight() != Some(spec_id) {
+            return Ok(Vec::new());
+        }
+        let result = speculator.mid_output(spec_id, output);
+        if promoted && (result.is_err() || !matches!(output, MidOutput::TextDelta { .. })) {
+            self.promoted = None;
+        }
+        let tts = result?;
+        self.record_agent_text(&tts);
+        Ok(tts)
     }
 
     pub fn overlap_config(&self) -> &OverlapConfig {
@@ -111,6 +238,12 @@ impl Conversation {
             }
             _ => {}
         }
+        let mut actions = actions;
+        if signal == TurnSignal::InterruptionConfirmed
+            && let Some(id) = self.promoted.take()
+        {
+            actions.push(self.cancel_spec(id));
+        }
         for action in &actions {
             match action {
                 TurnAction::Cancel(target) => {
@@ -126,7 +259,7 @@ impl Conversation {
         Ok(ConversationStep {
             actions,
             mid_input,
-            overlap: None,
+            ..ConversationStep::default()
         })
     }
 
@@ -185,6 +318,55 @@ impl Conversation {
             self.state(),
             TurnState::AgentSpeaking | TurnState::AgentPaused
         )
+    }
+
+    fn user_has_turn(&self) -> bool {
+        matches!(
+            self.state(),
+            TurnState::UserSpeaking | TurnState::Speculating
+        )
+    }
+
+    fn speculate(
+        &mut self,
+        at: Duration,
+        actions: Vec<SpeculationAction>,
+        step: &mut ConversationStep,
+    ) -> Result<(), Error> {
+        for action in actions {
+            match action {
+                SpeculationAction::Discard(_) => {
+                    let discarded = self.handle(TurnSignal::SpeechStarted)?;
+                    step.actions.extend(discarded.actions);
+                }
+                SpeculationAction::Start { .. } => {
+                    let started = self.manager.handle(TurnSignal::StablePartial)?;
+                    for action in &started {
+                        if let TurnAction::StartSpeculation(id) = action
+                            && let Some(speculator) = self.speculator.as_mut()
+                        {
+                            step.speculation = Some((*id, speculator.start(at, *id)?));
+                        }
+                    }
+                    step.actions.extend(started);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn cancel_spec(&mut self, id: SpecId) -> TurnAction {
+        let target = CancelTarget::Spec(id);
+        self.tts_gate.cancel(target);
+        TurnAction::Cancel(target)
+    }
+
+    fn record_agent_text(&mut self, tts: &[TtsInput]) {
+        for input in tts {
+            if let TtsInput::Text { delta } = input {
+                self.tracker.push_text(delta);
+            }
+        }
     }
 
     fn reset_playback(&mut self) {

@@ -73,6 +73,17 @@ pub struct SpeculationStats {
     pub saved: Duration,
 }
 
+impl SpeculationStats {
+    pub(crate) fn add(&mut self, other: SpeculationStats) {
+        self.started += other.started;
+        self.retries += other.retries;
+        self.hits += other.hits;
+        self.discards += other.discards;
+        self.wasted_tokens += other.wasted_tokens;
+        self.saved += other.saved;
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SpeculationAction {
@@ -353,6 +364,11 @@ impl Speculator {
             && at.saturating_sub(started_at) <= self.config.max_speech_duration
             && turn.stable.split_whitespace().count() >= self.config.min_stable_words
             && paused
+    }
+
+    pub(crate) fn abandon(&mut self) {
+        self.discard(&mut Vec::new());
+        self.turn = TurnProgress::default();
     }
 
     fn discard(&mut self, actions: &mut Vec<SpeculationAction>) {

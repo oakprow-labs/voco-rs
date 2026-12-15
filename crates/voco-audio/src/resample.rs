@@ -138,6 +138,24 @@ impl Resampler {
         Ok(out)
     }
 
+    /// Reserves the filter's pending input so that `process_into` never
+    /// allocates for an input of up to `max_input` samples, and returns the
+    /// most samples such a call can append to its output.
+    pub(crate) fn reserve(&mut self, max_input: usize) -> usize {
+        match &mut self.mode {
+            Mode::Passthrough => max_input,
+            Mode::Filter(filter) => {
+                let (from, to) = (filter.from as usize, filter.to as usize);
+                let backlog = filter.taps + from.div_ceil(to) + 1;
+                let capacity = backlog + max_input + filter.taps;
+                filter
+                    .pending
+                    .reserve(capacity.saturating_sub(filter.pending.len()));
+                ((max_input + filter.taps + 1) * to).div_ceil(from) + 2
+            }
+        }
+    }
+
     pub(crate) fn process_into(
         &mut self,
         input: &[f32],
@@ -164,6 +182,71 @@ impl Resampler {
             filter.base = 0;
             filter.next_out = 0;
             filter.total_in = 0;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAIRS: [(u32, u32); 12] = [
+        (8_000, 16_000),
+        (11_025, 16_000),
+        (16_000, 16_000),
+        (22_050, 16_000),
+        (44_100, 16_000),
+        (48_000, 16_000),
+        (96_000, 16_000),
+        (192_000, 16_000),
+        (16_000, 48_000),
+        (16_000, 44_100),
+        (1, 1_024),
+        (1_024, 1),
+    ];
+
+    fn pending(r: &Resampler) -> Option<(*const f32, usize)> {
+        match &r.mode {
+            Mode::Passthrough => None,
+            Mode::Filter(f) => Some((f.pending.as_ptr(), f.pending.capacity())),
+        }
+    }
+
+    fn sizes(max: usize) -> impl Iterator<Item = usize> {
+        let mut state = 0x9e37_79b9_u64;
+        let random = (0..200).map(move |_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as usize % (max + 1)
+        });
+        [0, 1, max, max, 1, max.saturating_sub(1)]
+            .into_iter()
+            .chain(random)
+            .chain(std::iter::repeat_n(max, 50))
+    }
+
+    #[test]
+    fn reserved_buffers_never_grow_for_inputs_up_to_the_reserved_size() -> Result<(), AudioError> {
+        for (from, to) in PAIRS {
+            for max in [1, 7, 48, 480, 4096] {
+                let mut r = Resampler::new(from, to)?;
+                let out_capacity = r.reserve(max);
+                let mut out = Vec::with_capacity(out_capacity);
+                let before = (pending(&r), out.as_ptr(), out.capacity());
+                let input: Vec<f32> = (0..max).map(|i| (i as f32 * 0.37).sin()).collect();
+                for n in sizes(max) {
+                    out.clear();
+                    r.process_into(&input[..n], &mut out)?;
+                    assert!(out.len() <= out_capacity, "{from}->{to} max {max}");
+                    assert_eq!(
+                        (pending(&r), out.as_ptr(), out.capacity()),
+                        before,
+                        "{from}->{to} max {max} input {n}"
+                    );
+                }
+            }
         }
         Ok(())
     }
