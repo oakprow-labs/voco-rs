@@ -438,3 +438,30 @@ without cancelling or dropping the stream.
 - A cap on buffered samples that ends the run with an error when it is passed.
 
 **Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
+
+### Out-of-process adapter: TTS input read during a blocked write is queued without limit
+
+**Limit.** While a write to the child is in flight, an `AdapterTts` run keeps
+reading its input so that a `TtsInput::Cancel` behind the write is seen. Every
+other item read then goes into an unbounded queue, to be sent once the write
+finishes. A child that stops reading no longer slows the producer, so a fast
+producer grows memory without a bound until the child reads again, the run is
+cancelled or the stream is dropped. The reply timeout does not cover this: it
+starts only after a `flush` or the `end`.
+
+**When it matters.** For a TTS child that stalls while the caller keeps
+producing text faster than an LLM writes it, for a long time and without a
+flush. TTS input is text, so this takes far longer than with audio.
+
+**Options.**
+
+- Cap the queue (by bytes) and stop reading ahead at the cap, so the producer
+  feels backpressure again (recommended). Its cost: a `TtsInput::Cancel`
+  behind a full queue waits for the write again, while the `CancelToken`
+  still cuts it off at once.
+- A separate cancel channel next to the input, so the writer never has to
+  read text to find a cancel. This changes how `Tts::run` takes a cancel, so
+  it touches the core trait.
+
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; review of the TTS
+read-ahead.
