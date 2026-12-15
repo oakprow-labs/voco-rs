@@ -212,6 +212,75 @@ would be lost).
 
 **Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
 
+## Speculative generation
+
+### Speculative TTS is not built
+
+**Limit.** `speculative_tts` (spec section 3.4 item 3) is not implemented: a
+promoted speculation starts TTS only at the end of the turn.
+
+**When it matters.** When TTS first audio dominates the latency after a hit.
+
+**Options.** Add `speculative_tts` to `SpeculationConfig` (off by default)
+with a private audio buffer released on promotion and dropped on discard, and
+count its wasted audio (recommended, once a real TTS backend exists); leave
+speculation text-only.
+
+**Source.** [api-m8b.md](api-m8b.md), "Not in M8b"; M8b pull request.
+
+### The Mid crates do not answer speculative partials
+
+**Limit.** `voco-mid-anthropic` and `voco-mid-openai-compat` make no request
+for a `Partial` and do not declare `can_speculate`, so speculation runs only
+with Mids that do (today `ScriptedMid`). They send no history or tools, so the
+prefix-cache-friendly order of section 3.4 item 7 has nothing to order yet.
+
+**When it matters.** For speculation with a hosted or local LLM, and for the
+M9 run with speculation.
+
+**Options.** Make both crates answer `UserText{speculative: true}` and declare
+`can_speculate`, and when they take history and tools, build each request as
+tools, system, history, then the user text, with the cache breakpoint before
+the user text (recommended); keep speculation to in-process Mids.
+
+**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt"; M8b
+pull request.
+
+### The speculator is not wired into the conversation
+
+**Limit.** `Speculator` sits beside `TurnManager`; the caller turns its
+actions into turn signals (a discard is signalled as `SpeechStarted`) and runs
+one Mid request per speculation. `Conversation` does not hold one, and the
+benchmark has no speculation option.
+
+**When it matters.** When the engine drives a live conversation, and for M9's
+with-and-without-speculation report.
+
+**Options.** Give `Conversation` an optional `Speculator` and route STT events
+and Mid output through it, and give `run_benchmark` a `SpeculationConfig`
+that records `SpeculationStart` (recommended, after M8 lands); keep the
+wiring in the engine only.
+
+**Source.** [api-m8b.md](api-m8b.md); M8b pull request.
+
+### Matching ignores sentence punctuation, including a question mark
+
+**Limit.** Matching drops case and the sentence punctuation and quotes at the
+edges of each word, so a speculation on "you are leaving" is promoted for the
+final "You are leaving?", though the question may want another answer.
+Symbols inside a word or before it (`3.5`, `1,000`, `-5`, `C++`, `$5`) are
+kept and do count.
+
+**When it matters.** For STTs whose partials carry no punctuation but whose
+finals do, on short turns whose meaning rests on intonation.
+
+**Options.** Keep it, and measure how often promoted answers are wrong
+(recommended until there is data); treat a final ending in "?" as a mismatch
+unless the speculated text ends in "?"; send the final's punctuation to the
+Mid with the promotion.
+
+**Source.** [api-m8b.md](api-m8b.md), "Match"; M8b pull request.
+
 ## Agent integrations
 
 ### MCP events are polled
