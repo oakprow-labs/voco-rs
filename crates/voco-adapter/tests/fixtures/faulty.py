@@ -108,6 +108,28 @@ def flood():
     os._exit(0)
 
 
+def close_stdin():
+    """Once the first text arrives, close stdin, send one audio event, and
+    after a pause a second one and done, then exit."""
+    message = wait_for("text")
+    if message is None:
+        return
+    sys.stdin.close()
+    try:
+        os.close(0)
+    except OSError:
+        pass
+    events = proto.Events("tts")
+    turn = message["turn_id"]
+    kind = {"type": "audio", "audio": None, "covers_text_range": [0, 1]}
+    events.emit(turn, kind, [0.0] * 160, 16000)
+    time.sleep(0.3)
+    events.emit(turn, kind, [0.0] * 160, 16000)
+    events.emit(turn, {"type": "done"})
+    sys.stdout.flush()
+    os._exit(0)
+
+
 def main():
     pid_file = os.environ.get("VOCO_TEST_PID_FILE")
     if pid_file:
@@ -154,6 +176,9 @@ def main():
         return
     if FAULT == "flood":
         flood()
+        return
+    if FAULT == "close_stdin":
+        close_stdin()
         return
     if FAULT == "hang_after_end":
         wait_for("end")

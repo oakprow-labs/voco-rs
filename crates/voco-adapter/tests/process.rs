@@ -791,3 +791,52 @@ async fn a_cancel_token_ends_a_run_whose_channel_is_full_within_100_ms() {
 async fn a_cancel_input_ends_a_run_whose_channel_is_full_within_100_ms() {
     flood_then_cancel(true).await;
 }
+
+async fn closed_input_run(pid: &PidFile) -> Vec<Result<Event<TtsOutput>, Error>> {
+    let tts = AdapterTts::start(pid.command("tts", "close_stdin"), options())
+        .await
+        .unwrap();
+    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+    let mut events = tts.run(tts_text("x", input_rx.boxed()), CancelToken::new());
+    let first = events.next().await.unwrap();
+    input_tx
+        .unbounded_send(Event::new(
+            TurnId(4),
+            1,
+            TtsInput::Text { delta: "y".into() },
+        ))
+        .unwrap();
+    let mut all = vec![first];
+    all.extend(events.collect::<Vec<_>>().await);
+    pid.assert_reaped(Duration::from_secs(5)).await;
+    all
+}
+
+#[test]
+fn a_child_that_closes_its_input_early_still_delivers_its_output() {
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let pid = PidFile::new("closed-input");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _ = done_tx.send(runtime.block_on(closed_input_run(&pid)));
+    });
+    let events = done_rx
+        .recv_timeout(GUARD)
+        .expect("the run must end and the child be reaped");
+    let kinds: Vec<_> = events
+        .iter()
+        .map(|e| {
+            e.as_ref()
+                .map(|e| (e.seq, matches!(e.kind, TtsOutput::Done)))
+        })
+        .collect();
+    assert_eq!(events.len(), 4, "{events:?}");
+    assert!(
+        matches!(kinds[..3], [Ok((0, false)), Ok((1, false)), Ok((2, true))]),
+        "{events:?}"
+    );
+    assert!(backend_message(&events[3]).contains("closed its output"));
+}
