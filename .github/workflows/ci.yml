@@ -18,8 +18,8 @@ env:
 jobs:
   # A push to a bot branch that has an open PR is tested by the PR's run.
   # Required checks are named check and deny; on a push they are named
-  # "push check" and "push deny", so a push run skipped for an open PR never
-  # stands in for the PR's own.
+  # "push check" and "push deny" (a skipped one shows its name unevaluated),
+  # so a push run skipped for an open PR never stands in for the PR's own.
   gate:
     runs-on: ubuntu-latest
     permissions:
