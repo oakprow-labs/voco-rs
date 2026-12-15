@@ -8,8 +8,8 @@ Sources: every fact below comes from the research notes of the same date (crates
 ### Goals
 
 1. A Rust library that turns a microphone-to-speaker (or network) audio stream into a spoken conversation with an LLM: STT, LLM and TTS in a streaming cascade.
-2. Pluggable: the owner's README asks to "connect STT, LLM, and TTS models of your choice in what could hopefully be any combination". Each stage is a trait; backends are separate crates.
-3. Full duplex: the user can speak while the assistant is speaking. The pipeline detects it, stops playback quickly, cancels in-flight LLM and TTS work, and keeps the conversation history limited to what the user actually heard.
+2. Pluggable ends: the owner's README asks to "connect STT, LLM, and TTS models of your choice in what could hopefully be any combination", and the owner's PR comment asks that users can bring their own STT and TTS with the middle (an LLM, or any model including speech-to-speech) swappable, in-process or out-of-process. Each role is a streaming trait with declared capabilities (section 3.7); backends are separate crates or separate processes.
+3. Natural full duplex: models start working while the user is still talking (partial transcripts into the middle early, turn-end prediction, section 3.4) and keep listening while the agent speaks (backchannels, barge-in, interruption handling, section 3.6); TTS takes streaming text. The history is limited to what the user actually heard.
 4. Low perceived latency: a target budget (section 4), measured by a built-in benchmark rather than assumed.
 5. Free for commercial use: every default dependency and every default model has a licence that permits commercial use, ranked as the brief says: most capable first, then cost, then open source, then permissive licence.
 6. Runs fully local with no paid service; hosted backends are optional adapters.
@@ -17,7 +17,8 @@ Sources: every fact below comes from the research notes of the same date (crates
 ### Non-goals (first releases)
 
 - Training or fine-tuning models.
-- Speech-to-speech models as the core (Moshi style). They may arrive later as a separate backend (section 3.6).
+- A speech-to-speech model as the default core. The contract allows one as a middle component (section 3.7), but no backend ships in the first milestones, and none of the candidates read so far has a confirmed commercial licence (section 6.6).
+- Agent-generated backchannels ("mm-hm" spoken by the agent while the user talks): deferred, no permissive generator found (section 3.6).
 - Telephony, SIP, or a full WebRTC stack. A WebSocket transport is a later milestone.
 - A conversation framework (tools, RAG, agents). The LLM trait streams text in and out; function calling is out of scope until the owner asks.
 - Shipping model weights in the repository.
@@ -32,12 +33,23 @@ We read the public documentation of these projects and restate the lessons in ou
 - **Kyutai Moshi** (code MIT/Apache-2.0, weights CC-BY-4.0): models the user's and its own audio as two simultaneous streams; theoretical latency 160 ms, about 200 ms in practice on an L4 GPU. Lowest latency, but tied to one model.
 - **OpenAI Realtime-style APIs**: `server_vad` (silence threshold, prefix padding, silence duration) versus `semantic_vad` (a classifier on the words, with an eagerness setting), plus flags that decide whether speech start interrupts and whether the end of speech triggers a response.
 
+Added from the second round of research (restated; abstracts only for the 2026 arXiv items, so figures are the authors' claims):
+
+- **Wyoming** (MIT, Home Assistant): a peer protocol with a JSON header line plus an optional binary payload, with chunked transcript output and streamed text input for TTS. Shows that incremental text in and out is normal at the protocol level.
+- **MCP stdio transport**: newline-delimited JSON-RPC to a child process; a dropped connection is not a cancel, a cancel is an explicit message.
+- **LiveKit preemptive generation** and its interruption layer (false-interruption resume, minimum words and duration); **Pipecat** turn start and stop strategies (a minimum word count that applies only while the bot speaks, fixed silence 0.6 s, Smart Turn, safety timeout 5 s).
+- **Voice-Light** (arXiv 2609.20995, a case study of 36 turns): speculative text and audio stay private until final ASR checks promote them; playback control is reversible; a hybrid of timing and a learned checkpoint.
+- **Moshi and NemotronLabs VoiceChat**: duplex models that also stream text on the side (section 3.7). VoiceChat's licence is unresolved (section 6.6).
+
 Lessons we adopt:
 
 1. One event bus with an explicit upstream interrupt signal that flushes TTS and cancels the LLM stream.
 2. Track how much audio was actually played, so the LLM context contains only what the user heard.
 3. Keep "speech started" (cheap, fast VAD) separate from "turn ended" (endpointing, semantic or silence based).
 4. Recover from false interruptions instead of treating every noise as a barge-in.
+5. Speculate on stable partials but keep the output private until the final transcript confirms it.
+6. Cancel with an explicit message carrying a turn id; never infer it from a closed connection.
+7. One contract serves a text LLM and a speech-to-speech model, via declared capabilities.
 
 ## 3. Architecture
 
@@ -54,67 +66,142 @@ flowchart LR
   RS_IN --> AEC[AEC stage, optional]
   PB[playback buffer + played-frame counter] -->|far-end reference tap| AEC
   AEC --> VAD[VAD: speech start / stop]
-  AEC --> STT[streaming STT]
+  AEC --> STT[streaming STT, always on]
+  AEC -. audio, if Mid takes audio .-> MID
+  AEC --> EOT[end-of-turn model, optional]
   VAD -->|SpeechStarted, SpeechStopped| TURN[turn manager]
-  STT -->|partial and final transcripts| TURN
-  TURN -->|UserTurn text + history| LLM[streaming LLM]
-  LLM -->|token deltas| SEG[sentence segmenter]
-  SEG -->|text chunks| TTS[streaming TTS]
-  TTS -->|PCM frames| PB
+  EOT -->|EndOfTurnHint| TURN
+  STT -->|Partial, Final, Revision| TURN
+  TURN -->|MidInput: partial or final text, turn events| MID[Mid: LLM or speech-to-speech]
+  MID -->|text deltas, optional audio| SEG[chunker]
+  SEG -->|text chunks or raw deltas| TTS[streaming TTS]
+  TTS -->|PCM frames + covered text range| PB
+  MID -. audio out, if emits_audio .-> PB
   PB --> RS_OUT[resample to device rate]
   RS_OUT -->|ringbuf SPSC| SPK
 
-  TURN -. Interrupt .-> LLM
-  TURN -. Interrupt .-> TTS
-  TURN -. Flush .-> PB
-  PB -. PlayedUpTo(sample) .-> TURN
+  TURN -. Cancel turn_id .-> MID
+  TURN -. Cancel turn_id .-> TTS
+  TURN -. Pause, Resume, Flush .-> PB
+  PB -. PlayedUpTo and heard_text .-> TURN
 ```
 
-Solid arrows are data channels (bounded, single producer, single consumer where possible). Dotted arrows are control events on the bus. The audio callbacks never allocate, lock or block; they only touch the ring buffers.
+Solid arrows are data channels (bounded, single producer, single consumer where possible). Dotted arrows are control events on the bus. The audio callbacks never allocate, lock or block; they only touch the ring buffers. When the middle component is speech-to-speech, the dotted audio paths are used and the chunker and TTS stages are skipped or run only as taps (section 3.7). **[ours]** for the wiring.
 
 ### 3.2 Audio in and out
 
 - Device I/O with `cpal`, resampling with `rubato`, lock-free hand-off with `ringbuf` (all permissive).
 - Internal format: 16 kHz mono f32 for the input side (the rate the VAD and most STT models use); TTS output at the model's native rate, resampled to the device rate at the very end.
 - The playback buffer counts frames handed to the speaker. This counter is the far-end reference for AEC and the source of `PlayedUpTo`, which is how the LLM context is truncated after an interruption.
+- Backpressure **[ours]**: capture-edge audio frames are dropped, never blocked; text and event channels are bounded and report lag as a metric.
 
 ### 3.3 AEC, VAD and end-of-turn detection
 
-- **AEC** is an optional stage that takes the playback signal as its far-end reference. With speakers it is required for barge-in (otherwise the assistant hears itself); with headphones it can be switched off. Preferred: WebRTC AEC3 through `webrtc-audio-processing` (BSD-3, needs a C++ build); fallback: `sonora-aec3` (pure Rust, BSD-3, young). AEC quality comparison is **[unverified]**.
-- **VAD** produces `SpeechStarted` and `SpeechStopped` from 30+ ms chunks. Preferred: Silero VAD through `voice_activity_detector` or `ort` (licence caveat in section 6.2); fallback `earshot` (pure Rust).
+- **AEC** is an optional stage that takes the playback signal as its far-end reference (the exact audio sent to the speaker). With speakers it is required for barge-in and for listening while speaking (otherwise the assistant hears itself); with headphones it can be switched off. Preferred: WebRTC AEC3 through `webrtc-audio-processing` (BSD-3, needs a C++ build); fallback: `sonora-aec3` (pure Rust, BSD-3, young). AEC quality comparison is **[unverified]**.
+- **VAD** produces `SpeechStarted` and `SpeechStopped` from 30+ ms chunks. Preferred: Silero VAD through `voice_activity_detector` or `ort` (licence caveat in section 6.2); fallback `earshot` (pure Rust). VAD answers "is someone making speech sound now"; it does not answer "has the user finished their turn".
 - **End-of-turn** is a separate decision from VAD stop. The turn manager supports pluggable endpointing strategies:
-  1. silence endpointing: VAD stop plus a configurable hold time;
-  2. STT-signalled: a streaming STT with semantic VAD (Kyutai STT) declares the turn over;
-  3. text heuristic: silence hold shortened when the transcript ends in terminal punctuation and lengthened when it ends mid-clause **[ours]**.
-  Default is strategy 1 for portability. A learned turn-detection model is out of scope until a permissively licensed one is identified (the LiveKit model is excluded by its licence).
+  1. silence endpointing: VAD stop plus a configurable hold time (Pipecat's default is a fixed 0.6 s silence);
+  2. STT-signalled: a streaming STT with semantic VAD (Kyutai STT 1B only) declares the turn over;
+  3. text heuristic: silence hold shortened when the transcript ends in terminal punctuation and lengthened when it ends mid-clause **[ours]**;
+  4. audio end-of-turn model: **Pipecat Smart Turn v3.2** (BSD-2-Clause code; Hugging Face card tag bsd-2-clause). It reads the last up to 8 s of 16 kHz mono audio and outputs a completion probability; about 8M parameters, 8 MB int8 or 32 MB fp32 ONNX; its card claims as little as 10 ms on some CPUs and under 100 ms on most cloud instances, 23 languages (vendor claims, not measured by us). **Flag**: the card does not state the licence of its training data and does not give a separate weights licence, so commercial use is probable but not confirmed (open question 11).
+- **Hybrid default** **[ours]**: strategy 1 is the floor and the portable default. When the end-of-turn model is enabled, its probability shortens the hold when high and extends it when low, bounded by a safety timeout (Pipecat uses 5 s). Reason: in the Voice-Light case study a learned completion checkpoint cut off users falsely only 2.70% of the time but caught only 12.53% of true turn ends, against 95.60% for a plain silence policy, so the authors kept a hybrid (authors' figures, instrumented case study, not a controlled evaluation).
+- Excluded or unusable: LiveKit's turn detector (use tied to LiveKit Agents); VAP-Realtime weights (academic use only); Krisp's model in Pipecat (proprietary SDK). VAP (Ekstedt and Skantze, Interspeech 2022) is a useful design reference for predicting turn shifts, but its pretrained weights have no stated licence.
 
-### 3.4 Streaming STT to LLM to streaming TTS
+### 3.4 Streaming STT to Mid to streaming TTS, and speculative generation
 
-- STT emits partial and final transcripts. The turn manager buffers them; on end-of-turn it sends the final text and the history to the LLM.
-- The LLM streams token deltas. A sentence segmenter cuts the stream at sentence or clause boundaries (first chunk allowed to be short to reduce time to first audio **[ours]**) and feeds TTS as soon as a chunk is complete. TTS backends that accept text incrementally (Kyutai TTS) get the raw stream instead.
-- Speculative start (running the LLM on the partial transcript before end-of-turn and discarding if the user continues) is a possible later optimisation, not in scope **[ours]**.
+Data flow:
 
-### 3.5 Barge-in, cancellation and false-interruption recovery
+- STT emits partial and final transcripts continuously, including while the agent speaks. The turn manager decides what reaches the middle component and when (below).
+- The middle component streams text deltas (and audio, if it can). A chunker cuts the text stream at sentence or clause boundaries, with the first chunk allowed to be short because first-audio latency dominates **[ours]**. TTS engines that accept incremental text get the raw delta stream instead (section 6.5).
 
-State machine of the turn manager **[ours]**: `Idle -> UserSpeaking -> Thinking -> AssistantSpeaking -> (UserSpeaking | Idle)`.
+**Speculative generation policy [ours]**, replacing the earlier "not in scope" note. Principle taken from the research: speculate on a partial transcript, gate on the final transcript or endpoint, discard on mismatch, and keep speculative output invisible until promoted. LiveKit documents such a mode ("preemptive generation": start the LLM once a final transcript arrives, cancel if the transcript changes, skip for long turns, retry cap, optional preemptive TTS off by default). The 2023-2026 papers read (abstracts only; authors' figures) report latency gains with wasted compute: endpoint anticipation, 505 ms mean reduction for 28.4% more speculative computation (arXiv 2606.13450); partial-ASR tool prefetch, median time to first audio 5.79 s to 4.60 s (arXiv 2610.07641); a periodic "thinker" on the partial transcript, mean 6.90 s to 4.39 s (arXiv 2610.26233). The incremental-units idea (output that may be revised or revoked by later input) comes from Schlangen and Skantze 2011 (Dialogue & Discourse 2(1)); we cite it for the idea only, details **[unverified]** here.
 
-Barge-in:
+1. **Stable partials.** STT reports `Partial{text, stable_prefix_len}`. A partial is eligible when at least N words are stable and either VAD silence passes a short threshold or the end-of-turn probability passes a low threshold. N and the thresholds are **[ours]** and need measurement (open question 9).
+2. **One speculation in flight per turn.** It receives the stable text as `UserText{kind: Partial}` with a `speculative` flag and a `turn_id` and `spec_id`.
+3. **Private output.** Text deltas go to a private buffer. Nothing reaches TTS or the speaker. `speculative_tts` (off by default, as in LiveKit) may let TTS synthesise into a private audio buffer, not to the speaker, at the price of wasted compute on every cancel.
+4. **Promote on match.** At confirmed end of turn, if the final transcript equals the speculated text, or lies within a configured normalised edit distance, the buffer is promoted: buffered deltas go to TTS at once and the live stream continues. Tool calls from a speculation run only if the tool is declared idempotent and read-only.
+5. **Cancel and restart on mismatch.** Otherwise `Cancel{spec_id}` is sent, the buffer is dropped, and a normal request starts on the final text. If the user keeps speaking, the speculation is cancelled and the turn manager waits for a new stable partial.
+6. **Caps.** Skip speculation when the turn is longer than `max_speech_duration` (reference only: LiveKit default 10 s); at most `max_retries` speculations per turn (reference: 3); a global switch and a per-Mid `can_speculate` capability. Numbers are **[ours]** until measured.
+7. **Prefix-cache-friendly prompt layout.** The prompt is ordered stable first, volatile last: tools, system prompt, then history, then the changing partial transcript. A request fired during user speech then warms the cache for the final request. Facts behind this (sources in section 6.4 notes): Anthropic caches the prefix up to a breakpoint, requires an identical prefix, does not share an entry between concurrent requests (it becomes available after the first response starts), and has a minimum cacheable length of 512 tokens for the current models; vLLM automatic prefix caching reuses KV for the longest identical run of leading blocks and saves prefill only; llama.cpp server has `cache_prompt` (default on) and `--cache-reuse`. Only the first speculation of a turn is guaranteed to write the cache. A trivial "prewarm" request when speech starts is possible but costs tokens; it is an option, off by default **[ours]**.
+8. **Per-turn metrics** (section 3.8) count speculation hits, discards, retries, wasted tokens and milliseconds saved, from the first release of the feature.
 
-1. While `AssistantSpeaking`, `SpeechStarted` (after AEC) starts a short confirmation window. Confirmation needs a minimum speech duration and, optionally, a minimum number of transcribed words (the same two knobs LiveKit documents).
-2. On confirmation the manager emits `Interrupt`. All of the following happen: playback is flushed immediately (fade out over a few ms to avoid a click); the in-flight LLM request is cancelled (dropping the HTTP stream or aborting the local generation); the TTS job is cancelled; queued text chunks are discarded.
-3. The conversation history keeps only the assistant text that corresponds to audio up to `PlayedUpTo`, marked as interrupted.
-4. The pipeline moves to `UserSpeaking`.
+Cancel billing on hosted streams is **[unverified]** (the Anthropic streaming page read has no text on cancel or abort), so wasted-token counts come from our own counters.
 
-False-interruption recovery:
+### 3.5 Turn state machine
 
-- If confirmation fails (the noise ends before the minimum duration) nothing was cancelled, and playback continues. During the confirmation window playback is ducked, not stopped.
-- If an interruption was confirmed but the STT returns no words within a timeout, the manager resumes: it restarts playback from the unplayed text. This needs TTS to be restartable from a text offset, so the segmenter keeps the unplayed text until confirmed **[ours]**. LiveKit documents the same resume-after-timeout behaviour; backchannel filtering is a possible later refinement.
+Owned by the turn manager only **[ours]**. States: `Listening` (idle, agent silent), `UserSpeaking`, `Speculating` (user may still be talking or has paused; a speculation is in flight), `AgentSpeaking`, `AgentPaused` (playback ducked or paused because speech was heard over the agent; reversible).
 
-Cancellation is a first-class requirement: every stage owns a `CancellationToken`-style handle, and a test asserts that after `Interrupt` no further audio is produced by the cancelled generation.
+```mermaid
+stateDiagram-v2
+  [*] --> Listening
+  Listening --> UserSpeaking: SpeechStarted
+  UserSpeaking --> Speculating: stable partial eligible
+  Speculating --> UserSpeaking: user continues, speculation cancelled
+  UserSpeaking --> AgentSpeaking: end of turn, no speculation
+  Speculating --> AgentSpeaking: end of turn, final matches, promote
+  Speculating --> AgentSpeaking: end of turn, mismatch, restart on final
+  AgentSpeaking --> AgentPaused: speech heard over agent
+  AgentPaused --> AgentSpeaking: noise or backchannel, resume
+  AgentPaused --> UserSpeaking: interruption confirmed, cancel
+  AgentSpeaking --> Listening: agent finished
+```
 
-### 3.6 Later: speech-to-speech backend
+`UserSpeaking` is also entered from `AgentSpeaking` and `AgentPaused` on a confirmed interruption. The earlier draft's `Idle`, `Thinking` and `AssistantSpeaking` map to `Listening`, `Speculating` (or the wait after end of turn) and `AgentSpeaking`.
 
-A second pipeline mode could host a Moshi-style model behind a different trait (audio in, audio out, no text stages). It is out of scope for now. The event bus and audio engine are designed so that it would reuse them.
+### 3.6 Listening while speaking, barge-in and false-interruption recovery
+
+A muted microphone during playback is not acceptable. STT, AEC and VAD keep running during playback (full-duplex models such as Moshi show the expected behaviour: overlap is handled continuously, and benchmarks such as Full-Duplex-Bench now test it; benchmark details **[unverified]**, found by search only).
+
+1. While `AgentSpeaking`, `SpeechStarted` (after AEC) moves the manager to `AgentPaused`. Playback is ducked or paused, a reversible action. The Mid and TTS keep generating into a bounded buffer for a short window **[ours]**.
+2. Classification, after a minimum duration or minimum number of transcribed words (the two knobs LiveKit and Pipecat both document; Pipecat applies a minimum word count only while the bot speaks):
+   - **noise or echo residue**: no words: resume;
+   - **backchannel**: short, in a configurable list (for example "yeah", "mm-hm"), under the word threshold: resume, log it as a user acknowledgement;
+   - **interruption**: above thresholds: stop, cancel and truncate.
+   The first classifier is rules based **[ours]**. LiveKit's adaptive mode (audio analysis to separate intentional interruptions) and Pipecat's Krisp strategy exist, but neither is usable here (licence not stated; proprietary SDK). A learned classifier is possible later from our own data (open question 6).
+3. **Interruption**: playback flushed with a short fade, `Cancel{turn_id}` to Mid and TTS, queued chunks discarded, `Interrupted{heard_text}` sent to Mid, and the manager moves to `UserSpeaking`.
+4. **Context rewritten to the heard text.** The conversation history keeps only the assistant text that corresponds to audio played up to `PlayedUpTo`, marked as interrupted. OpenAI's Realtime API does the same with `conversation.item.truncate` at an audio end time. Exactness depends on TTS reporting which text each audio chunk covers; chunk level is the floor, word level needs timestamps, and whether each engine provides them is **[unverified]** (open question 4).
+5. **Resume**: after a backchannel or noise, playback resumes from the paused position. If an interruption was confirmed but STT returns no words within a timeout, the manager resumes from the unplayed text (LiveKit documents resume after a timeout, 2.0 s in its example). This needs the chunker to keep unplayed text until confirmed **[ours]**.
+
+**Backchannels, two directions.** User backchannels (the user says "mm-hm" while the agent talks) are handled by step 2. **Agent-generated backchannels** (the agent says "mm-hm" while the user talks) are **deferred**: no permissively licensed trained generator was found. VAP-Realtime (MIT code) has academic-only weights; RESPOND (arXiv 2603.21682) is a preprint whose code release is not confirmed. Not in v1.
+
+Cancellation is first-class: every stage owns a cancellation handle, and a test asserts that after a cancel no audio of the cancelled generation is produced.
+
+### 3.7 Plug-in boundaries: bring your own STT, TTS and middle
+
+The owner asked for pluggable ends with the middle swappable (text LLM or any model, including speech-to-speech), usable in-process or out-of-process. Three roles share one streaming contract **[ours]**: `Stt`, `Mid`, `Tts`. Shape only; exact signatures are milestone M1 work.
+
+```text
+Stt: audio frames in    -> stream of SttEvent out
+Mid: stream of MidInput -> stream of MidOutput        (LLM, speech-to-speech, rules, RAG router)
+Tts: stream of TtsInput -> stream of TtsOutput
+```
+
+Events are `#[non_exhaustive]`, and each carries a `turn_id` and a monotonic `seq`:
+
+- `SttEvent`: `Partial{text, stable_prefix_len}`, `Final{text, start_ms, end_ms}`, `Revision{replaces_from}`, `SpeechStarted`, `SpeechStopped`, optional `EndOfTurnHint{p}`.
+- `MidInput`: `UserText{kind: Partial or Final, text, speculative}`, `UserAudio{frame}` (only if `takes_audio`), `Interrupted{heard_text}`, `ToolResult`, `Cancel{turn_id or spec_id}`.
+- `MidOutput`: `TextDelta{text}`, `AudioFrame` (if `emits_audio`), `ToolCall`, `Done{usage}`, `Error`.
+- `TtsInput`: `Text{delta}`, `Flush`, `Cancel{turn_id}`. `TtsOutput`: `Audio{frame, covers_text_range}`, `Done`.
+
+`Capabilities`, declared at registration: `takes_text`, `takes_audio`, `emits_text`, `emits_audio`, `can_speculate`, `native_turn_taking`, `sample_rates`, `needs_gpu` (informational). The pipeline wires itself from it:
+
+- text in, text out (a text LLM or any text component): STT before it and TTS after it are inserted;
+- audio in, audio out (speech-to-speech): STT and TTS are skipped or run as side taps for transcript and context; with `native_turn_taking` the model owns turn-taking and the pipeline keeps AEC, playback tracking, cancellation and metrics. Some such models also stream a text side channel (Moshi predicts aligned text tokens; NemotronLabs VoiceChat adds an incremental transcription branch), which the contract allows through `emits_text`.
+
+Three deployment forms for the same traits, in priority order:
+
+1. **In-process Rust crates**, feature-gated adapters: default and fastest; nothing extra in the core.
+2. **Out-of-process adapter protocol** **[ours], provisional, owner question 12**: a subprocess over stdio and the same messages over WebSocket. Control messages are JSON lines, audio is length-prefixed binary (the framing lessons come from Wyoming, MIT, which pairs a JSON header with a binary payload, and from MCP, whose stdio transport uses newline-delimited JSON-RPC). A handshake carries protocol version and capabilities. **Cancel is an explicit message**; a dropped connection is not read as a cancel (MCP's HTTP transport states the same for its streams) but is a backstop that ends the session. gRPC (tonic 0.14.10, MIT) is deferred until someone needs it. This wire format would be a public, versioned API; it stays provisional until the owner decides.
+3. **Compatibility crates**, each only mapping to the traits: OpenAI-compatible chat completions streaming (SSE, `data: [DONE]` terminator; llama.cpp server, vLLM, mistral.rs, hosted); Anthropic Messages SSE through our own thin client; an OpenAI-Realtime-style WebSocket client for speech-to-speech middles (client events to append and commit audio, create and cancel a response, truncate an item; server events for speech start and stop and text and audio deltas).
+
+WASM plug-ins (wasmtime, extism) are possible later; audio hot paths and GPU models fit them poorly **[unverified]**. `abi_stable` is stale (last release 2023-10-12) and not recommended.
+
+### 3.8 Events, cancellation semantics and metrics
+
+- Every request to Mid and TTS carries `turn_id` (and `spec_id` for speculations). Events carry a `seq` that is monotonic per turn.
+- **Cancel** is delivered to Mid and TTS as a message and is followed by closing the transport as a backstop. Late events with a cancelled `turn_id` or `spec_id` are ignored by the pipeline, so a race cannot produce audio. After a cancel, TTS drops its queue and playback flushes.
+- **Per-turn metrics** (timestamps and counters): speech end, endpoint decision, speculation start, first Mid token, first TTS audio, first sample at the speaker; speculation hits, discards, retries, wasted tokens, saved milliseconds; interruption counts by class; cancel-to-silence time; channel lag. Targets are in section 4 and are **[ours]**.
+- Barge-in budget and cancel timings are measured with the tracer, not assumed.
 
 ## 4. Latency targets
 
@@ -190,9 +277,25 @@ Ranking rule: most capable first, then cost, then open source, then permissive l
 | 2 | any OpenAI-compatible endpoint (llama.cpp server, mistral.rs, vLLM) | free to run locally | `async-openai` 0.43.0 (MIT). Model weight licences vary (Llama, Gemma and others carry use restrictions); not researched. The user chooses the weights |
 | 3 | in-process `llama-cpp-2` 0.1.161 (MIT OR Apache-2.0) over llama.cpp (MIT), or mistral.rs 0.8.1 (MIT) | free | later milestone |
 
+Prefix-cache facts behind the prompt layout in section 3.4 (vendor docs): Anthropic orders the prefix tools, system, messages; hits need an identical prefix; default entry lifetime 5 min (1 h optional); cache writes cost 1.25x (5 min) or 2x (1 h) of input price and reads 0.1x or less; minimum cacheable length 512 tokens for Sonnet 5.5, Haiku 5.5, Opus 5.5 and Fable 5.2; an entry is available only after the first response starts. Source: https://platform.claude.com/docs/en/build-with-claude/prompt-caching (about two thirds of the page read). vLLM: https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html (default state of the flag not stated). llama.cpp: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md (`cache_prompt` default true, `--cache-reuse` default 0; may make results nondeterministic; behaviour on client disconnect **[unverified]**).
+
 No official Rust SDK for Claude was found. Community crates exist (`anthropic-ai-sdk` 0.2.27, MIT; `misanthropy` 0.0.8, stale). Plan: a thin client of our own over `reqwest` and SSE for the streaming Messages API. `genai` 0.7.7 (MIT OR Apache-2.0) is a possible multi-provider layer; its Claude streaming support is **[unverified]**.
 
 ### 6.5 Streaming TTS
+
+Which engines take text incrementally (input streaming), as opposed to batch engines that need our own chunking:
+
+| Engine | Text streamed in | Code | Weights | Commercial | Note |
+|---|---|---|---|---|---|
+| Kyutai TTS 1.6B en_fr | yes: audio starts after the first few words; the streaming script is `tts_pytorch_streaming.py` (the default script waits for all text) | Python MIT, Rust server Apache-2.0 | CC-BY-4.0 | yes (attribution) | EN and FR; audio lags text by 16 steps (1.28 s offset) per the card; the Rust server runs the Python implementation underneath |
+| Qwen3-TTS 12Hz 1.7B | card says streaming, first packet after one input character; input-side details not on the page **[unverified]** | Apache-2.0 | Apache-2.0 | yes | 10 languages; "as low as 97 ms" is a vendor claim |
+| Orpheus 3B ft | card claims input streaming at about 100 ms, method not given **[unverified]** | not checked | Apache-2.0 on card, Llama 3.2 base | verify Llama terms | vendor claim |
+| CosyVoice 2/3 | search summary only **[unverified]** | Apache-2.0 | not checked | verify | |
+| Kokoro-82M | no (batch); chunk by sentence or clause in our code | Apache-2.0 (kokoro-onnx wrapper MIT) | Apache-2.0 | yes | 8 languages |
+| sherpa-onnx VITS-style | no (batch); chunking | Apache-2.0 | per voice | check each | |
+| VibeVoice-Realtime-0.5B | per search summary only | MIT | research-use-only note, primary page unread | **not recommended until verified** | **[unverified]** |
+
+Chunking fallback **[ours]**: for batch engines the chunker flushes on sentence end, or on a clause boundary after N tokens, or on a timeout; the first chunk is sent early. For incremental engines the raw delta stream goes straight through and `Flush` marks the end. Every engine adapter reports which text range each audio chunk covers so `heard_text` can be computed (section 3.6). Word timestamps per engine are **[unverified]**.
 
 | Rank | Component | Code | Weights | Capability | Flag |
 |---|---|---|---|---|---|
@@ -213,6 +316,23 @@ No official Rust SDK for Claude was found. Community crates exist (`anthropic-ai
 5. Pre-release or young: `ort` 2.0.0-rc.15, whisper-rs (archived mirror), sonora-aec3 and the Rust TTS crates.
 6. Per-voice Piper licences and per-LLM weight licences were not checked.
 7. voco-rs itself has no licence (open question 1).
+8. **NemotronLabs VoiceChat** (speech-to-speech): licence disputed between sources (OpenMDW 1.1 per NVIDIA's catalogue, research-only per the model card, NVIDIA Open Model License per one tracker, separate evaluation licence for the container). **Not recommended** until the repository licence file is read. May be named only as an example plug-in whose user must check terms.
+9. **VAP-Realtime** weights: academic use only. **Not usable.** VAP code (MIT) has no stated weights licence.
+10. **VibeVoice-Realtime-0.5B**: MIT code but a research-use note; primary page unread. **Not recommended, unverified.**
+11. **Pipecat Smart Turn v3.2**: BSD-2 code and card tag; training-data licence not stated. Probable yes, confirm before shipping.
+12. **Krisp** (Pipecat strategy): proprietary SDK, excluded. **LiveKit adaptive interruption model**: licence not stated, not used.
+13. Protocol and plug-in crates (all permissive, versions from crates.io 2026-12-15): tonic 0.14.10 MIT, jsonrpsee 0.26.2 MIT, tokio-tungstenite 0.30.0 MIT, wasmtime 51.0.1 Apache-2.0 WITH LLVM-exception, extism 1.42.0 BSD-3-Clause, abi_stable 0.11.3 MIT/Apache-2.0 (stale). The core needs only tokio-tungstenite for the WebSocket adapter, in a feature-gated crate.
+
+### 6.7 Turn-taking models
+
+| Rank | Component | Code | Weights | Capability | Flag |
+|---|---|---|---|---|---|
+| 1 | Pipecat Smart Turn v3.2 | BSD-2-Clause | card tag bsd-2-clause | audio end-of-turn, 23 languages, about 8M params ONNX | training-data licence unstated (item 11 above) |
+| 2 | Kyutai STT 1B semantic VAD | Apache-2.0 / MIT | CC-BY-4.0 | end-of-turn signal inside STT, 1B model only | attribution |
+| 3 | Silero VAD | MIT | MIT | speech onset and offset only | badge conflict (section 6.2) |
+| excluded | LiveKit turn detector; VAP-Realtime weights; Krisp | | | | licence (6.6 items 3, 9, 12) |
+
+Sources: https://github.com/pipecat-ai/smart-turn, https://huggingface.co/pipecat-ai/smart-turn-v3, https://github.com/kyutai-labs/delayed-streams-modeling, https://github.com/inokoj/VAP-Realtime, https://docs.pipecat.ai/server/utilities/turn-management/user-turn-strategies, https://docs.livekit.io/agents/build/turns/.
 
 ## 7. Scaffold layout (proposal, no code in this PR)
 
@@ -222,12 +342,13 @@ Cargo workspace, one crate per concern, so the permissive core stays free of hea
 voco-rs/
   Cargo.toml                 workspace
   crates/
-    voco-core/               traits, event bus, frame types, turn manager, cancellation, latency tracer
+    voco-core/               Stt/Mid/Tts traits, Capabilities, event bus, frame types, turn manager, cancellation, metrics
+    voco-adapter/            provisional out-of-process adapter protocol (stdio + WebSocket), client and host side
+    voco-mid-*/              compatibility crates: openai-compat (chat SSE), anthropic (SSE), realtime-ws (speech-to-speech)
     voco-audio/              cpal I/O, rubato, ringbuf, playback buffer and played-frame counter
     voco-aec/                AEC trait + webrtc-audio-processing and sonora backends (feature flags)
     voco-vad/                VAD trait + Silero (ort) and earshot backends
     voco-stt-*/              one crate per backend: kyutai, sherpa, whisper
-    voco-llm-*/              anthropic (reqwest + SSE), openai-compat
     voco-tts-*/              one crate per backend: kokoro, kyutai, sherpa
     voco-cli/                example: talk to a model from the terminal; latency benchmark
   docs/ spec.md, NOTICE guidance, decisions/
@@ -235,9 +356,7 @@ voco-rs/
 
 Core traits (shape only, **[ours]**; exact signatures are milestone 1 work):
 
-- `SttStream`: audio frames in, a stream of `Transcript { text, is_final }` out.
-- `LlmStream`: `(history, user text)` in, a stream of text deltas out, cancellable.
-- `TtsStream`: text chunks in, a stream of PCM frames out, cancellable, reports sample rate.
+- `Stt`, `Mid`, `Tts`, `Capabilities` and the event types as in section 3.7 (they replace the earlier `SttStream`, `LlmStream`, `TtsStream` sketch).
 - `Vad`, `Aec`: synchronous frame processors so they can run on the audio thread pool.
 - Public enums and option structs that may grow (events, errors, configs) are `#[non_exhaustive]`, with `Default` plus setters for options, so adding to them does not break callers.
 
@@ -250,16 +369,19 @@ Each is small and has an acceptance check.
 | # | Milestone | Acceptance check |
 |---|---|---|
 | M0 | Repo hygiene: licence chosen, `deny.toml` licence allow-list, CI with fmt, clippy, test | CI green; `cargo deny` rejects a GPL test dependency |
-| M1 | Workspace scaffold and core traits with fake backends | `cargo test` passes a scripted fake STT/LLM/TTS conversation end to end |
-| M2 | Event bus, turn manager state machine, cancellation tokens | property test: after `Interrupt`, no frame from the cancelled generation is emitted |
+| M1 | Workspace scaffold, `Stt`/`Mid`/`Tts` traits and `Capabilities`, fake backends | `cargo test` passes a scripted fake conversation end to end twice: once with a text-only fake Mid (STT and TTS inserted) and once with an audio-in/audio-out fake Mid (STT and TTS skipped) |
+| M2 | Event bus with `turn_id` and `seq`, turn manager state machine (section 3.5), cancellation | property test: after a cancel, no frame from the cancelled `turn_id` is emitted, even with reordered late events |
 | M3 | Audio engine: cpal in/out, resampling, playback buffer with played-frame counter | loopback recording shows no underruns over 10 minutes; counter matches samples played within one buffer |
 | M4 | VAD (Silero) and silence endpointing | recorded clip set: speech start and stop within tolerance; Silero licence question closed |
-| M5 | Anthropic and OpenAI-compatible streaming LLM backends, cancellable | cancelling mid-stream closes the connection within 100 ms (measured) |
+| M5 | Anthropic and OpenAI-compatible streaming Mid compatibility crates, cancellable | cancelling mid-stream closes the connection within 100 ms (measured) |
 | M6 | First STT backend (sherpa-onnx streaming) and first TTS backend (Kokoro) | CLI holds a spoken half-duplex conversation locally |
 | M7 | Full-duplex: AEC with far-end tap, barge-in, history truncation by `PlayedUpTo` | scripted test: interrupt at a known sample, history contains exactly the played text |
-| M8 | False-interruption recovery | test: a 100 ms cough does not stop speech; a noise with no words after confirmation resumes |
-| M9 | Latency tracer and benchmark; Kyutai STT and TTS backends | p50 and p90 for the section 4 table reported on named hardware |
-| M10 | WebSocket transport (needs Opus) | browser or script client holds a conversation; Opus licence checked |
+| M8 | Overlap handling: `AgentPaused`, reversible duck, noise/backchannel/interruption classifier (rules), resume, history rewritten to heard text | scripted audio: a 100 ms cough and a spoken "mm-hm" resume playback and log no interruption; a 3-word utterance cancels and the history ends at the heard text; a no-word noise after confirmation resumes |
+| M8a | Turn-end prediction: Smart Turn v3.2 in the hybrid endpointer; its training-data licence question closed or recorded | on a labelled clip set, false cut-offs and true-end recall reported against silence-only; the hybrid is not worse than silence-only on recall |
+| M8b | Speculative generation (section 3.4): stable partials, private buffer, promote or restart, caps, prefix-cache-friendly prompt | scripted fake Mid: a matching final promotes with zero re-generation; a changed final cancels and restarts; a long turn skips speculation; no speculative byte reaches TTS or the speaker before promotion; counters for hits, discards and wasted tokens are exact |
+| M9 | Latency tracer and benchmark; Kyutai STT and TTS backends (incremental text input) | p50 and p90 for the section 4 table reported on named hardware, with and without speculation, same recorded conversations |
+| M9a | Out-of-process adapter (stdio then WebSocket), provisional wire format, explicit cancel | a sample STT and a sample TTS written in another language run as subprocesses; cancel stops audio within 100 ms; a killed child does not hang the turn |
+| M10 | WebSocket client transport (needs Opus); realtime-style speech-to-speech compatibility crate against a fake server | scripted fake realtime server drives a full turn including an interruption and truncate; a browser or script client holds a conversation over WebSocket; Opus licence checked |
 | M11 | whisper.cpp fallback STT; docs and NOTICE for CC-BY models | NOTICE generated; docs build |
 
 ## 9. Open questions for the owner
@@ -277,6 +399,12 @@ Deduplicated from the researcher's ten. Public names, licences and model choices
 9. Who verifies the Silero VAD licence (MIT per repo versus the CC BY-NC badge) before adoption?
 10. Confirm the headline latency goal (p50 under 800 ms) and the barge-in budget.
 
+11. Does Smart Turn v3.2's undisclosed training-data licence matter for a commercial licence? Needs a check with its maintainers.
+12. Ship the adapter wire format (stdio and WebSocket) as a documented, versioned public API in v1, or keep it internal until it settles? It is a public name and format, so it needs the review panel before the owner decides.
+13. Agent-generated backchannels: leave out of v1 (this spec) or fund training our own model from our own data?
+14. Which speech-to-speech model, if any, is wanted as a first example plug-in? None read so far has a confirmed commercial licence.
+15. Test Anthropic stream cancellation and billing with a real key? Needs the owner's approval (paid API).
+
 ## 10. Not verified
 
 - Kyutai TTS 220 ms figure (secondary summary only) and the Kyutai 2.6B STT delay.
@@ -289,4 +417,11 @@ Deduplicated from the researcher's ten. Public names, licences and model choices
 - Whether piper-rs and kokoro-tts link espeak-ng.
 - libopus licence.
 - Whether `genai` supports Claude streaming.
+- Smart Turn v3.2 training-data licence; its latency claims (vendor) on our hardware.
+- Whether Qwen3-TTS, Orpheus and CosyVoice truly accept streamed text input; per-engine word timestamps for `heard_text`.
+- VibeVoice-Realtime licence (search result only); NemotronLabs VoiceChat licence (disputed sources).
+- Hosted-stream cancellation behaviour and billing (Anthropic), llama.cpp disconnect behaviour; about one third of the Anthropic prompt-caching page was unread.
+- The 2026 arXiv results (speculation, endpoint anticipation, Voice-Light, RelayS2S, VoiceChat, Full-Duplex-Bench): abstracts only, the numbers are the authors' claims; Schlangen and Skantze 2011 details; Voice-Light code licence.
+- Whether WASM plug-ins fit real-time audio.
+- The speculation thresholds, caps and edit-distance tolerance in section 3.4: our own, unmeasured, apart from LiveKit's reference defaults.
 - The whole proposed latency budget and the barge-in budget in section 4: our own, unmeasured.
