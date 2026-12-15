@@ -62,7 +62,10 @@ AG-UI; the event bus as the source; one turn with an interruption as the accepta
 | Interleaved turns | An event of a new turn while another run is open cancels that run first (AG-UI forbids `RUN_STARTED` while a run is active); later events of a closed turn are dropped | Buffering the new turn until the old run ends: voco starts a new turn only after the old one is interrupted, and AG-UI forbids events after a run closes |
 | Mid error | `RUN_ERROR { message, code: "mid_error" }`, open message left unclosed (AG-UI 1.0 lifecycle: `RUN_ERROR` ends whatever was still open along with the run); this includes voco-mcp's "the turn stopped unexpectedly" | Closing the message first: `TEXT_MESSAGE_END` would mark cut-off text complete, and unlike cancel the spec does not ask for it |
 | Tool calls | Mid `tool_call` maps to `TOOL_CALL_START` (`toolCallId`, `toolCallName`, `parentMessageId` when the turn has a text message), `TOOL_CALL_ARGS` with the whole argument string (left out when empty), `TOOL_CALL_END` | Leaving tool calls unmapped: AG-UI has events for exactly this |
-| Not mapped | Mid `audio`, Tts `audio` (AG-UI has no audio event; samples go separately, as on the M3b wire); all Stt events (AG-UI user input arrives with the run request, and partials are revised rather than appended); `TurnSignal` and `TurnAction` other than cancel | `CUSTOM` events for audio and transcripts: a later, additive choice (see enhancements) |
+| Not mapped | Mid `audio`, Tts `audio` (AG-UI has no audio event; samples go separately, as on the M3b wire); Stt events other than a non-empty final (see the follow-up rows below; AG-UI user input arrives with the run request, and partials are revised rather than appended); `TurnSignal` and `TurnAction` other than cancel | `CUSTOM` events for audio and partial transcripts: a later, additive choice (see enhancements) |
+| Final transcript (M5a follow-up) | `AguiMapper::stt(&Event<SttEvent>)`: an Stt `final` with non-empty text maps to `CUSTOM` with `name` `voco.transcript` and `value` `{"text", "final": true, "turnId"}` (`turnId` the voco turn id as a number, as `turn_id` on the M3b wire). It follows the lifecycle rules above: it opens the run when it is the turn's first event (after cancelling any other open run), is sent inside the open run without closing an open message, and is dropped for a closed turn. Types: `AguiEvent::Custom(CustomEvent)`, `CustomEvent::Transcript(Transcript)` (`#[non_exhaustive]`, JSON tag `name`, content `value`), `Transcript { text, is_final, turn_id }` (`#[non_exhaustive]`, `Transcript::new`, JSON `final` and `turnId`). An unknown `CUSTOM` name does not deserialise, as an unknown outcome does not. The event name and the type and method names are provisional | A user message (`TEXT_MESSAGE_START` with `role` `user`): AG-UI user input normally arrives with the run request, and a consumer would treat it as a second conversation message. `turnId` as the string `turn-<n>`: repeats `runId`, while the wire uses the number. `value` as a `serde_json::Value`: no type to match on, and `serde_json` would become a dependency of the library |
+| Empty final (M5a follow-up) | An Stt `final` with empty text emits nothing and opens no run, so it never cancels the open run; one space is text and is sent | Sending it: an empty user transcript is no input, and opening a run for it would leave a run that no reply ends, cancelled at the next turn. Opening the run, as an empty `text_delta` does: an empty final is not the start of a reply |
+| Partials and other Stt events (M5a follow-up) | Stt `partial`, `revision`, `speech_started`, `speech_stopped` and `end_of_turn_hint` emit nothing and open no run | `voco.transcript` with `final: false` for partials: partials are revised rather than appended, so a consumer would need the revision rules too; left for later (see enhancements) |
 
 ### Mapping table
 
@@ -79,7 +82,8 @@ AG-UI; the event bus as the source; one turn with an interruption as the accepta
 | Tts `done` | `RUN_FINISHED` success if Mid `done` was seen |
 | `finish_turn` | `TEXT_MESSAGE_END` if open, `RUN_FINISHED` success |
 | `cancel_turn` | `TEXT_MESSAGE_END` if open, `RUN_FINISHED` cancelled |
-| Stt events | none |
+| Stt `final`, non-empty (follow-up) | `CUSTOM` `voco.transcript`, after `RUN_STARTED` if the turn is new |
+| Stt `final` empty, other Stt events | none |
 | any event of a closed turn | none |
 
 ### Dependencies
@@ -89,3 +93,5 @@ None new: `serde` 1.0.230 (MIT OR Apache-2.0) and, for tests, `serde_json` 1.0.1
 ### Not in part 2
 
 The framework adapters, an AG-UI transport (HTTP with server-sent events), AG-UI output from `voco-mcp`, and `CUSTOM` events for audio, transcripts or the heard text after an interruption.
+
+The M5a follow-up adds the final-transcript `CUSTOM` event (rows marked "M5a follow-up" above). Still not mapped: partial transcripts, playback events, the heard text after an interruption, and `MESSAGES_SNAPSHOT`.

@@ -389,22 +389,27 @@ M3b wire format has no TTS error variant.
 
 **Source.** M5a part 1.
 
-### AG-UI carries no audio, transcript or heard-text events
+### AG-UI carries no audio, partial-transcript or heard-text events
 
-**Limit.** `voco-agui` maps text, tool calls and the run lifecycle only. Audio
-frames, Stt transcripts and the heard text after an interruption are not
-mapped; an interrupted turn's message keeps the full generated text, not what
-was played.
+**Limit.** `voco-agui` maps text, tool calls, the run lifecycle and final Stt
+transcripts (`CUSTOM` `voco.transcript`). Audio frames, playback progress,
+partial transcripts and the heard text after an interruption are not mapped;
+an interrupted turn's message keeps the full generated text, not what was
+played.
 
-**When it matters.** A UI that shows the user's transcript, a speaking
-indicator, or the reply cut at the point the user interrupted (M7, M8).
+**When it matters.** A UI that shows the user's words as they are spoken, a
+speaking indicator, or the reply cut at the point the user interrupted (M7,
+M8).
 
-**Options.** Namespaced `CUSTOM` events (`voco.transcript`, `voco.playback`)
-beside the standard ones, and a `MESSAGES_SNAPSHOT` restating the assistant
-message as heard after a cancel (recommended: both are additive); user
-messages as `TEXT_MESSAGE_START` with `role` `user` from Stt finals.
+**Options.** A namespaced `CUSTOM` event `voco.playback` beside the standard
+ones, and a `MESSAGES_SNAPSHOT` restating the assistant message as heard
+after a cancel (recommended: both are additive); `voco.transcript` with
+`final: false` for partials, once revisions have a rule a consumer can
+follow; user messages as `TEXT_MESSAGE_START` with `role` `user` from Stt
+finals.
 
-**Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped".
+**Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped"; narrowed by
+the M5a final-transcript follow-up.
 
 ### AG-UI mapper remembers every closed turn
 
