@@ -384,3 +384,43 @@ model load takes longer than a turn can wait, especially a TTS run per turn.
   each run.
 
 **Source.** [api-m9a.md](api-m9a.md), "Child per run"; M9a part 1.
+
+### Out-of-process adapter: events from the child are buffered without limit
+
+**Limit.** The adapter's reader task parses each message from the child into
+an unbounded channel. A child that writes events faster than the caller polls
+the run's stream grows memory without a bound, up to 2^24 samples (64 MiB) per
+audio frame, and the child never feels backpressure.
+
+**When it matters.** For a backend that produces audio much faster than real
+time while the pipeline is slow to consume it, or a caller that stops polling
+without cancelling or dropping the stream.
+
+**Options.**
+
+- A bounded channel for the child's messages only, kept apart from the
+  writer's notes so that a cancel still goes out while the stream is not
+  polled (recommended).
+- A cap on buffered samples that ends the run with an error when it is passed.
+
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
+
+### Out-of-process adapter: a `TtsInput::Cancel` waits behind a blocked write
+
+**Limit.** The writer reads the next input only after the previous write has
+finished. If the child stops reading stdin and the pipe is full, a
+`TtsInput::Cancel` that follows in the input stream is not seen until the
+write ends, so neither the cancel line nor the end of the run happens. A
+`CancelToken` is not affected: it cuts the write off at once.
+
+**When it matters.** For a TTS child that stops reading while the parent has
+more text queued than the pipe holds (64 KiB on Linux), and a caller that
+cancels through the input rather than the token.
+
+**Options.**
+
+- Read the input while a write is in flight and treat a `TtsInput::Cancel`
+  like the token (recommended).
+- Document that callers should cancel through the token.
+
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; M9a part 1 review.
