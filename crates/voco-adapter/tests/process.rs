@@ -3,11 +3,13 @@
 mod common;
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::process::Stdio;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use common::{faulty, sample};
+use common::{faulty, python, sample, sample_path};
 use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use voco_adapter::{AdapterOptions, AdapterStt, AdapterTts, ChildCommand};
 use voco_core::{
     AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Stt, SttEvent, Tts, TtsInput,
@@ -63,25 +65,86 @@ impl PidFile {
         faulty(role, fault).env("VOCO_TEST_PID_FILE", &self.0)
     }
 
-    #[cfg(target_os = "linux")]
     async fn assert_reaped(&self, within: Duration) {
         let pid = std::fs::read_to_string(&self.0).expect("the child wrote its pid");
-        let stat = PathBuf::from("/proc").join(pid.trim()).join("stat");
+        let pid = pid.trim();
         let begun = Instant::now();
-        while let Ok(text) = std::fs::read_to_string(&stat) {
-            let state = text.rsplit(')').next().unwrap_or("").trim_start();
+        while present(pid) {
             assert!(
                 begun.elapsed() < within,
-                "child {pid} still present after {within:?}, state {state:?}"
+                "child {pid} still present after {within:?}"
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
+}
 
-    #[cfg(not(target_os = "linux"))]
-    async fn assert_reaped(&self, _within: Duration) {
-        assert!(self.0.exists(), "the child wrote its pid");
+#[cfg(target_os = "linux")]
+fn present(pid: &str) -> bool {
+    PathBuf::from("/proc").join(pid).exists()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn present(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(windows)]
+fn present(pid: &str) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .expect("tasklist runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    !text.trim().is_empty() && !text.contains("INFO:")
+}
+
+struct Trace(PathBuf);
+
+impl Trace {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("voco-adapter-{name}-{}.trace", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Self(path)
     }
+
+    fn clear(&self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+
+    fn lines(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.0)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    async fn wait_for(&self, line: &str, within: Duration) -> Vec<String> {
+        let begun = Instant::now();
+        loop {
+            let lines = self.lines();
+            if lines.iter().any(|l| l == line) || begun.elapsed() >= within {
+                return lines;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+impl Drop for Trace {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+fn unix_seconds(time: SystemTime) -> f64 {
+    time.duration_since(UNIX_EPOCH).unwrap().as_secs_f64()
 }
 
 impl Drop for PidFile {
@@ -191,9 +254,18 @@ async fn the_sample_tts_runs_as_a_subprocess() {
 }
 
 async fn audio_then_cancel(cancel_by_input: bool) {
-    let tts = AdapterTts::start(sample("tts.py"), options())
-        .await
-        .unwrap();
+    let trace = Trace::new(if cancel_by_input {
+        "by-input"
+    } else {
+        "by-token"
+    });
+    let tts = AdapterTts::start(
+        sample("tts.py").env("VOCO_SAMPLE_TRACE", &trace.0),
+        options(),
+    )
+    .await
+    .unwrap();
+    trace.clear();
     let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
     let cancel = CancelToken::new();
     let mut events = tts.run(tts_text(&"x".repeat(500), input_rx.boxed()), cancel.clone());
@@ -208,6 +280,7 @@ async fn audio_then_cancel(cancel_by_input: bool) {
         ));
     }
     let cancelled = Instant::now();
+    let cancelled_at = unix_seconds(SystemTime::now());
     if cancel_by_input {
         input_tx
             .unbounded_send(Event::new(
@@ -234,6 +307,23 @@ async fn audio_then_cancel(cancel_by_input: bool) {
     assert!(
         silent < CANCEL_BOUND,
         "audio ran {silent:?} after the cancel"
+    );
+    let lines = trace.wait_for("exit", Duration::from_secs(2)).await;
+    let seen: f64 = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("cancel "))
+        .unwrap_or_else(|| panic!("the child never saw a cancel: {lines:?}"))
+        .parse()
+        .unwrap();
+    assert!(
+        seen - cancelled_at < CANCEL_BOUND.as_secs_f64(),
+        "the child stopped {:.3} s after the cancel",
+        seen - cancelled_at
+    );
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("exit"),
+        "the child must exit by itself, not be killed: {lines:?}"
     );
 }
 
@@ -376,4 +466,77 @@ async fn a_clean_run_leaves_no_zombie() {
     let events = collect(stt.run(stream::empty().boxed(), CancelToken::new())).await;
     assert!(events.is_empty(), "{events:?}");
     pid.assert_reaped(Duration::ZERO).await;
+}
+
+async fn sample_exit_status(name: &str, lines: &[&str]) -> std::process::ExitStatus {
+    let mut child = tokio::process::Command::new(python())
+        .arg("-B")
+        .arg(sample_path(name))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    for line in lines {
+        stdin.write_all(line.as_bytes()).await.unwrap();
+        stdin.write_all(b"\n").await.unwrap();
+    }
+    stdin.flush().await.unwrap();
+    let mut output = Vec::new();
+    tokio::time::timeout(GUARD, stdout.read_to_end(&mut output))
+        .await
+        .expect("the sample must exit")
+        .unwrap();
+    let status = tokio::time::timeout(GUARD, child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(stdin);
+    status
+}
+
+const TTS_HELLO: &str = r#"{"v":1,"type":"hello","role":"tts"}"#;
+const TTS_TEXT: &str = r#"{"v":1,"type":"text","turn_id":4,"seq":0,"delta":"xxxxx"}"#;
+const STT_HELLO: &str = r#"{"v":1,"type":"hello","role":"stt"}"#;
+const END: &str = r#"{"v":1,"type":"end"}"#;
+const CANCEL: &str = r#"{"v":1,"type":"cancel","turn_id":4}"#;
+
+#[tokio::test]
+async fn the_samples_exit_with_status_0_after_end_and_after_cancel_with_stdin_open() {
+    let flush = r#"{"v":1,"type":"flush","turn_id":4,"seq":1}"#;
+    for (name, lines) in [
+        ("tts.py", vec![TTS_HELLO, TTS_TEXT, flush, END]),
+        ("tts.py", vec![TTS_HELLO, TTS_TEXT, CANCEL]),
+        ("stt.py", vec![STT_HELLO, END]),
+        ("stt.py", vec![STT_HELLO, r#"{"v":1,"type":"cancel"}"#]),
+    ] {
+        let status = sample_exit_status(name, &lines).await;
+        assert!(status.success(), "{name} {lines:?}: {status:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_during_a_blocked_write_kills_the_child_at_once() {
+    let pid = PidFile::new("blocked");
+    let stt = AdapterStt::start(
+        pid.command("stt", "stop_reading"),
+        options().exit_grace(Duration::from_secs(2)),
+    )
+    .await
+    .unwrap();
+    let frame = AudioFrame::new(vec![0.5; 4_000_000], 16000);
+    let input = stream::iter(vec![frame]).chain(stream::pending()).boxed();
+    let cancel = CancelToken::new();
+    let mut events = stt.run(input, cancel.clone());
+    let first = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    assert!(matches!(first, Some(Ok(_))), "{first:?}");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let cancelled = Instant::now();
+    cancel.cancel();
+    let rest = collect(events).await;
+    assert!(rest.is_empty(), "{rest:?}");
+    assert!(cancelled.elapsed() < CANCEL_BOUND);
+    pid.assert_reaped(Duration::from_secs(1)).await;
 }

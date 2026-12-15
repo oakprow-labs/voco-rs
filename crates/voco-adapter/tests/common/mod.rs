@@ -43,10 +43,12 @@ fn crate_path(parts: &[&str]) -> PathBuf {
         })
 }
 
+pub fn sample_path(name: &str) -> PathBuf {
+    crate_path(&["samples", name])
+}
+
 pub fn sample(name: &str) -> ChildCommand {
-    ChildCommand::new(python())
-        .arg("-B")
-        .arg(crate_path(&["samples", name]))
+    ChildCommand::new(python()).arg("-B").arg(sample_path(name))
 }
 
 pub fn faulty(role: &str, fault: &str) -> ChildCommand {

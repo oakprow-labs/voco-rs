@@ -75,7 +75,7 @@ def main():
         wait_for("end")
         time.sleep(60)
         return
-    if FAULT == "ignore_cancel":
+    if FAULT in ("ignore_cancel", "stop_reading"):
         first_event()
         time.sleep(60)
         return

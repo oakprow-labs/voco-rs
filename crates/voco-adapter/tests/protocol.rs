@@ -19,6 +19,13 @@ use voco_wire::Encoder;
 
 const TIMEOUT: Duration = Duration::from_millis(500);
 const MS: Duration = Duration::from_millis(1);
+const GUARD: Duration = Duration::from_secs(600);
+
+async fn guarded<F: std::future::Future>(body: F) -> F::Output {
+    tokio::time::timeout(GUARD, body)
+        .await
+        .expect("the test must not hang")
+}
 
 fn options() -> AdapterOptions {
     AdapterOptions::default()
@@ -52,53 +59,68 @@ fn stt_peer_replying_after(delay: Duration) -> Peer {
 
 #[tokio::test(start_paused = true)]
 async fn capabilities_come_from_the_handshake() {
-    let stt = AdapterStt::start(stt_peer_replying_after(Duration::ZERO), options())
-        .await
-        .unwrap();
-    assert_eq!(
-        stt.capabilities(),
-        Capabilities::default()
-            .takes_audio(true)
-            .emits_text(true)
-            .sample_rates(vec![16000])
-    );
+    guarded(async {
+        let stt = AdapterStt::start(stt_peer_replying_after(Duration::ZERO), options())
+            .await
+            .unwrap();
+        assert_eq!(
+            stt.capabilities(),
+            Capabilities::default()
+                .takes_audio(true)
+                .emits_text(true)
+                .sample_rates(vec![16000])
+        );
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_handshake_reply_just_under_the_timeout_is_accepted() {
-    let started = AdapterStt::start(stt_peer_replying_after(TIMEOUT - MS), options()).await;
-    assert!(started.is_ok());
+    guarded(async {
+        let started = AdapterStt::start(stt_peer_replying_after(TIMEOUT - MS), options()).await;
+        assert!(started.is_ok());
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_handshake_reply_at_the_timeout_is_a_timeout() {
-    let message = backend_message(
-        AdapterStt::start(stt_peer_replying_after(TIMEOUT), options())
-            .await
-            .map(|_| ()),
-    );
-    assert!(message.contains("timed out"), "{message}");
+    guarded(async {
+        let message = backend_message(
+            AdapterStt::start(stt_peer_replying_after(TIMEOUT), options())
+                .await
+                .map(|_| ()),
+        );
+        assert!(message.contains("timed out"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_handshake_reply_over_the_timeout_is_a_timeout() {
-    let message = backend_message(
-        AdapterStt::start(stt_peer_replying_after(TIMEOUT + MS), options())
-            .await
-            .map(|_| ()),
-    );
-    assert!(message.contains("timed out"), "{message}");
+    guarded(async {
+        let message = backend_message(
+            AdapterStt::start(stt_peer_replying_after(TIMEOUT + MS), options())
+                .await
+                .map(|_| ()),
+        );
+        assert!(message.contains("timed out"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_peer_that_never_answers_times_out_exactly_at_the_timeout() {
-    let peer = Peer::new(|_, mut io: PeerIo| async move {
-        io.reader.until("never").await;
-    });
-    let begun = Instant::now();
-    let message = backend_message(AdapterStt::start(peer, options()).await.map(|_| ()));
-    assert!(message.contains("timed out"), "{message}");
-    assert_eq!(begun.elapsed(), TIMEOUT);
+    guarded(async {
+        let peer = Peer::new(|_, mut io: PeerIo| async move {
+            io.reader.until("never").await;
+        });
+        let begun = Instant::now();
+        let message = backend_message(AdapterStt::start(peer, options()).await.map(|_| ()));
+        assert!(message.contains("timed out"), "{message}");
+        assert_eq!(begun.elapsed(), TIMEOUT);
+    })
+    .await;
 }
 
 fn stt_peer_final_after_end(delay: Duration) -> Peer {
@@ -122,144 +144,165 @@ async fn stt_run(peer: Peer) -> Vec<Result<Event<SttEvent>, Error>> {
 
 #[tokio::test(start_paused = true)]
 async fn an_answer_just_under_the_timeout_after_the_input_ends_is_accepted() {
-    let events = stt_run(stt_peer_final_after_end(TIMEOUT - MS)).await;
-    assert_eq!(
-        events,
-        vec![Ok(Event::new(
-            TurnId(0),
-            0,
-            SttEvent::Final {
-                text: "hi".into(),
-                start_ms: 0,
-                end_ms: 10
-            }
-        ))]
-    );
+    guarded(async {
+        let events = stt_run(stt_peer_final_after_end(TIMEOUT - MS)).await;
+        assert_eq!(
+            events,
+            vec![Ok(Event::new(
+                TurnId(0),
+                0,
+                SttEvent::Final {
+                    text: "hi".into(),
+                    start_ms: 0,
+                    end_ms: 10
+                }
+            ))]
+        );
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_answer_at_the_timeout_after_the_input_ends_is_a_timeout() {
-    let events = stt_run(stt_peer_final_after_end(TIMEOUT)).await;
-    assert_eq!(events.len(), 1, "{events:?}");
-    let message = backend_message(events.into_iter().next().unwrap());
-    assert!(message.contains("timed out"), "{message}");
+    guarded(async {
+        let events = stt_run(stt_peer_final_after_end(TIMEOUT)).await;
+        assert_eq!(events.len(), 1, "{events:?}");
+        let message = backend_message(events.into_iter().next().unwrap());
+        assert!(message.contains("timed out"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_answer_over_the_timeout_after_the_input_ends_is_a_timeout() {
-    let events = stt_run(stt_peer_final_after_end(TIMEOUT + MS)).await;
-    assert_eq!(events.len(), 1, "{events:?}");
-    let message = backend_message(events.into_iter().next().unwrap());
-    assert!(message.contains("timed out"), "{message}");
+    guarded(async {
+        let events = stt_run(stt_peer_final_after_end(TIMEOUT + MS)).await;
+        assert_eq!(events.len(), 1, "{events:?}");
+        let message = backend_message(events.into_iter().next().unwrap());
+        assert!(message.contains("timed out"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_silent_child_does_not_time_out_while_input_is_still_flowing() {
-    let peer = Peer::new(|_, mut io: PeerIo| async move {
-        io.hello("stt", stt_caps()).await;
-        io.reader.until("end").await;
-    });
-    let stt = AdapterStt::start(peer, options()).await.unwrap();
-    let frames = stream::iter(0..3)
-        .then(|_| async {
-            sleep(TIMEOUT * 2).await;
-            AudioFrame::new(vec![0.0; 160], 16000)
-        })
-        .boxed();
-    let events: Vec<_> = stt.run(frames, CancelToken::new()).collect().await;
-    assert!(events.is_empty(), "{events:?}");
+    guarded(async {
+        let peer = Peer::new(|_, mut io: PeerIo| async move {
+            io.hello("stt", stt_caps()).await;
+            io.reader.until("end").await;
+        });
+        let stt = AdapterStt::start(peer, options()).await.unwrap();
+        let frames = stream::iter(0..3)
+            .then(|_| async {
+                sleep(TIMEOUT * 2).await;
+                AudioFrame::new(vec![0.0; 160], 16000)
+            })
+            .boxed();
+        let events: Vec<_> = stt.run(frames, CancelToken::new()).collect().await;
+        assert!(events.is_empty(), "{events:?}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn every_stt_event_survives_the_wire() {
-    let script = [
-        SttEvent::SpeechStarted,
-        SttEvent::Partial {
-            text: "h\u{e9}llo \"w\"\n\u{1}".into(),
-            stable_prefix_len: 2,
-        },
-        SttEvent::Revision { replaces_from: 1 },
-        SttEvent::EndOfTurnHint { p: 0.75 },
-        SttEvent::SpeechStopped,
-        SttEvent::Final {
-            text: "hello".into(),
-            start_ms: 3,
-            end_ms: u64::MAX,
-        },
-    ];
-    let expected: Vec<_> = script
-        .iter()
-        .cloned()
-        .zip(0..)
-        .map(|(kind, seq)| Event::new(TurnId(u64::MAX), seq, kind))
-        .collect();
-    let lines: Vec<String> = {
-        let mut encoder = Encoder::new();
-        expected
+    guarded(async {
+        let script = [
+            SttEvent::SpeechStarted,
+            SttEvent::Partial {
+                text: "h\u{e9}llo \"w\"\n\u{1}".into(),
+                stable_prefix_len: 2,
+            },
+            SttEvent::Revision { replaces_from: 1 },
+            SttEvent::EndOfTurnHint { p: 0.75 },
+            SttEvent::SpeechStopped,
+            SttEvent::Final {
+                text: "hello".into(),
+                start_ms: 3,
+                end_ms: u64::MAX,
+            },
+        ];
+        let expected: Vec<_> = script
             .iter()
-            .map(|event| encoder.encode(event).unwrap().json)
-            .collect()
-    };
-    let peer = Peer::new(move |_, mut io: PeerIo| {
-        let lines = lines.clone();
-        async move {
-            if io.hello("stt", stt_caps()).await.is_none() || io.reader.until("end").await.is_none()
-            {
-                return;
+            .cloned()
+            .zip(0..)
+            .map(|(kind, seq)| Event::new(TurnId(u64::MAX), seq, kind))
+            .collect();
+        let lines: Vec<String> = {
+            let mut encoder = Encoder::new();
+            expected
+                .iter()
+                .map(|event| encoder.encode(event).unwrap().json)
+                .collect()
+        };
+        let peer = Peer::new(move |_, mut io: PeerIo| {
+            let lines = lines.clone();
+            async move {
+                if io.hello("stt", stt_caps()).await.is_none()
+                    || io.reader.until("end").await.is_none()
+                {
+                    return;
+                }
+                for line in lines {
+                    io.writer.line(&line).await;
+                }
             }
-            for line in lines {
-                io.writer.line(&line).await;
-            }
-        }
-    });
-    let events = stt_run(peer).await;
-    assert_eq!(events, expected.into_iter().map(Ok).collect::<Vec<_>>());
+        });
+        let events = stt_run(peer).await;
+        assert_eq!(events, expected.into_iter().map(Ok).collect::<Vec<_>>());
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn large_tts_frames_arrive_bit_for_bit() {
-    let samples: Vec<f32> = (0..480_000)
-        .map(|i| f32::from_bits(0x3f00_0000 ^ i))
-        .collect();
-    let event = Event::new(
-        TurnId(7),
-        0,
-        TtsOutput::Audio {
-            frame: AudioFrame::new(samples.clone(), 48_000),
-            covers_text_range: 0..5,
-        },
-    );
-    let done = Event::new(TurnId(7), 1, TtsOutput::Done);
-    let mut encoder = Encoder::new();
-    let first = encoder.encode(&event).unwrap();
-    let second = encoder.encode(&done).unwrap();
-    let peer = Peer::new(move |_, mut io: PeerIo| {
-        let (first, second, samples) = (first.json.clone(), second.json.clone(), samples.clone());
-        async move {
-            if io.hello("tts", tts_caps()).await.is_none()
-                || io.reader.until("flush").await.is_none()
-            {
-                return;
+    guarded(async {
+        let samples: Vec<f32> = (0..480_000)
+            .map(|i| f32::from_bits(0x3f00_0000 ^ i))
+            .collect();
+        let event = Event::new(
+            TurnId(7),
+            0,
+            TtsOutput::Audio {
+                frame: AudioFrame::new(samples.clone(), 48_000),
+                covers_text_range: 0..5,
+            },
+        );
+        let done = Event::new(TurnId(7), 1, TtsOutput::Done);
+        let mut encoder = Encoder::new();
+        let first = encoder.encode(&event).unwrap();
+        let second = encoder.encode(&done).unwrap();
+        let peer = Peer::new(move |_, mut io: PeerIo| {
+            let (first, second, samples) =
+                (first.json.clone(), second.json.clone(), samples.clone());
+            async move {
+                if io.hello("tts", tts_caps()).await.is_none()
+                    || io.reader.until("flush").await.is_none()
+                {
+                    return;
+                }
+                io.writer.line(&first).await;
+                io.writer.samples(&samples).await;
+                io.writer.line(&second).await;
+                io.reader.until("end").await;
             }
-            io.writer.line(&first).await;
-            io.writer.samples(&samples).await;
-            io.writer.line(&second).await;
-            io.reader.until("end").await;
-        }
-    });
-    let tts = AdapterTts::start(peer, options()).await.unwrap();
-    let input = tts_input(vec![
-        TtsInput::Text {
-            delta: "hello".into(),
-        },
-        TtsInput::Flush,
-    ]);
-    let events: Vec<_> = tts.run(input, CancelToken::new()).collect().await;
-    assert_eq!(events, vec![Ok(event), Ok(done)]);
+        });
+        let tts = AdapterTts::start(peer, options()).await.unwrap();
+        let input = tts_input(vec![
+            TtsInput::Text {
+                delta: "hello".into(),
+            },
+            TtsInput::Flush,
+        ]);
+        let events: Vec<_> = tts.run(input, CancelToken::new()).collect().await;
+        assert_eq!(events, vec![Ok(event), Ok(done)]);
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn large_stt_frames_reach_the_child_bit_for_bit() {
+    guarded(async {
     let samples: Vec<f32> = (0..480_000).map(|i| i as f32 * 0.5 - 7.25).collect();
     let (seen_tx, seen_rx) = oneshot::channel();
     let seen_tx = Arc::new(Mutex::new(Some(seen_tx)));
@@ -287,49 +330,54 @@ async fn large_stt_frames_reach_the_child_bit_for_bit() {
         json!({"v": 1, "type": "audio", "audio": {"id": 0, "sample_rate": 24000, "samples": 480000}})
     );
     assert_eq!(received.unwrap(), samples);
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn tts_input_is_sent_as_text_flush_and_end() {
-    let (seen_tx, seen_rx) = oneshot::channel();
-    let seen_tx = Arc::new(Mutex::new(Some(seen_tx)));
-    let peer = Peer::new(move |n, mut io: PeerIo| {
-        let seen_tx = seen_tx.clone();
-        async move {
-            io.hello("tts", tts_caps()).await;
-            if n == 0 {
-                return;
-            }
-            let mut seen = Vec::new();
-            while let Some((message, _)) = io.reader.recv().await {
-                let end = message["type"] == "end";
-                seen.push(message);
-                if end {
-                    break;
+    guarded(async {
+        let (seen_tx, seen_rx) = oneshot::channel();
+        let seen_tx = Arc::new(Mutex::new(Some(seen_tx)));
+        let peer = Peer::new(move |n, mut io: PeerIo| {
+            let seen_tx = seen_tx.clone();
+            async move {
+                io.hello("tts", tts_caps()).await;
+                if n == 0 {
+                    return;
+                }
+                let mut seen = Vec::new();
+                while let Some((message, _)) = io.reader.recv().await {
+                    let end = message["type"] == "end";
+                    seen.push(message);
+                    if end {
+                        break;
+                    }
+                }
+                if let Some(tx) = seen_tx.lock().unwrap().take() {
+                    let _ = tx.send(seen);
                 }
             }
-            if let Some(tx) = seen_tx.lock().unwrap().take() {
-                let _ = tx.send(seen);
-            }
-        }
-    });
-    let tts = AdapterTts::start(peer, options()).await.unwrap();
-    let input = tts_input(vec![
-        TtsInput::Text {
-            delta: "a\"b".into(),
-        },
-        TtsInput::Flush,
-    ]);
-    let events: Vec<_> = tts.run(input, CancelToken::new()).collect().await;
-    assert!(events.is_empty(), "{events:?}");
-    assert_eq!(
-        seen_rx.await.unwrap(),
-        vec![
-            json!({"v": 1, "type": "text", "turn_id": 7, "seq": 0, "delta": "a\"b"}),
-            json!({"v": 1, "type": "flush", "turn_id": 7, "seq": 1}),
-            json!({"v": 1, "type": "end"}),
-        ]
-    );
+        });
+        let tts = AdapterTts::start(peer, options()).await.unwrap();
+        let input = tts_input(vec![
+            TtsInput::Text {
+                delta: "a\"b".into(),
+            },
+            TtsInput::Flush,
+        ]);
+        let events: Vec<_> = tts.run(input, CancelToken::new()).collect().await;
+        assert!(events.is_empty(), "{events:?}");
+        assert_eq!(
+            seen_rx.await.unwrap(),
+            vec![
+                json!({"v": 1, "type": "text", "turn_id": 7, "seq": 0, "delta": "a\"b"}),
+                json!({"v": 1, "type": "flush", "turn_id": 7, "seq": 1}),
+                json!({"v": 1, "type": "end"}),
+            ]
+        );
+    })
+    .await;
 }
 
 fn streaming_tts_peer(cancelled_at: oneshot::Sender<(Instant, serde_json::Value)>) -> Peer {
@@ -375,98 +423,107 @@ fn streaming_tts_peer(cancelled_at: oneshot::Sender<(Instant, serde_json::Value)
 
 #[tokio::test(start_paused = true)]
 async fn a_cancel_token_ends_the_audio_and_sends_cancel_within_100_ms() {
-    let (tx, rx) = oneshot::channel();
-    let tts = AdapterTts::start(streaming_tts_peer(tx), options())
-        .await
-        .unwrap();
-    let input = stream::iter(vec![Event::new(
-        TurnId(7),
-        0,
-        TtsInput::Text {
-            delta: "long".into(),
-        },
-    )])
-    .chain(stream::pending())
-    .boxed();
-    let cancel = CancelToken::new();
-    let mut events = tts.run(input, cancel.clone());
-    for _ in 0..3 {
-        assert!(matches!(
-            events.next().await,
-            Some(Ok(Event {
-                kind: TtsOutput::Audio { .. },
-                ..
-            }))
-        ));
-    }
-    let cancelled = Instant::now();
-    cancel.cancel();
-    assert!(events.next().await.is_none());
-    assert!(cancelled.elapsed() < Duration::from_millis(100));
-    let (received, message) = rx.await.unwrap();
-    assert!(received - cancelled < Duration::from_millis(100));
-    assert_eq!(message, json!({"v": 1, "type": "cancel", "turn_id": 7}));
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_cancel_message_goes_out_even_if_the_stream_is_not_polled() {
-    let (tx, rx) = oneshot::channel();
-    let tts = AdapterTts::start(streaming_tts_peer(tx), options())
-        .await
-        .unwrap();
-    let input = stream::iter(vec![Event::new(
-        TurnId(7),
-        0,
-        TtsInput::Text {
-            delta: "long".into(),
-        },
-    )])
-    .chain(stream::pending())
-    .boxed();
-    let cancel = CancelToken::new();
-    let mut events = tts.run(input, cancel.clone());
-    assert!(events.next().await.is_some());
-    let cancelled = Instant::now();
-    cancel.cancel();
-    let (received, _) = rx.await.unwrap();
-    assert!(received - cancelled < Duration::from_millis(100));
-    assert!(events.next().await.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_cancel_input_ends_the_audio_and_is_forwarded() {
-    let (tx, rx) = oneshot::channel();
-    let tts = AdapterTts::start(streaming_tts_peer(tx), options())
-        .await
-        .unwrap();
-    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
-    input_tx
-        .unbounded_send(Event::new(
+    guarded(async {
+        let (tx, rx) = oneshot::channel();
+        let tts = AdapterTts::start(streaming_tts_peer(tx), options())
+            .await
+            .unwrap();
+        let input = stream::iter(vec![Event::new(
             TurnId(7),
             0,
             TtsInput::Text {
                 delta: "long".into(),
             },
-        ))
-        .unwrap();
-    let mut events = tts.run(input_rx.boxed(), CancelToken::new());
-    assert!(events.next().await.is_some());
-    let cancelled = Instant::now();
-    input_tx
-        .unbounded_send(Event::new(
-            TurnId(7),
-            1,
-            TtsInput::Cancel { turn_id: TurnId(7) },
-        ))
-        .unwrap();
-    while let Some(event) = events.next().await {
-        assert!(event.is_ok());
+        )])
+        .chain(stream::pending())
+        .boxed();
+        let cancel = CancelToken::new();
+        let mut events = tts.run(input, cancel.clone());
+        for _ in 0..3 {
+            assert!(matches!(
+                events.next().await,
+                Some(Ok(Event {
+                    kind: TtsOutput::Audio { .. },
+                    ..
+                }))
+            ));
+        }
+        let cancelled = Instant::now();
+        cancel.cancel();
+        assert!(events.next().await.is_none());
         assert!(cancelled.elapsed() < Duration::from_millis(100));
-    }
-    assert!(cancelled.elapsed() < Duration::from_millis(100));
-    let (received, message) = rx.await.unwrap();
-    assert!(received - cancelled < Duration::from_millis(100));
-    assert_eq!(message, json!({"v": 1, "type": "cancel", "turn_id": 7}));
+        let (received, message) = rx.await.unwrap();
+        assert!(received - cancelled < Duration::from_millis(100));
+        assert_eq!(message, json!({"v": 1, "type": "cancel", "turn_id": 7}));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_cancel_message_goes_out_even_if_the_stream_is_not_polled() {
+    guarded(async {
+        let (tx, rx) = oneshot::channel();
+        let tts = AdapterTts::start(streaming_tts_peer(tx), options())
+            .await
+            .unwrap();
+        let input = stream::iter(vec![Event::new(
+            TurnId(7),
+            0,
+            TtsInput::Text {
+                delta: "long".into(),
+            },
+        )])
+        .chain(stream::pending())
+        .boxed();
+        let cancel = CancelToken::new();
+        let mut events = tts.run(input, cancel.clone());
+        assert!(events.next().await.is_some());
+        let cancelled = Instant::now();
+        cancel.cancel();
+        let (received, _) = rx.await.unwrap();
+        assert!(received - cancelled < Duration::from_millis(100));
+        assert!(events.next().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_input_ends_the_audio_and_is_forwarded() {
+    guarded(async {
+        let (tx, rx) = oneshot::channel();
+        let tts = AdapterTts::start(streaming_tts_peer(tx), options())
+            .await
+            .unwrap();
+        let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+        input_tx
+            .unbounded_send(Event::new(
+                TurnId(7),
+                0,
+                TtsInput::Text {
+                    delta: "long".into(),
+                },
+            ))
+            .unwrap();
+        let mut events = tts.run(input_rx.boxed(), CancelToken::new());
+        assert!(events.next().await.is_some());
+        let cancelled = Instant::now();
+        input_tx
+            .unbounded_send(Event::new(
+                TurnId(7),
+                1,
+                TtsInput::Cancel { turn_id: TurnId(7) },
+            ))
+            .unwrap();
+        while let Some(event) = events.next().await {
+            assert!(event.is_ok());
+            assert!(cancelled.elapsed() < Duration::from_millis(100));
+        }
+        assert!(cancelled.elapsed() < Duration::from_millis(100));
+        let (received, message) = rx.await.unwrap();
+        assert!(received - cancelled < Duration::from_millis(100));
+        assert_eq!(message, json!({"v": 1, "type": "cancel", "turn_id": 7}));
+    })
+    .await;
 }
 
 async fn stt_error_from(line: &'static str) -> String {
@@ -489,50 +546,71 @@ async fn stt_error_from(line: &'static str) -> String {
 
 #[tokio::test(start_paused = true)]
 async fn malformed_json_ends_the_run_with_an_error() {
-    let message = stt_error_from(r#"{"v":1,"stage":"#).await;
-    assert!(message.contains("malformed"), "{message}");
+    guarded(async {
+        let message = stt_error_from(r#"{"v":1,"stage":"#).await;
+        assert!(message.contains("malformed"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_unknown_wire_version_ends_the_run_with_an_error() {
-    let message = stt_error_from(
-        r#"{"v":2,"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"speech_started"}}"#,
-    )
+    guarded(async {
+        let message = stt_error_from(
+            r#"{"v":2,"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"speech_started"}}"#,
+        )
+        .await;
+        assert!(message.contains("version 2"), "{message}");
+    })
     .await;
-    assert!(message.contains("version 2"), "{message}");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_message_without_a_version_ends_the_run_with_an_error() {
-    let message =
-        stt_error_from(r#"{"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"speech_started"}}"#)
-            .await;
-    assert!(message.contains("version"), "{message}");
+    guarded(async {
+        let message = stt_error_from(
+            r#"{"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"speech_started"}}"#,
+        )
+        .await;
+        assert!(message.contains("version"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_unknown_event_kind_ends_the_run_with_an_error() {
-    let message =
-        stt_error_from(r#"{"v":1,"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"laugh"}}"#)
-            .await;
-    assert!(message.contains("laugh"), "{message}");
+    guarded(async {
+        let message =
+            stt_error_from(r#"{"v":1,"stage":"stt","turn_id":0,"seq":0,"kind":{"type":"laugh"}}"#)
+                .await;
+        assert!(message.contains("laugh"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_event_for_another_stage_ends_the_run_with_an_error() {
-    let message =
-        stt_error_from(r#"{"v":1,"stage":"tts","turn_id":0,"seq":0,"kind":{"type":"done"}}"#).await;
-    assert!(message.contains("stage"), "{message}");
+    guarded(async {
+        let message =
+            stt_error_from(r#"{"v":1,"stage":"tts","turn_id":0,"seq":0,"kind":{"type":"done"}}"#)
+                .await;
+        assert!(message.contains("stage"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_error_from_the_child_is_reported() {
-    let message = stt_error_from(r#"{"v":1,"type":"error","message":"model missing"}"#).await;
-    assert!(message.contains("model missing"), "{message}");
+    guarded(async {
+        let message = stt_error_from(r#"{"v":1,"type":"error","message":"model missing"}"#).await;
+        assert!(message.contains("model missing"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_audio_frame_with_the_wrong_id_ends_the_run_with_an_error() {
+    guarded(async {
     let peer = Peer::new(|n, mut io: PeerIo| async move {
         io.hello("tts", tts_caps()).await;
         if n == 0 {
@@ -552,38 +630,46 @@ async fn an_audio_frame_with_the_wrong_id_ends_the_run_with_an_error() {
     assert_eq!(events.len(), 1, "{events:?}");
     let message = backend_message(events.into_iter().next().unwrap());
     assert!(message.contains("audio id"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn output_closed_before_the_input_ends_is_an_error() {
-    let peer = Peer::new(|n, mut io: PeerIo| async move {
-        io.hello("stt", stt_caps()).await;
-        if n == 0 {
-            return;
-        }
-        io.writer.close().await;
-        io.reader.until("end").await;
-    });
-    let stt = AdapterStt::start(peer, options()).await.unwrap();
-    let events: Vec<_> = stt
-        .run(stream::pending().boxed(), CancelToken::new())
-        .collect()
-        .await;
-    assert_eq!(events.len(), 1, "{events:?}");
-    let message = backend_message(events.into_iter().next().unwrap());
-    assert!(message.contains("closed its output"), "{message}");
+    guarded(async {
+        let peer = Peer::new(|n, mut io: PeerIo| async move {
+            io.hello("stt", stt_caps()).await;
+            if n == 0 {
+                return;
+            }
+            io.writer.close().await;
+            io.reader.until("end").await;
+        });
+        let stt = AdapterStt::start(peer, options()).await.unwrap();
+        let events: Vec<_> = stt
+            .run(stream::pending().boxed(), CancelToken::new())
+            .collect()
+            .await;
+        assert_eq!(events.len(), 1, "{events:?}");
+        let message = backend_message(events.into_iter().next().unwrap());
+        assert!(message.contains("closed its output"), "{message}");
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_hello_for_the_wrong_role_is_refused() {
-    let peer = Peer::new(|_, mut io: PeerIo| async move {
-        io.reader.recv().await;
-        io.writer
-            .send(json!({"v": 1, "type": "hello", "role": "tts", "capabilities": {}}))
-            .await;
-    });
-    let message = backend_message(AdapterStt::start(peer, options()).await.map(|_| ()));
-    assert!(message.contains("role"), "{message}");
+    guarded(async {
+        let peer = Peer::new(|_, mut io: PeerIo| async move {
+            io.reader.recv().await;
+            io.writer
+                .send(json!({"v": 1, "type": "hello", "role": "tts", "capabilities": {}}))
+                .await;
+        });
+        let message = backend_message(AdapterStt::start(peer, options()).await.map(|_| ()));
+        assert!(message.contains("role"), "{message}");
+    })
+    .await;
 }
 
 #[test]
@@ -596,4 +682,41 @@ fn options_default_and_setters() {
         .exit_grace(Duration::from_millis(4));
     assert_eq!(options.reply_timeout, Duration::from_millis(3));
     assert_eq!(options.exit_grace, Duration::from_millis(4));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_during_a_blocked_write_closes_the_input_without_waiting_for_the_write() {
+    guarded(async {
+        let (seen_tx, seen_rx) = oneshot::channel();
+        let seen_tx = Arc::new(Mutex::new(Some(seen_tx)));
+        let peer = Peer::new(move |n, mut io: PeerIo| {
+            let seen_tx = seen_tx.clone();
+            async move {
+                io.hello("stt", stt_caps()).await;
+                if n == 0 {
+                    return;
+                }
+                sleep(Duration::from_millis(40)).await;
+                let received = io.reader.recv().await.map(|(message, _)| message);
+                if let Some(tx) = seen_tx.lock().unwrap().take() {
+                    let _ = tx.send(received);
+                }
+            }
+        });
+        let stt = AdapterStt::start(peer, options()).await.unwrap();
+        let frame = AudioFrame::new(vec![0.5; 480_000], 16000);
+        let input = stream::iter(vec![frame]).chain(stream::pending()).boxed();
+        let cancel = CancelToken::new();
+        let events = stt.run(input, cancel.clone());
+        let run = tokio::spawn(events.collect::<Vec<_>>());
+        sleep(Duration::from_millis(20)).await;
+        cancel.cancel();
+        assert_eq!(
+            seen_rx.await.unwrap(),
+            None,
+            "the frame must be cut off, not finished behind the cancel"
+        );
+        assert!(run.await.unwrap().is_empty());
+    })
+    .await;
 }
