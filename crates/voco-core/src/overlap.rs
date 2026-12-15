@@ -167,7 +167,7 @@ impl OverlapTracker {
             }
             OverlapInput::SpeechStopped => {
                 if let Some(start) = self.segment_start_ms.take() {
-                    self.voiced_ms += self.now_ms - start;
+                    self.voiced_ms = self.voiced_ms.saturating_add(self.now_ms - start);
                     self.stopped_at_ms = Some(self.now_ms);
                 }
             }
@@ -179,6 +179,6 @@ impl OverlapTracker {
     pub(crate) fn classify(&self, classifier: &OverlapClassifier) -> Option<OverlapClass> {
         let speaking = self.segment_start_ms.map_or(0, |start| self.now_ms - start);
         let silence = self.stopped_at_ms.map(|stopped| self.now_ms - stopped);
-        classifier.classify(&self.text, self.voiced_ms + speaking, silence)
+        classifier.classify(&self.text, self.voiced_ms.saturating_add(speaking), silence)
     }
 }
