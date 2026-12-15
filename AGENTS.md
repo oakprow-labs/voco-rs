@@ -1,0 +1,74 @@
+# Agent instructions
+
+voco-rs is a full-duplex voice pipeline for AI, written in Rust: streaming
+speech-to-text, a language-model "middle", and streaming text-to-speech, with
+barge-in and turn handling. These rules apply to every contributor, human or
+coding agent.
+
+## Read first
+
+1. [docs/spec.md](docs/spec.md): the design, component choices and milestones.
+2. [docs/plan.md](docs/plan.md): the milestone checklist.
+3. [docs/STATUS.md](docs/STATUS.md): where the project stands.
+4. The `docs/api-m*.md` notes: names and shapes already chosen.
+
+## Working
+
+- One milestone per pull request, and keep pull requests small enough to
+  review properly. If a milestone grows, split it.
+- Tick the milestone's box in `docs/plan.md` in the PR that finishes it.
+- If the spec is ambiguous or contradicts itself, say so rather than guess.
+- Never commit secrets or tokens.
+
+## Tests
+
+- Write the failing tests first. Behavioural tests go in the crate's `tests/`
+  directory and use the public API; inline test modules only for internals the
+  public API cannot reach.
+- Test the boundary: exactly at a threshold, just under and just over, and say
+  whether the comparison is `<` or `<=`.
+- Fix the code when a test fails. Changing a test to match the code needs a
+  reason, logged in [docs/test-changes.md](docs/test-changes.md).
+
+## Checks that must pass
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo deny check licenses bans sources
+```
+
+## Code
+
+- Library code returns `Result`. No `unwrap`, `expect` or `panic!` outside
+  tests, and no `unsafe` without a safety comment and a reason.
+- New public enums and structs that may grow are `#[non_exhaustive]`; option
+  structs have `Default` plus setters, so adding a field breaks nobody.
+- Keep dependencies few. Ten lines of our own code beat a crate for anything
+  small.
+- Clean, readable code; comments only where the code cannot say it.
+
+## Licences
+
+Everything we depend on must allow commercial use with no royalty and must not
+force source availability or share-alike on voco-rs. This holds for code, model
+weights and training data alike.
+
+- Allowed: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, CC0; CC BY
+  for data and model weights (attribution goes in `NOTICE`).
+- Not allowed: GPL, LGPL, AGPL, MPL, non-commercial (NC), share-alike (SA) and
+  custom field-of-use terms.
+- Check the licence before adding anything, and record the licence and its URL.
+- Do not copy code or prose from another project whose licence does not allow
+  it. Reading other projects' design rationale is fine; restate it in your own
+  words with attribution.
+
+## Decisions
+
+Record each non-obvious choice, rejected approach or dead end in
+`docs/decisions/PR-<number>.md`: what was chosen, what was rejected and why,
+with links to the sources. See [docs/decisions/README.md](docs/decisions/README.md).
+Add a `Revisit:` line when the choice could reasonably go the other way. A
+known limit that no milestone covers goes in
+[docs/enhancements.md](docs/enhancements.md).
