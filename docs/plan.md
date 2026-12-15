@@ -18,6 +18,7 @@ in it; the notes are listed in [README.md](README.md).
 - [ ] **M3b. Bindings.**
 - [ ] **M4. VAD.** `Vad` trait, earshot backend and silence endpointer merged in #6. Open: earshot's training data is undocumented, and a replacement is under evaluation (see [api-m4.md](api-m4.md)).
 - [ ] **M4a. Test data.**
+- [ ] **M4b. Real-data test clips.** Fill the bundled manifest of `voco-testdata` with a few dozen pinned real clips: our own small HTTPS download client on the hyper and rustls crates M5 already uses (not `hf-hub`), a chosen clip source, a reading of AMI's consent documents, and the two tests in `crates/voco-testdata/tests/bundled_real_data.rs` passing with `VOCO_REAL_DATA=1`. Split out of M4a (GP, 2026-12-15); spec section 8 has no row for it yet.
 - [x] **M5. Anthropic and OpenAI-compatible Mid crates.** merged in #9.
 - [ ] **M5a. Agent integrations.**
 - [ ] **M6. First STT backend.**
