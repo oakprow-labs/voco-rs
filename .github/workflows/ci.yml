@@ -101,6 +101,18 @@ jobs:
       - run: cargo clippy -p voco-audio --all-targets --features cpal -- -D warnings
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
+  c-abi:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sh crates/voco-capi/tests/c/run.sh
+
   deny:
     name: ${{ github.event_name == 'push' && 'push deny' || 'deny' }}
     needs: gate

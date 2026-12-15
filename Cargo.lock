@@ -1336,6 +1336,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-capi"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "voco-core",
+ "voco-wire",
+]
+
+[[package]]
 name = "voco-core"
 version = "0.1.0"
 dependencies = [
@@ -1386,8 +1395,14 @@ dependencies = [
 name = "voco-testdata"
 version = "0.1.0"
 dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rustls",
  "serde",
  "sha2",
+ "tokio",
  "toml",
 ]
 
@@ -1396,6 +1411,15 @@ name = "voco-vad"
 version = "0.1.0"
 dependencies = [
  "earshot",
+ "voco-testdata",
+]
+
+[[package]]
+name = "voco-wire"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "voco-core",
 ]
 
 [[package]]

@@ -2,6 +2,8 @@ mod audio;
 mod cache;
 mod error;
 mod hash;
+#[cfg(feature = "fetch")]
+mod http;
 mod license;
 mod manifest;
 mod store;
@@ -11,6 +13,8 @@ pub use audio::{Audio, read_wav, write_wav};
 pub use cache::Cache;
 pub use error::Error;
 pub use hash::sha256_hex;
+#[cfg(feature = "fetch")]
+pub use http::HttpFetcher;
 pub use license::LicenseAllowList;
 pub use manifest::{Clip, Dataset, Manifest, Segment, SegmentLabel};
 pub use store::{CacheOutcome, FetchEntry, FetchReport, Fetcher, LoadedClip, NoFetcher, Store};
