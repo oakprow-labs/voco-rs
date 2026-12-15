@@ -1,0 +1,23 @@
+[package]
+name = "voco-capi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+voco-core = { path = "../voco-core" }
+voco-wire = { path = "../voco-wire" }
+futures = "0.3.34"
