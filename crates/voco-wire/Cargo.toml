@@ -9,5 +9,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-voco-core = { path = "../voco-core" }
+voco-core = { version = "0.1.0", path = "../voco-core" }
 futures = "0.3.34"
