@@ -73,6 +73,17 @@ pub struct SpeculationStats {
     pub saved: Duration,
 }
 
+impl SpeculationStats {
+    pub(crate) fn add(&mut self, other: SpeculationStats) {
+        self.started += other.started;
+        self.retries += other.retries;
+        self.hits += other.hits;
+        self.discards += other.discards;
+        self.wasted_tokens += other.wasted_tokens;
+        self.saved += other.saved;
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SpeculationAction {

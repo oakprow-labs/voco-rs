@@ -4,11 +4,14 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream;
 
+use crate::duplex::{Conversation, ConversationStep};
 use crate::fakes::ScriptedStt;
-use crate::latency::{LatencyReport, LatencyTracer, ManualClock, Mark, TurnTrace};
+use crate::latency::{Clock, LatencyReport, LatencyTracer, ManualClock, Mark, TurnTrace};
+use crate::speculation::{SpeculationConfig, SpeculationStats};
+use crate::turns::TurnAction;
 use crate::types::{
-    CancelToken, Error, Event, Mid, MidInput, MidOutput, Stt, SttEvent, TextKind, Tts, TtsInput,
-    TtsOutput, TurnId,
+    CancelTarget, CancelToken, Error, Event, Mid, MidInput, MidOutput, SpecId, Stt, SttEvent,
+    TextKind, Tts, TtsInput, TtsOutput, TurnId,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,12 +60,26 @@ impl BenchTurn {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct BenchmarkOptions {
+    pub speculation: Option<SpeculationConfig>,
+}
+
+impl BenchmarkOptions {
+    pub fn speculation(mut self, config: SpeculationConfig) -> Self {
+        self.speculation = Some(config);
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BenchmarkRun {
     pub traces: Vec<TurnTrace>,
     pub report: LatencyReport,
     pub agent_text: Vec<String>,
+    pub speculation: Option<SpeculationStats>,
 }
 
 struct Turn<'a> {
@@ -89,6 +106,16 @@ pub async fn run_benchmark(
     tts: &dyn Tts,
     clock: &ManualClock,
 ) -> Result<BenchmarkRun, Error> {
+    run_benchmark_with(turns, mid, tts, clock, &BenchmarkOptions::default()).await
+}
+
+pub async fn run_benchmark_with(
+    turns: &[BenchTurn],
+    mid: &dyn Mid,
+    tts: &dyn Tts,
+    clock: &ManualClock,
+    options: &BenchmarkOptions,
+) -> Result<BenchmarkRun, Error> {
     let caps = mid.capabilities();
     if !(caps.takes_text && caps.emits_text) || caps.takes_audio || caps.emits_audio {
         return Err(Error::Unsupported(
@@ -100,10 +127,18 @@ pub async fn run_benchmark(
             traces: Vec::new(),
             report: LatencyReport::from_traces(std::iter::empty()),
             agent_text: Vec::new(),
+            speculation: options
+                .speculation
+                .as_ref()
+                .map(|_| SpeculationStats::default()),
         });
     };
     let mut tracer = LatencyTracer::new(clock.clone(), capacity);
     let mut agent_text = Vec::with_capacity(turns.len());
+    let mut stats = options
+        .speculation
+        .as_ref()
+        .map(|_| SpeculationStats::default());
     for (bench_turn, id) in turns.iter().zip(0..) {
         let mut turn = Turn {
             id: TurnId(id),
@@ -111,13 +146,23 @@ pub async fn run_benchmark(
             clock,
             tracer: &mut tracer,
         };
-        agent_text.push(replay(&mut turn, &bench_turn.script, mid, tts).await?);
+        let text = match (&options.speculation, stats.as_mut()) {
+            (Some(config), Some(stats)) => {
+                let (text, turn_stats) =
+                    replay_speculative(&mut turn, &bench_turn.script, mid, tts, config).await?;
+                stats.add(turn_stats);
+                text
+            }
+            _ => replay(&mut turn, &bench_turn.script, mid, tts).await?,
+        };
+        agent_text.push(text);
     }
     let traces: Vec<TurnTrace> = tracer.turns().copied().collect();
     Ok(BenchmarkRun {
         report: LatencyReport::from_traces(&traces),
         traces,
         agent_text,
+        speculation: stats,
     })
 }
 
@@ -204,4 +249,179 @@ async fn replay(
         }
     }
     Ok(text)
+}
+
+struct Speculation {
+    id: SpecId,
+    started_at: Duration,
+}
+
+struct SpeculativeTurn<'a, 'b> {
+    turn: &'a mut Turn<'b>,
+    conversation: Conversation,
+    marks: Vec<(Duration, Mark)>,
+    live: Option<Speculation>,
+}
+
+impl SpeculativeTurn<'_, '_> {
+    async fn apply(
+        &mut self,
+        at: Duration,
+        step: ConversationStep,
+        mid: &dyn Mid,
+    ) -> Result<(), Error> {
+        for action in &step.actions {
+            if let TurnAction::Cancel(CancelTarget::Spec(id)) = action
+                && self.live.as_ref().is_some_and(|live| live.id == *id)
+            {
+                self.live = None;
+            }
+        }
+        let Some((id, input)) = step.speculation else {
+            return Ok(());
+        };
+        if !self
+            .marks
+            .iter()
+            .any(|(_, mark)| *mark == Mark::SpeculationStart)
+        {
+            self.marks.push((at, Mark::SpeculationStart));
+        }
+        let request = Event::new(self.turn.id, 0, input);
+        let mut output = mid.run(stream::iter([request]).boxed(), CancelToken::new());
+        while let Some(event) = output.next().await {
+            self.conversation.speculation_output(id, &event?.kind)?;
+        }
+        self.live = Some(Speculation { id, started_at: at });
+        Ok(())
+    }
+
+    fn record(self) -> Result<(), Error> {
+        let mut marks = self.marks;
+        marks.sort_by_key(|(at, _)| *at);
+        for (at, mark) in marks {
+            self.turn.clock.set(at.max(self.turn.clock.now()));
+            self.turn.mark(mark)?;
+        }
+        Ok(())
+    }
+}
+
+async fn replay_speculative(
+    turn: &mut Turn<'_>,
+    script: &[SttEvent],
+    mid: &dyn Mid,
+    tts: &dyn Tts,
+    config: &SpeculationConfig,
+) -> Result<(String, SpeculationStats), Error> {
+    turn.tracer.begin(turn.id)?;
+    let start = turn.clock.now();
+    let delays = turn.delays;
+    let id = turn.id;
+    let mut replay = SpeculativeTurn {
+        turn,
+        conversation: Conversation::new().with_speculation(config.clone(), &mid.capabilities()),
+        marks: Vec::new(),
+        live: None,
+    };
+    let stt = ScriptedStt::new(id, script.to_vec());
+    let mut heard = stt.run(stream::empty().boxed(), CancelToken::new());
+    let mut stopped = false;
+    let mut finals = Vec::new();
+    while let Some(event) = heard.next().await {
+        let event = event?.kind;
+        match &event {
+            SttEvent::SpeechStopped => stopped = true,
+            SttEvent::Final { text, .. } => finals.push(text.clone()),
+            _ => {}
+        }
+        let step = replay.conversation.stt_event(start, &event)?;
+        replay.apply(start, step, mid).await?;
+    }
+    if !stopped {
+        let stats = replay.conversation.speculation_stats();
+        return Ok((String::new(), stats));
+    }
+    replay.marks.push((start, Mark::SpeechEnd));
+    if config.min_silence <= delays.endpointing {
+        let at = start + config.min_silence;
+        let step = replay.conversation.tick(at)?;
+        replay.apply(at, step, mid).await?;
+    }
+    let endpoint = start + delays.endpointing;
+    replay.marks.push((endpoint, Mark::EndpointDecision));
+    if finals.is_empty() {
+        let stats = replay.conversation.speculation_stats();
+        replay.record()?;
+        return Ok((String::new(), stats));
+    }
+    let final_at = endpoint + delays.stt_final;
+    replay.marks.push((final_at, Mark::SttFinal));
+    let step = replay
+        .conversation
+        .end_of_turn(final_at, &finals.join(" "))?;
+
+    let (requested_at, tts_input) = match (step.promoted, replay.live.as_ref()) {
+        (Some(_), Some(live)) => (live.started_at, step.tts_input),
+        _ => {
+            let input = step
+                .mid_input
+                .into_iter()
+                .zip(0..)
+                .map(move |(kind, seq)| Event::new(id, seq, kind));
+            let mut answer = mid.run(stream::iter(input).boxed(), CancelToken::new());
+            let mut tts_input = Vec::new();
+            while let Some(event) = answer.next().await {
+                match event?.kind {
+                    MidOutput::TextDelta { text } => tts_input.push(TtsInput::Text { delta: text }),
+                    MidOutput::Done { .. } => tts_input.push(TtsInput::Flush),
+                    MidOutput::Error { message } => return Err(Error::Backend(message)),
+                    _ => {}
+                }
+            }
+            (final_at, tts_input)
+        }
+    };
+    let stats = replay.conversation.speculation_stats();
+    replay.marks.push((requested_at, Mark::MidRequest));
+    let text: String = tts_input
+        .iter()
+        .filter_map(|input| match input {
+            TtsInput::Text { delta } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    if text.is_empty() {
+        replay.record()?;
+        return Ok((text, stats));
+    }
+    let first_token = requested_at + delays.mid_first_token;
+    let tts_request = first_token.max(final_at);
+    replay.marks.push((first_token, Mark::FirstMidToken));
+    replay.marks.push((tts_request, Mark::TtsRequest));
+    let tts_input = [
+        TtsInput::Text {
+            delta: text.clone(),
+        },
+        TtsInput::Flush,
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(move |(kind, seq)| Event::new(id, seq, kind));
+    let mut speech = tts.run(stream::iter(tts_input).boxed(), CancelToken::new());
+    let mut spoken = false;
+    while let Some(event) = speech.next().await {
+        if let TtsOutput::Audio { .. } = event?.kind {
+            spoken = true;
+        }
+    }
+    if spoken {
+        let audio = tts_request + delays.tts_first_audio;
+        replay.marks.push((audio, Mark::FirstTtsAudio));
+        replay
+            .marks
+            .push((audio + delays.output, Mark::FirstSpeakerSample));
+    }
+    replay.record()?;
+    Ok((text, stats))
 }
