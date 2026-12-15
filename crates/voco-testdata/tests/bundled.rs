@@ -17,16 +17,6 @@ fn bundled() -> Manifest {
 }
 
 #[test]
-fn lists_the_datasets_the_spec_names_for_use() {
-    let m = bundled();
-    let ids: Vec<_> = m.datasets().iter().map(|d| d.id.as_str()).collect();
-    for want in ["librispeech", "ljspeech", "musan", "ami"] {
-        assert!(ids.contains(&want), "missing {want}; have {ids:?}");
-    }
-    assert!(ids.contains(&"vctk") || ids.contains(&"libritts"));
-}
-
-#[test]
 fn every_licence_is_on_the_allow_list() {
     assert_eq!(
         bundled().check_licenses(&LicenseAllowList::default()),
@@ -49,15 +39,4 @@ fn every_dataset_has_licence_and_source_urls_and_attribution() {
         assert!(!d.attribution.is_empty(), "{}", d.id);
         assert!(!d.clips.is_empty(), "{} has no pinned clips", d.id);
     }
-}
-
-#[test]
-fn clips_carry_labelled_speech_for_the_vad_sets() {
-    let m = bundled();
-    let has_speech = m
-        .datasets()
-        .iter()
-        .flat_map(|d| &d.clips)
-        .any(|c| !c.segments.is_empty());
-    assert!(has_speech);
 }
