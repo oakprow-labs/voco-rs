@@ -1,4 +1,6 @@
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::stream::BoxStream;
 
@@ -52,42 +54,52 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    pub fn takes_text(self, _value: bool) -> Self {
+    pub fn takes_text(mut self, value: bool) -> Self {
+        self.takes_text = value;
         self
     }
-    pub fn takes_audio(self, _value: bool) -> Self {
+    pub fn takes_audio(mut self, value: bool) -> Self {
+        self.takes_audio = value;
         self
     }
-    pub fn emits_text(self, _value: bool) -> Self {
+    pub fn emits_text(mut self, value: bool) -> Self {
+        self.emits_text = value;
         self
     }
-    pub fn emits_audio(self, _value: bool) -> Self {
+    pub fn emits_audio(mut self, value: bool) -> Self {
+        self.emits_audio = value;
         self
     }
-    pub fn can_speculate(self, _value: bool) -> Self {
+    pub fn can_speculate(mut self, value: bool) -> Self {
+        self.can_speculate = value;
         self
     }
-    pub fn native_turn_taking(self, _value: bool) -> Self {
+    pub fn native_turn_taking(mut self, value: bool) -> Self {
+        self.native_turn_taking = value;
         self
     }
-    pub fn sample_rates(self, _value: Vec<u32>) -> Self {
+    pub fn sample_rates(mut self, value: Vec<u32>) -> Self {
+        self.sample_rates = value;
         self
     }
-    pub fn needs_gpu(self, _value: bool) -> Self {
+    pub fn needs_gpu(mut self, value: bool) -> Self {
+        self.needs_gpu = value;
         self
     }
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct CancelToken;
+pub struct CancelToken(Arc<AtomicBool>);
 
 impl CancelToken {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
-    pub fn cancel(&self) {}
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
     pub fn is_cancelled(&self) -> bool {
-        false
+        self.0.load(Ordering::Acquire)
     }
 }
 
