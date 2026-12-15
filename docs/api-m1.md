@@ -38,6 +38,7 @@ Status: M1, test-author draft. Spec sections 3.7, 7 and 8 name the roles, the ev
 - `EchoMid` answers a `Final` text with `TextDelta("echo: " + text)` then `Done`; it ignores `Partial` text (speculation is M8b).
 - `LoopbackAudioMid` returns each `UserAudio` frame as an `AudioFrame`, then `Done` when the input ends.
 - `ScriptedTts` returns one `Audio` frame per `Text` delta (16 samples per byte, 16000 Hz), its `covers_text_range` the bytes of that delta in the running text, `Done` on `Flush`, and nothing after `Cancel`.
+- `ScriptedTts` numbers its `seq` per output event (0, 1, 2 ...), not per input event.
 
 ## Dependencies
 
