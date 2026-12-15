@@ -384,6 +384,15 @@ fn percent_encode(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::convert::Infallible;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use hyper::body::{Body, Frame};
+    use tokio::time::Sleep;
+
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -426,6 +435,125 @@ mod tests {
             retry_after_wait("99999999999999999999999999", SECOND),
             Some(SECOND)
         );
+    }
+
+    struct Timed {
+        frames: VecDeque<(Duration, Bytes)>,
+        sleep: Option<Pin<Box<Sleep>>>,
+    }
+
+    impl Body for Timed {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            let this = &mut *self;
+            let Some((gap, _)) = this.frames.front() else {
+                return Poll::Ready(None);
+            };
+            let gap = *gap;
+            let sleep = this
+                .sleep
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep(gap)));
+            if sleep.as_mut().poll(cx).is_pending() {
+                return Poll::Pending;
+            }
+            this.sleep = None;
+            Poll::Ready(this.frames.pop_front().map(|(_, b)| Ok(Frame::data(b))))
+        }
+    }
+
+    const IDLE: Duration = Duration::from_secs(2);
+    const MS: Duration = Duration::from_millis(1);
+
+    fn read_paced(gaps: &[Duration]) -> (Result<Vec<u8>, Failure>, Duration) {
+        let body = Timed {
+            frames: gaps
+                .iter()
+                .map(|g| (*g, Bytes::from_static(b"x")))
+                .collect(),
+            sleep: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let started = tokio::time::Instant::now();
+            let got = read_frames(body, u64::MAX, IDLE).await;
+            (got, started.elapsed())
+        })
+    }
+
+    fn read_ok(got: Result<Vec<u8>, Failure>) -> Vec<u8> {
+        match got {
+            Ok(bytes) => bytes,
+            Err(failure) => panic!("{:?}", failure.error),
+        }
+    }
+
+    fn assert_stalled(got: Result<Vec<u8>, Failure>) {
+        match got {
+            Ok(bytes) => panic!("read {} bytes, expected a stall", bytes.len()),
+            Err(failure) => {
+                assert!(failure.transient);
+                assert!(
+                    matches!(&failure.error, Error::Fetch(m) if m.contains("stalled")),
+                    "{:?}",
+                    failure.error
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_just_under_the_idle_limit_is_kept() {
+        let (got, took) = read_paced(&[IDLE - MS, IDLE - MS, IDLE - MS]);
+        assert_eq!(read_ok(got), b"xxx");
+        assert_eq!(took, (IDLE - MS) * 3);
+    }
+
+    #[test]
+    fn a_gap_exactly_at_the_idle_limit_is_a_stall() {
+        assert_stalled(read_paced(&[IDLE]).0);
+        assert_stalled(read_paced(&[IDLE - MS, IDLE]).0);
+    }
+
+    #[test]
+    fn a_gap_just_over_the_idle_limit_fails_at_the_limit() {
+        let (got, took) = read_paced(&[IDLE + MS]);
+        assert_stalled(got);
+        assert_eq!(took, IDLE);
+        let (got, took) = read_paced(&[MS, IDLE + MS]);
+        assert_stalled(got);
+        assert_eq!(took, MS + IDLE);
+    }
+
+    #[test]
+    fn a_slow_steady_body_far_longer_than_the_idle_limit_is_read() {
+        let gaps = vec![IDLE - MS; 100];
+        let (got, took) = read_paced(&gaps);
+        assert_eq!(read_ok(got).len(), 100);
+        assert_eq!(took, (IDLE - MS) * 100);
+    }
+
+    #[test]
+    fn an_empty_body_is_read_at_once() {
+        let (got, took) = read_paced(&[]);
+        assert!(read_ok(got).is_empty());
+        assert_eq!(took, Duration::ZERO);
+    }
+
+    #[test]
+    fn the_default_idle_timeout_is_fifteen_seconds_below_the_attempt_timeout() {
+        let fetcher = HttpFetcher::default();
+        assert_eq!(fetcher.idle_timeout, Duration::from_secs(15));
+        assert!(fetcher.idle_timeout < fetcher.timeout);
+        assert_eq!(HttpFetcher::new().with_idle_timeout(MS).idle_timeout, MS);
     }
 
     #[test]

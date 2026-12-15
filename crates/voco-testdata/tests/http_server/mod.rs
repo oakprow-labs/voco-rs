@@ -27,6 +27,10 @@ pub enum Reply {
     Raw(Vec<u8>),
     Chunked(Vec<u8>),
     Hang,
+    Paced {
+        length: usize,
+        pieces: Vec<(Duration, Vec<u8>)>,
+    },
 }
 
 pub struct Server {
@@ -137,6 +141,25 @@ fn write_reply(stream: &mut TcpStream, reply: Reply) -> std::io::Result<()> {
         }
         Reply::Hang => {
             std::thread::sleep(Duration::from_secs(10));
+            Ok(())
+        }
+        Reply::Paced { length, pieces } => {
+            stream.set_nodelay(true)?;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            )?;
+            stream.flush()?;
+            let mut sent = 0;
+            for (gap, piece) in pieces {
+                std::thread::sleep(gap);
+                stream.write_all(&piece)?;
+                stream.flush()?;
+                sent += piece.len();
+            }
+            if sent < length {
+                std::thread::sleep(Duration::from_secs(10));
+            }
             Ok(())
         }
     }
