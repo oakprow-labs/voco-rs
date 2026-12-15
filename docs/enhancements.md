@@ -463,5 +463,4 @@ flush. TTS input is text, so this takes far longer than with audio.
   read text to find a cancel. This changes how `Tts::run` takes a cancel, so
   it touches the core trait.
 
-**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; review of the TTS
-read-ahead.
+**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; review of PR #41.
