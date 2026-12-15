@@ -18,6 +18,7 @@ use voco_mcp::{McpServer, ServeError};
 const LIMIT: Duration = Duration::from_secs(20);
 const PROMPT: Duration = Duration::from_secs(2);
 const LONG_WAIT: u64 = 10_000;
+const PAUSED_LIMIT: Duration = Duration::from_secs(31);
 
 struct GatedMid {
     output: Mutex<Option<UnboundedReceiver<Event<MidOutput>>>>,
@@ -423,4 +424,57 @@ async fn a_client_reads_a_whole_turn_with_waits_instead_of_polling() {
     })
     .await
     .unwrap();
+}
+
+async fn pending_until_then_returns(
+    wait_ms: u64,
+    returns_at: Duration,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut run, _mid) = gated().await?;
+    let client = &mut run.client;
+    let session = responding_session(client).await;
+
+    let started = tokio::time::Instant::now();
+    let id = client
+        .begin_call(
+            "stream_events",
+            json!({"session_id": session, "cursor": 0, "wait_ms": wait_ms}),
+        )
+        .await;
+    let just_before = returns_at - Duration::from_millis(1);
+    assert!(
+        client.reply_within(id, just_before).await.is_none(),
+        "wait_ms {wait_ms} returned before {just_before:?}"
+    );
+    let reply = client.reply_within(id, PAUSED_LIMIT).await.ok_or(format!(
+        "wait_ms {wait_ms} still pending after {PAUSED_LIMIT:?}"
+    ))?;
+    assert_eq!(started.elapsed(), returns_at, "wait_ms {wait_ms}");
+    assert!(!reply.is_error, "{}", reply.content);
+    assert_eq!(
+        reply.content,
+        json!({"events": [], "next_cursor": 0, "state": "responding"})
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_is_pending_one_millisecond_before_wait_ms_and_returns_exactly_at_it() {
+    pending_until_then_returns(300, Duration::from_millis(300))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_of_u64_max_returns_exactly_at_the_30_s_cap() {
+    pending_until_then_returns(u64::MAX, Duration::from_secs(30))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_one_millisecond_over_the_cap_returns_exactly_at_the_30_s_cap() {
+    pending_until_then_returns(30_001, Duration::from_secs(30))
+        .await
+        .unwrap();
 }

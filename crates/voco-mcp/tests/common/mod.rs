@@ -84,16 +84,24 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Client<R, W> {
         .unwrap();
         found
             .into_iter()
-            .map(|message| {
-                let message = message.unwrap();
-                let result = &message["result"];
-                assert!(result.is_object(), "no result: {result}");
-                ToolReply {
-                    is_error: result["isError"] == json!(true),
-                    content: result["structuredContent"].clone(),
-                }
-            })
+            .map(|message| tool_reply(&message.unwrap()))
             .collect()
+    }
+
+    pub async fn reply_within(&mut self, id: u64, limit: Duration) -> Option<ToolReply> {
+        tokio::time::timeout(limit, async {
+            loop {
+                let mut line = String::new();
+                let read = self.reader.read_line(&mut line).await.unwrap();
+                assert!(read > 0, "server closed the stream before answering");
+                let message: Value = serde_json::from_str(&line).unwrap();
+                if message["id"] == json!(id) {
+                    return tool_reply(&message);
+                }
+            }
+        })
+        .await
+        .ok()
     }
 
     pub async fn initialize(&mut self) -> Value {
@@ -190,6 +198,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Client<R, W> {
 pub struct ToolReply {
     pub is_error: bool,
     pub content: Value,
+}
+
+fn tool_reply(message: &Value) -> ToolReply {
+    let result = &message["result"];
+    assert!(result.is_object(), "no result: {result}");
+    ToolReply {
+        is_error: result["isError"] == json!(true),
+        content: result["structuredContent"].clone(),
+    }
 }
 
 pub type TestClient = Client<ReadHalf<DuplexStream>, WriteHalf<DuplexStream>>;
