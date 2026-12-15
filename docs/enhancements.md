@@ -180,19 +180,6 @@ manual command only.
 
 **Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
 
-### Stalled downloads
-
-**Limit.** A transfer that stalls is cut only by `HttpFetcher`'s per-attempt
-timeout (60 s by default), however long the body has already been flowing.
-
-**When it matters.** If a host stalls often in the middle of a large clip.
-
-**Options.** An idle timeout that resets on every received frame
-(recommended); a lower per-attempt timeout.
-
-**Source.** M4b part 1 (#26); narrowed when the Retry-After follow-up took up
-the other half.
-
 ### Retry-After as an HTTP date
 
 **Limit.** `HttpFetcher` honours `Retry-After` on a 429 or 503 only in its
@@ -205,6 +192,22 @@ measure the wait against the system clock (recommended); add a date crate
 such as `httpdate`.
 
 **Source.** The Retry-After follow-up to M4b part 1.
+
+### No idle limit on the wait for response headers
+
+**Limit.** `HttpFetcher`'s idle timeout bounds only the gaps between body
+frames. A host that accepts the connection and never sends response headers
+is cut only by the per-attempt timeout (60 s).
+
+**When it matters.** If a host we fetch from hangs before its headers, each
+attempt waits the full minute before it is retried.
+
+**Options.** A separate header timeout, shorter than the attempt timeout,
+behind its own additive setter (recommended); count the header wait against
+the idle timeout too (rejected in PR #48: it mixes "slow to answer" with "no
+body data").
+
+**Source.** PR #48.
 
 ## Latency benchmark: no hardware label, text Mids only
 

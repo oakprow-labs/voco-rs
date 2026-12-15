@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Empty};
-use hyper::body::Bytes;
+use hyper::body::{Body, Bytes};
 use hyper::header::{AUTHORIZATION, CONTENT_LENGTH, LOCATION, RETRY_AFTER, USER_AGENT};
 use hyper::{Method, Request, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -12,6 +12,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::{ClientConfig, RootCertStore};
+use tokio::time::{Instant, timeout};
 
 use crate::{Clip, Dataset, Error, Fetcher};
 
@@ -19,6 +20,7 @@ const DEFAULT_BASE_URL: &str = "https://huggingface.co";
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_MAX_REDIRECTS: usize = 5;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const ENV_RETRIES: u32 = 5;
 const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(3);
 const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -35,6 +37,7 @@ pub struct HttpFetcher {
     max_bytes: u64,
     max_redirects: usize,
     timeout: Duration,
+    idle_timeout: Duration,
     retries: u32,
     retry_delay: Duration,
     max_retry_after: Duration,
@@ -82,6 +85,7 @@ impl Default for HttpFetcher {
             max_bytes: DEFAULT_MAX_BYTES,
             max_redirects: DEFAULT_MAX_REDIRECTS,
             timeout: DEFAULT_TIMEOUT,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
             retries: 0,
             retry_delay: DEFAULT_RETRY_DELAY,
             max_retry_after: DEFAULT_MAX_RETRY_AFTER,
@@ -124,6 +128,11 @@ impl HttpFetcher {
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
+        self.idle_timeout = idle_timeout;
         self
     }
 
@@ -238,29 +247,47 @@ impl HttpFetcher {
         &self,
         response: hyper::Response<hyper::body::Incoming>,
     ) -> Result<Vec<u8>, Failure> {
-        let limit_error =
-            || Failure::permanent(format!("body exceeds the {} byte limit", self.max_bytes));
         let declared = response
             .headers()
             .get(CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         if declared.is_some_and(|n| n > self.max_bytes) {
-            return Err(limit_error());
+            return Err(limit_error(self.max_bytes));
         }
-        let mut body = response.into_body();
-        let mut bytes = Vec::new();
-        while let Some(frame) = body.frame().await {
-            let frame =
-                frame.map_err(|e| Failure::transient(format!("reading body: {}", describe(&e))))?;
-            if let Some(data) = frame.data_ref() {
-                if (bytes.len() + data.len()) as u64 > self.max_bytes {
-                    return Err(limit_error());
-                }
-                bytes.extend_from_slice(data);
+        read_frames(response.into_body(), self.max_bytes, self.idle_timeout).await
+    }
+}
+
+async fn read_frames<B>(mut body: B, max_bytes: u64, idle: Duration) -> Result<Vec<u8>, Failure>
+where
+    B: Body<Data = Bytes> + Unpin,
+    B::Error: std::error::Error,
+{
+    let stalled = || {
+        Failure::transient(format!(
+            "reading body: stalled, no data for {} ms",
+            idle.as_millis()
+        ))
+    };
+    let mut bytes = Vec::new();
+    loop {
+        let started = Instant::now();
+        let frame = timeout(idle, body.frame()).await.map_err(|_| stalled())?;
+        let Some(frame) = frame else {
+            return Ok(bytes);
+        };
+        if started.elapsed() >= idle {
+            return Err(stalled());
+        }
+        let frame =
+            frame.map_err(|e| Failure::transient(format!("reading body: {}", describe(&e))))?;
+        if let Some(data) = frame.data_ref() {
+            if (bytes.len() + data.len()) as u64 > max_bytes {
+                return Err(limit_error(max_bytes));
             }
+            bytes.extend_from_slice(data);
         }
-        Ok(bytes)
     }
 }
 
@@ -283,6 +310,10 @@ impl Fetcher for HttpFetcher {
         }
         Err(fetch_error(format!("GET {url}: no attempt made")))
     }
+}
+
+fn limit_error(max_bytes: u64) -> Failure {
+    Failure::permanent(format!("body exceeds the {max_bytes} byte limit"))
 }
 
 fn retry_after_wait(value: &str, max: Duration) -> Option<Duration> {
@@ -384,6 +415,15 @@ fn percent_encode(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::convert::Infallible;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use hyper::body::Frame;
+    use tokio::time::Sleep;
+
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -426,6 +466,135 @@ mod tests {
             retry_after_wait("99999999999999999999999999", SECOND),
             Some(SECOND)
         );
+    }
+
+    struct Timed {
+        frames: VecDeque<(Duration, Bytes)>,
+        sleep: Option<Pin<Box<Sleep>>>,
+    }
+
+    impl Body for Timed {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            let this = &mut *self;
+            let Some((gap, _)) = this.frames.front() else {
+                return Poll::Ready(None);
+            };
+            let gap = *gap;
+            let sleep = this
+                .sleep
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep(gap)));
+            if sleep.as_mut().poll(cx).is_pending() {
+                return Poll::Pending;
+            }
+            this.sleep = None;
+            Poll::Ready(this.frames.pop_front().map(|(_, b)| Ok(Frame::data(b))))
+        }
+    }
+
+    const IDLE: Duration = Duration::from_secs(2);
+    const MS: Duration = Duration::from_millis(1);
+
+    fn read_paced(gaps: &[Duration]) -> (Result<Vec<u8>, Failure>, Duration) {
+        read_paced_with(gaps, IDLE)
+    }
+
+    fn read_paced_with(gaps: &[Duration], idle: Duration) -> (Result<Vec<u8>, Failure>, Duration) {
+        let body = Timed {
+            frames: gaps
+                .iter()
+                .map(|g| (*g, Bytes::from_static(b"x")))
+                .collect(),
+            sleep: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let started = tokio::time::Instant::now();
+            let got = read_frames(body, u64::MAX, idle).await;
+            (got, started.elapsed())
+        })
+    }
+
+    fn read_ok(got: Result<Vec<u8>, Failure>) -> Vec<u8> {
+        match got {
+            Ok(bytes) => bytes,
+            Err(failure) => panic!("{:?}", failure.error),
+        }
+    }
+
+    fn assert_stalled(got: Result<Vec<u8>, Failure>) {
+        match got {
+            Ok(bytes) => panic!("read {} bytes, expected a stall", bytes.len()),
+            Err(failure) => {
+                assert!(failure.transient);
+                assert!(
+                    matches!(&failure.error, Error::Fetch(m) if m.contains("stalled")),
+                    "{:?}",
+                    failure.error
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_just_under_the_idle_limit_is_kept() {
+        let (got, took) = read_paced(&[IDLE - MS, IDLE - MS, IDLE - MS]);
+        assert_eq!(read_ok(got), b"xxx");
+        assert_eq!(took, (IDLE - MS) * 3);
+    }
+
+    #[test]
+    fn a_gap_exactly_at_the_idle_limit_is_a_stall() {
+        assert_stalled(read_paced(&[IDLE]).0);
+        assert_stalled(read_paced(&[IDLE - MS, IDLE]).0);
+    }
+
+    #[test]
+    fn a_gap_just_over_the_idle_limit_fails_at_the_limit() {
+        let (got, took) = read_paced(&[IDLE + MS]);
+        assert_stalled(got);
+        assert_eq!(took, IDLE);
+        let (got, took) = read_paced(&[MS, IDLE + MS]);
+        assert_stalled(got);
+        assert_eq!(took, MS + IDLE);
+    }
+
+    #[test]
+    fn a_slow_steady_body_far_longer_than_the_idle_limit_is_read() {
+        let gaps = vec![IDLE - MS; 100];
+        let (got, took) = read_paced(&gaps);
+        assert_eq!(read_ok(got).len(), 100);
+        assert_eq!(took, (IDLE - MS) * 100);
+    }
+
+    #[test]
+    fn the_longest_idle_timeout_does_not_overflow() {
+        let (got, _) = read_paced_with(&[IDLE * 10], Duration::MAX);
+        assert_eq!(read_ok(got), b"x");
+    }
+
+    #[test]
+    fn an_empty_body_is_read_at_once() {
+        let (got, took) = read_paced(&[]);
+        assert!(read_ok(got).is_empty());
+        assert_eq!(took, Duration::ZERO);
+    }
+
+    #[test]
+    fn the_default_idle_timeout_is_fifteen_seconds_below_the_attempt_timeout() {
+        let fetcher = HttpFetcher::default();
+        assert_eq!(fetcher.idle_timeout, Duration::from_secs(15));
+        assert!(fetcher.idle_timeout < fetcher.timeout);
+        assert_eq!(HttpFetcher::new().with_idle_timeout(MS).idle_timeout, MS);
     }
 
     #[test]
