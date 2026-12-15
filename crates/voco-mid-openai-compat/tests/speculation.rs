@@ -242,3 +242,38 @@ async fn successful_speculation_is_promoted_by_the_speculator() {
     );
     assert_eq!(speculator.stats().hits, 1);
 }
+
+#[tokio::test]
+async fn cancel_by_token_drops_output_already_read_from_the_same_frame() {
+    let server = serve(vec![
+        one_frame(&["It ", "is ", "noon."]),
+        Step::WaitForClose,
+    ])
+    .await;
+    let mid = speculating_mid(&server);
+    let token = CancelToken::new();
+    let mut stream = mid.run(input(vec![speculative(7, QUESTION)]), token.clone());
+    let first = next(&mut stream).await.expect("first delta").expect("ok");
+    assert_eq!(first.kind, MidOutput::TextDelta { text: "It ".into() });
+
+    token.cancel();
+    let late = drain(stream).await;
+    assert!(late.is_empty(), "output after the cancel: {late:?}");
+}
+
+#[tokio::test]
+async fn cancel_by_message_drops_output_already_read_from_the_same_frame() {
+    let server = serve(vec![
+        one_frame(&["It ", "is ", "noon."]),
+        Step::WaitForClose,
+    ])
+    .await;
+    let mid = speculating_mid(&server);
+    let (mut tx, mut stream) = open_run(&mid, speculative(7, QUESTION));
+    let first = next(&mut stream).await.expect("first delta").expect("ok");
+    assert_eq!(first.kind, MidOutput::TextDelta { text: "It ".into() });
+
+    tx.send(discard(7, 1)).await.expect("send");
+    let late = drain(stream).await;
+    assert!(late.is_empty(), "output after the cancel: {late:?}");
+}

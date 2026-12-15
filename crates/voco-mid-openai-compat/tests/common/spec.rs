@@ -126,3 +126,18 @@ pub fn start_speculation(speculator: &mut Speculator, spec: SpecId) -> MidInput 
     );
     speculator.start(Duration::ZERO, spec).expect("start")
 }
+
+pub fn one_frame(deltas: &[&str]) -> Step {
+    let mut text = String::new();
+    for delta in deltas {
+        text.push_str(&format!(
+            "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":{}}}}}]}}\n\n",
+            serde_json::to_string(delta).expect("json")
+        ));
+    }
+    text.push_str(
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3}}\n\n",
+    );
+    text.push_str("data: [DONE]\n\n");
+    Step::send(&text)
+}
