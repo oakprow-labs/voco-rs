@@ -7,3 +7,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+cpal = ["dep:cpal"]
+
+[dependencies]
+cpal = { version = "0.18.2", optional = true }

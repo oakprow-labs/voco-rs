@@ -2,26 +2,46 @@ use std::fmt::Display;
 
 use crate::AudioError;
 
-pub(crate) const CHUNK_FRAMES: usize = 4096;
-
-pub(crate) fn downmix(_interleaved: &[f32], _channels: usize, _mono: &mut [f32]) {
-    todo!()
+pub(crate) fn downmix(interleaved: &[f32], channels: usize, mono: &mut [f32]) {
+    if channels == 0 {
+        return;
+    }
+    let scale = channels as f32;
+    for (frame, out) in interleaved.chunks_exact(channels).zip(mono) {
+        *out = frame.iter().sum::<f32>() / scale;
+    }
 }
 
-pub(crate) fn upmix(_mono: &[f32], _channels: usize, _interleaved: &mut [f32]) {
-    todo!()
+pub(crate) fn upmix(mono: &[f32], channels: usize, interleaved: &mut [f32]) {
+    if channels == 0 {
+        return;
+    }
+    let mut samples = mono.iter().copied().chain(std::iter::repeat(0.0));
+    for frame in interleaved.chunks_exact_mut(channels) {
+        frame.fill(samples.next().unwrap_or(0.0));
+    }
 }
 
-pub(crate) fn fixed_buffer(_requested: usize, _supported: Option<(u32, u32)>) -> Option<u32> {
-    todo!()
+pub(crate) fn fixed_buffer(requested: usize, supported: Option<(u32, u32)>) -> Option<u32> {
+    let (min, max) = supported?;
+    if requested == 0 {
+        return None;
+    }
+    let requested = u32::try_from(requested).unwrap_or(u32::MAX);
+    Some(requested.clamp(min, max))
 }
 
-pub(crate) fn channel_count(_role: &str, _channels: u16) -> Result<usize, AudioError> {
-    todo!()
+pub(crate) fn channel_count(role: &str, channels: u16) -> Result<usize, AudioError> {
+    if channels == 0 {
+        return Err(AudioError::Device(format!(
+            "default {role} device reports no channels"
+        )));
+    }
+    Ok(usize::from(channels))
 }
 
-pub(crate) fn device_error(_context: &str, _err: impl Display) -> AudioError {
-    todo!()
+pub(crate) fn device_error(context: &str, err: impl Display) -> AudioError {
+    AudioError::Device(format!("{context}: {err}"))
 }
 
 #[cfg(test)]
@@ -120,10 +140,7 @@ mod tests {
 
     #[test]
     fn fixed_buffer_clamps_a_request_too_large_for_u32() {
-        assert_eq!(
-            fixed_buffer(usize::MAX, Some((64, 4096))),
-            Some(4096)
-        );
+        assert_eq!(fixed_buffer(usize::MAX, Some((64, 4096))), Some(4096));
     }
 
     #[test]
