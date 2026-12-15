@@ -46,4 +46,19 @@ Tests: `crates/voco-core/tests/played_rate.rs` (equal rates, 48 kHz to 24 kHz, 4
 
 ## Not in part 1
 
-The real AEC backend and its dependency; reframing the tap and the capture into the backend's fixed frames and aligning them; wiring `Conversation` to the engine; the timeout resume of section 3.6 step 5.
+The real AEC backend and its dependency; aligning the tap and the capture (delay estimation, backend-dependent, spec question 22); wiring `Conversation` to the engine; the timeout resume of section 3.6 step 5. Reframing into fixed frames is done: see the follow-up below.
+
+## Follow-up: reframing into the backend's fixed frames
+
+`AudioEngine::read_capture` and `read_far_end` hand out as many samples as are queued, while `Aec::push_far_end` and `Aec::process` take exactly `frame_len()` samples. `Reframer` in `voco-aec` sits between them, one per stream. It is backend-neutral and does no alignment: the far end and the capture each go through their own `Reframer`, and lining them up in time stays with the backend (spec question 22).
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Name | `Reframer` (`crates/voco-aec/src/reframe.rs`). The spec and this note give no name, so it is the author's own and provisional | `FrameBuffer`, `Chunker`: say less about turning chunks into frames |
+| Shape | `new(frame_len) -> Result<Reframer, AecError>`, `frame_len`, `pending`, `push(chunk, on_frame) -> Result<usize, AecError>`, `reset`, `flush`, `flush_padded`. `push` calls `on_frame(&[f32])` once per whole frame, in order, and returns the count. A frame is borrowed from the chunk when it lies wholly inside it, and from the internal buffer when it joins the remainder to the new chunk | An iterator over frames: it would borrow the reframer and the chunk together, and a frame spanning two pushes needs the buffer anyway. Returning frames in a `Vec`: allocates on every push |
+| Allocation | One buffer of `frame_len` samples, allocated in `new`; `push`, `flush`, `flush_padded` and `reset` never allocate, as the audio callbacks require. No test counts allocations: the crates have no allocation counter, and one needs a `GlobalAlloc` with `unsafe`, which the workspace forbids (`unsafe_code = "forbid"`) | A growable buffer that collects the whole chunk: allocates when a chunk is larger than the last |
+| Errors | A zero `frame_len` is the existing `AecError::InvalidConfig`, as in `PassthroughAec::new`; no new variant. The callback returns `Result<(), AecError>`, so it can call `Aec` methods with `?`. If it fails, `push` stops, the rest of the chunk and the remainder are dropped as by `reset`, and the error is returned | Keeping the rest of the chunk after a failure: the frame that failed is already lost, so the stream has a gap either way; dropping makes the state after an error simple and the same in every case. A generic error type: needs type annotations at every call for no use yet |
+| Flush | Two methods: `flush() -> &[f32]` gives the remainder as a short frame (empty if none); `flush_padded() -> Option<&[f32]>` pads it with zeros to a whole frame, `None` if nothing is pending, so no all-zero frame is made up. Both empty the remainder | One `flush(pad: bool)`: unclear at the call site and needs one return type for both. A mode enum: a new public type for two cases |
+| Reset | `reset` drops the remainder; call it with `Aec::reset`, after a flush of playback or a device restart | Keeping the remainder on reset: it would join audio from before and after the break into one frame |
+
+Tests: `crates/voco-aec/tests/reframe.rs` (zero frame length; frame length 1; chunks of 1, `frame_len - 1`, `frame_len`, `frame_len + 1` and many frames at once; the remainder carried across pushes of varied length, including empty ones; reset; each flush with nothing, one short of a frame and a partial frame pending; padding not leaking into later frames; a failing callback on a chunk frame and on a buffered frame; every frame exactly `frame_len` long; a bit-for-bit round trip of 16000 samples through `PassthroughAec` with the far end and the capture each reframed).
