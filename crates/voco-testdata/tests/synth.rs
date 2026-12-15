@@ -77,3 +77,33 @@ fn a_clip_with_no_speech_has_no_segments() {
     assert!(synth.segments.is_empty());
     assert_eq!(synth.audio.samples.len(), 8_000);
 }
+
+#[test]
+fn noise_amplitude_sets_a_loud_hiss_with_no_speech() {
+    let synth = synthesize(&hiss_spec()).expect("synth");
+    let level = rms(&synth.audio.samples);
+    assert!(synth.segments.is_empty());
+    assert!(level > 0.05 && level < 0.07, "hiss rms {level}");
+    assert!(synth.audio.samples.iter().all(|s| s.abs() <= 0.1));
+}
+
+#[test]
+fn default_noise_amplitude_is_the_faint_floor() {
+    assert_eq!(SynthSpec::new(RATE, ms(10)).noise_amplitude, 0.002);
+}
+
+#[test]
+fn noise_amplitude_must_lie_in_the_closed_unit_range() {
+    let with = |a: f32| synthesize(&SynthSpec::new(RATE, ms(100)).with_noise_amplitude(a));
+    assert!(with(0.0).is_ok());
+    assert!(with(1.0).is_ok());
+    assert!(with(-f32::EPSILON).is_err());
+    assert!(with(1.0 + f32::EPSILON).is_err());
+    assert!(with(f32::NAN).is_err());
+}
+
+#[test]
+fn zero_noise_amplitude_gives_digital_silence_outside_speech() {
+    let synth = synthesize(&SynthSpec::new(RATE, ms(100)).with_noise_amplitude(0.0)).expect("synth");
+    assert!(synth.audio.samples.iter().all(|s| *s == 0.0));
+}

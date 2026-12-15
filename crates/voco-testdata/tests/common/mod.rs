@@ -24,6 +24,17 @@ pub fn fixture_spec() -> SynthSpec {
         .with_seed(7)
 }
 
+pub fn hiss_spec() -> SynthSpec {
+    SynthSpec::new(RATE, ms(1500))
+        .with_noise_amplitude(0.1)
+        .with_seed(11)
+}
+
+pub fn hiss_wav() -> Vec<u8> {
+    let synth = synthesize(&hiss_spec()).expect("synthesize");
+    write_wav(&synth.audio)
+}
+
 pub fn fixture_wav() -> Vec<u8> {
     let synth = synthesize(&fixture_spec()).expect("synthesize");
     write_wav(&synth.audio)
