@@ -1,13 +1,10 @@
-use voco_core::{
-    AudioFrame, Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage,
-};
+use voco_core::{AudioFrame, Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
 use voco_wire::{Encoder, WIRE_VERSION};
 
 fn stt(kind: SttEvent) -> String {
     Encoder::new()
         .encode(&Event::new(TurnId(7), 3, kind))
-        .unwrap()
-        .json
+        .map_or_else(|e| e.to_string(), |encoded| encoded.json)
 }
 
 #[test]
@@ -40,7 +37,10 @@ fn stt_variants() {
 fn non_finite_floats_become_null() {
     let head = r#"{"v":1,"stage":"stt","turn_id":7,"seq":3,"kind":{"type":"end_of_turn_hint","p":"#;
     for p in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        assert_eq!(stt(SttEvent::EndOfTurnHint { p }), format!("{head}null}}}}"));
+        assert_eq!(
+            stt(SttEvent::EndOfTurnHint { p }),
+            format!("{head}null}}}}")
+        );
     }
 }
 
@@ -57,7 +57,11 @@ fn text_is_escaped_as_json() {
 #[test]
 fn u64_fields_keep_full_precision() {
     let json = Encoder::new()
-        .encode(&Event::new(TurnId(u64::MAX), u64::MAX, SttEvent::SpeechStarted))
+        .encode(&Event::new(
+            TurnId(u64::MAX),
+            u64::MAX,
+            SttEvent::SpeechStarted,
+        ))
         .unwrap()
         .json;
     assert!(json.contains(&format!(r#""turn_id":{},"seq":{}"#, u64::MAX, u64::MAX)));
@@ -115,6 +119,8 @@ fn audio_ids_count_up_per_encoder_and_the_frame_is_returned() {
         .encode(&Event::new(TurnId(1), 1, MidOutput::AudioFrame { frame }))
         .unwrap();
     assert!(second.json.contains(r#""audio":{"id":1,"#));
-    let done = enc.encode(&Event::new(TurnId(1), 2, TtsOutput::Done)).unwrap();
+    let done = enc
+        .encode(&Event::new(TurnId(1), 2, TtsOutput::Done))
+        .unwrap();
     assert_eq!(done.audio, None);
 }
