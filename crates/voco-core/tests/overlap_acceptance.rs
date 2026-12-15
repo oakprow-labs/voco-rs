@@ -161,11 +161,11 @@ fn resumed_without_interruption(
     paused_at: u64,
     script: &[(u64, OverlapInput)],
     class: OverlapClass,
-) {
-    let mut call = Call::speaking().unwrap();
+) -> Result<(), Error> {
+    let mut call = Call::speaking()?;
     call.play(paused_at);
-    call.speech_over_agent().unwrap();
-    let steps = call.overlap(script).unwrap();
+    call.speech_over_agent()?;
+    let steps = call.overlap(script)?;
     assert_eq!(call.played(), paused_at, "nothing plays while paused");
     assert_eq!(steps.len(), 1, "{steps:?}");
     assert_eq!(steps[0].actions, [TurnAction::ResumePlayback]);
@@ -174,18 +174,19 @@ fn resumed_without_interruption(
     assert!(!call.playback.is_paused());
     assert_eq!(call.conversation.state(), TurnState::AgentSpeaking);
     assert_eq!(call.conversation.overlap_counts().interruption, 0);
-    call.finish().unwrap();
+    call.finish()?;
     assert_eq!(
         call.conversation.history().entries(),
         [HistoryEntry::user(USER), HistoryEntry::agent(AGENT)]
     );
+    Ok(())
 }
 
-fn interrupted(paused_at: u64, script: &[(u64, OverlapInput)], heard: &str) {
-    let mut call = Call::speaking().unwrap();
+fn interrupted(paused_at: u64, script: &[(u64, OverlapInput)], heard: &str) -> Result<(), Error> {
+    let mut call = Call::speaking()?;
     call.play(paused_at);
-    call.speech_over_agent().unwrap();
-    let steps = call.overlap(script).unwrap();
+    call.speech_over_agent()?;
+    let steps = call.overlap(script)?;
     assert_eq!(steps.len(), 1, "{steps:?}");
     assert_eq!(
         steps[0].actions,
@@ -211,6 +212,7 @@ fn interrupted(paused_at: u64, script: &[(u64, OverlapInput)], heard: &str) {
     call.playback.resume();
     call.render(10_000);
     assert_eq!(call.played(), paused_at, "the flushed audio never plays");
+    Ok(())
 }
 
 #[test]
@@ -219,7 +221,8 @@ fn a_100_ms_cough_resumes_playback_and_logs_no_interruption() {
         130,
         &[(100, OverlapInput::SpeechStopped)],
         OverlapClass::Noise,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -228,7 +231,8 @@ fn a_spoken_mm_hm_resumes_playback_and_logs_no_interruption() {
         130,
         &[(180, words("mm-hm")), (320, OverlapInput::SpeechStopped)],
         OverlapClass::Backchannel,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -237,7 +241,8 @@ fn a_three_word_utterance_cancels_and_the_history_ends_at_the_heard_text() {
         250,
         &[(150, words("wait")), (300, words("wait a second"))],
         "echo: how are ",
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -251,7 +256,8 @@ fn a_no_word_noise_after_confirmation_resumes() {
             (2_900, OverlapInput::Tick),
         ],
         OverlapClass::Noise,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -277,7 +283,8 @@ fn a_cough_paused_exactly_at_a_chunk_boundary_resumes_from_it() {
         CHUNK_ENDS[2],
         &[(100, OverlapInput::SpeechStopped)],
         OverlapClass::Noise,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -312,7 +319,8 @@ fn a_three_word_utterance_at_a_chunk_boundary_keeps_that_chunk() {
         CHUNK_ENDS[2],
         &[(300, words("wait a second"))],
         "echo: how are ",
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -321,5 +329,6 @@ fn a_three_word_utterance_one_sample_before_a_chunk_boundary_drops_that_chunk() 
         CHUNK_ENDS[2] - 1,
         &[(300, words("wait a second"))],
         "echo: how ",
-    );
+    )
+    .unwrap();
 }

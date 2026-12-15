@@ -30,7 +30,9 @@ fn paused_with(config: OverlapConfig) -> Result<Conversation, Error> {
 }
 
 fn paused() -> Conversation {
-    paused_with(OverlapConfig::default()).unwrap()
+    let conversation = paused_with(OverlapConfig::default());
+    assert!(conversation.is_ok(), "{conversation:?}");
+    conversation.unwrap_or_default()
 }
 
 fn transcript(text: &str) -> OverlapInput {
