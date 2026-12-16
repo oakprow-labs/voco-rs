@@ -1,10 +1,22 @@
 use std::fmt;
 
+/// Why an [`Aec`](crate::Aec) or a [`Reframer`](crate::Reframer) refused a
+/// call or a configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AecError {
-    InvalidFrameLength { expected: usize, got: usize },
+    /// A frame did not have the length the canceller works in.
+    InvalidFrameLength {
+        /// The frame length the canceller expects, in samples.
+        expected: usize,
+        /// The length of the slice that was passed, in samples.
+        got: usize,
+    },
+    /// A constructor was given a value it cannot use, such as a zero frame
+    /// length. The text says which.
     InvalidConfig(String),
+    /// The echo cancellation backend failed. The text is the backend's own
+    /// description.
     Backend(String),
 }
 
