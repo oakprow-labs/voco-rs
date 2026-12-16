@@ -1,27 +1,295 @@
+/// The longest line accepted, in bytes before its `\n`, counting any `\r`.
+pub(crate) const LINE_LIMIT: usize = 1 << 20;
+/// The longest event accepted: its `data` values joined with `\n`, in bytes.
+pub(crate) const EVENT_LIMIT: usize = 1 << 20;
+
 #[derive(Default)]
 pub(crate) struct SseParser {
     buf: Vec<u8>,
+    scanned: usize,
     data: Vec<String>,
+    data_len: usize,
+    failed: bool,
+    #[cfg(test)]
+    work: usize,
 }
 
 impl SseParser {
-    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.buf.extend_from_slice(bytes);
+    /// Returns the events completed by `bytes`, in order. A line or an event
+    /// over its limit ends the list with an error, and every later push
+    /// returns nothing.
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<Result<String, String>> {
         let mut events = Vec::new();
-        while let Some(end) = self.buf.iter().position(|&b| b == b'\n') {
-            let raw: Vec<u8> = self.buf.drain(..=end).collect();
-            let line = String::from_utf8_lossy(&raw[..end]);
-            let line = line.strip_suffix('\r').unwrap_or(&line);
-            if line.is_empty() {
-                if !self.data.is_empty() {
-                    events.push(self.data.join("\n"));
-                    self.data.clear();
-                }
-            } else if let Some(value) = line.strip_prefix("data:") {
-                self.data
-                    .push(value.strip_prefix(' ').unwrap_or(value).to_owned());
+        if self.failed {
+            return events;
+        }
+        self.buf.extend_from_slice(bytes);
+        let mut start = 0;
+        while let Some(found) = self.buf[self.scanned..].iter().position(|&b| b == b'\n') {
+            let end = self.scanned + found;
+            #[cfg(test)]
+            {
+                self.work += found + 1;
+            }
+            self.scanned = end + 1;
+            let line = start..end;
+            start = end + 1;
+            if let Err(message) = self.line(line, &mut events) {
+                return self.fail(events, message);
             }
         }
+        #[cfg(test)]
+        {
+            self.work += self.buf.len() - self.scanned;
+        }
+        self.scanned = self.buf.len();
+        if start > 0 {
+            #[cfg(test)]
+            {
+                self.work += self.buf.len() - start;
+            }
+            self.buf.drain(..start);
+            self.scanned -= start;
+        }
+        if self.buf.len() > LINE_LIMIT {
+            return self.fail(events, line_too_long());
+        }
         events
+    }
+
+    fn line(
+        &mut self,
+        range: std::ops::Range<usize>,
+        events: &mut Vec<Result<String, String>>,
+    ) -> Result<(), String> {
+        if range.len() > LINE_LIMIT {
+            return Err(line_too_long());
+        }
+        let line = String::from_utf8_lossy(&self.buf[range]);
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        if line.is_empty() {
+            if !self.data.is_empty() {
+                events.push(Ok(self.data.join("\n")));
+                self.data.clear();
+                self.data_len = 0;
+            }
+        } else if let Some(value) = line.strip_prefix("data:") {
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            let joiner = usize::from(!self.data.is_empty());
+            self.data_len += joiner + value.len();
+            if self.data_len > EVENT_LIMIT {
+                return Err(format!("SSE event over {EVENT_LIMIT} bytes"));
+            }
+            self.data.push(value.to_owned());
+        }
+        Ok(())
+    }
+
+    fn fail(
+        &mut self,
+        mut events: Vec<Result<String, String>>,
+        message: String,
+    ) -> Vec<Result<String, String>> {
+        self.failed = true;
+        self.buf = Vec::new();
+        self.data = Vec::new();
+        events.push(Err(message));
+        events
+    }
+}
+
+fn line_too_long() -> String {
+    format!("SSE line over {LINE_LIMIT} bytes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHUNK: usize = 4096;
+
+    fn data_line(len: usize) -> Vec<u8> {
+        let mut line = b"data: ".to_vec();
+        line.resize(len, b'a');
+        line
+    }
+
+    fn push_chunked(parser: &mut SseParser, bytes: &[u8]) -> Vec<Result<String, String>> {
+        bytes
+            .chunks(CHUNK)
+            .flat_map(|chunk| parser.push(chunk))
+            .collect()
+    }
+
+    fn payload_of(len: usize) -> String {
+        "a".repeat(len - "data: ".len())
+    }
+
+    #[test]
+    fn a_line_at_and_under_the_limit_passes_in_one_push_and_in_chunks() {
+        for len in [LINE_LIMIT - 1, LINE_LIMIT] {
+            let mut stream = data_line(len);
+            stream.extend_from_slice(b"\n\n");
+            assert_eq!(
+                SseParser::default().push(&stream),
+                [Ok(payload_of(len))],
+                "{len}"
+            );
+            assert_eq!(
+                push_chunked(&mut SseParser::default(), &stream),
+                [Ok(payload_of(len))],
+                "{len}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_carriage_return_counts_toward_the_line() {
+        let mut stream = data_line(LINE_LIMIT - 1);
+        stream.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(
+            SseParser::default().push(&stream),
+            [Ok(payload_of(LINE_LIMIT - 1))]
+        );
+        let mut stream = data_line(LINE_LIMIT);
+        stream.extend_from_slice(b"\r\n\r\n");
+        let out = SseParser::default().push(&stream);
+        assert!(
+            matches!(out.as_slice(), [Err(m)] if m.contains("SSE line")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn a_line_one_over_the_limit_fails_in_one_push_and_in_chunks() {
+        let mut stream = data_line(LINE_LIMIT + 1);
+        stream.extend_from_slice(b"\n\n");
+        let whole = SseParser::default().push(&stream);
+        assert!(
+            matches!(whole.as_slice(), [Err(m)] if m.contains("SSE line")),
+            "{whole:?}"
+        );
+        let chunked = push_chunked(&mut SseParser::default(), &stream);
+        assert!(
+            matches!(chunked.as_slice(), [Err(m)] if m.contains("SSE line")),
+            "{chunked:?}"
+        );
+    }
+
+    #[test]
+    fn a_partial_line_at_the_limit_waits_for_its_newline() {
+        let mut parser = SseParser::default();
+        assert!(push_chunked(&mut parser, &data_line(LINE_LIMIT)).is_empty());
+        assert_eq!(parser.push(b"\n\n"), [Ok(payload_of(LINE_LIMIT))]);
+    }
+
+    #[test]
+    fn no_newline_fails_at_the_first_chunk_past_the_limit_and_stops_buffering() {
+        let mut parser = SseParser::default();
+        let chunk = [b'a'; CHUNK];
+        let mut pushed = 0;
+        loop {
+            let out = parser.push(&chunk);
+            pushed += CHUNK;
+            if pushed <= LINE_LIMIT {
+                assert!(out.is_empty(), "{pushed}");
+                continue;
+            }
+            assert!(
+                matches!(out.as_slice(), [Err(m)] if m.contains("SSE line")),
+                "{out:?}"
+            );
+            break;
+        }
+        assert_eq!(pushed, LINE_LIMIT + CHUNK);
+        assert_eq!(parser.buf.capacity(), 0);
+        for _ in 0..4 {
+            assert!(parser.push(&chunk).is_empty());
+            assert!(parser.push(b"data: x\n\n").is_empty());
+        }
+        assert_eq!(parser.buf.capacity(), 0);
+    }
+
+    #[test]
+    fn events_before_an_overflow_in_the_same_push_are_kept() {
+        let mut stream = b"data: one\n\ndata: two\n\n".to_vec();
+        stream.extend_from_slice(&data_line(LINE_LIMIT + 1));
+        stream.extend_from_slice(b"\n\ndata: three\n\n");
+        let out = SseParser::default().push(&stream);
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out[..2], [Ok("one".to_owned()), Ok("two".to_owned())]);
+        assert!(
+            matches!(&out[2], Err(m) if m.contains("SSE line")),
+            "{out:?}"
+        );
+    }
+
+    fn event_of(len: usize) -> (Vec<u8>, String) {
+        let half = len / 2;
+        let first = "a".repeat(half);
+        let second = "b".repeat(len - half - 1);
+        let stream = format!("data: {first}\ndata: {second}\n\n").into_bytes();
+        (stream, format!("{first}\n{second}"))
+    }
+
+    #[test]
+    fn an_event_at_and_under_the_limit_passes() {
+        for len in [EVENT_LIMIT - 1, EVENT_LIMIT] {
+            let (stream, data) = event_of(len);
+            assert_eq!(data.len(), len);
+            assert_eq!(SseParser::default().push(&stream), [Ok(data.clone())]);
+            assert_eq!(push_chunked(&mut SseParser::default(), &stream), [Ok(data)]);
+        }
+    }
+
+    #[test]
+    fn an_event_one_over_the_limit_fails() {
+        let (stream, data) = event_of(EVENT_LIMIT + 1);
+        assert_eq!(data.len(), EVENT_LIMIT + 1);
+        let out = push_chunked(&mut SseParser::default(), &stream);
+        assert!(
+            matches!(out.as_slice(), [Err(m)] if m.contains("SSE event")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn endless_data_lines_without_a_blank_line_fail_at_the_event_limit() {
+        let mut parser = SseParser::default();
+        let line = b"data: 0123456789abcdef\n";
+        let mut failed = None;
+        for n in 0..(EVENT_LIMIT / 16 + 2) {
+            let out = parser.push(line);
+            if !out.is_empty() {
+                failed = Some((n, out));
+                break;
+            }
+        }
+        let (n, out) = failed.expect("the event limit was never reached");
+        assert!(
+            matches!(out.as_slice(), [Err(m)] if m.contains("SSE event")),
+            "{out:?}"
+        );
+        assert_eq!(n, (EVENT_LIMIT + 1) / 17);
+    }
+
+    #[test]
+    fn work_is_linear_in_the_bytes_pushed() {
+        let mut parser = SseParser::default();
+        let mut total = 0;
+        let mut events = 0;
+        let mut stream = data_line(LINE_LIMIT);
+        stream.extend_from_slice(b"\n\n");
+        for _ in 0..4 {
+            events += push_chunked(&mut parser, &stream).len();
+            total += stream.len();
+        }
+        let small: Vec<u8> = b"data: {\"x\":1}\n\n".repeat(100_000);
+        for chunk in small.chunks(CHUNK) {
+            events += parser.push(chunk).len();
+        }
+        total += small.len();
+        assert_eq!(events, 4 + 100_000);
+        assert!(parser.work <= 2 * total, "{} > 2 * {total}", parser.work);
     }
 }

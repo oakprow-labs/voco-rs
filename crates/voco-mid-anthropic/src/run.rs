@@ -208,6 +208,13 @@ impl<P: Protocol> Run<P> {
         };
         let Some(data) = frame.data_ref() else { return };
         for payload in sse.push(data) {
+            let payload = match payload {
+                Ok(payload) => payload,
+                Err(message) => {
+                    self.end_with_error(message);
+                    break;
+                }
+            };
             match self.protocol.handle(&payload) {
                 Item::Skip => continue,
                 Item::Text(text) => self.pending.push_back(MidOutput::TextDelta { text }),

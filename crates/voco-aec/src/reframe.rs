@@ -14,11 +14,22 @@ pub struct Reframer {
 }
 
 impl Reframer {
+    /// The longest frame `new` accepts: one second at 192 kHz.
+    pub const MAX_FRAME_LEN: usize = 192_000;
+
+    /// Fails with [`AecError::InvalidConfig`] if `frame_len` is zero or more
+    /// than [`Reframer::MAX_FRAME_LEN`].
     pub fn new(frame_len: usize) -> Result<Self, AecError> {
         if frame_len == 0 {
             return Err(AecError::InvalidConfig(
                 "frame length must be non-zero".into(),
             ));
+        }
+        if frame_len > Self::MAX_FRAME_LEN {
+            return Err(AecError::InvalidConfig(format!(
+                "frame length {frame_len} is over the maximum of {}",
+                Self::MAX_FRAME_LEN
+            )));
         }
         Ok(Self {
             buf: vec![0.0; frame_len],
