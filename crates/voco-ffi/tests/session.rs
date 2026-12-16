@@ -173,3 +173,16 @@ fn errors_are_std_errors() {
     let error: Box<dyn std::error::Error> = Box::new(SessionError::BadState("x"));
     assert!(error.source().is_none());
 }
+
+#[test]
+fn debug_summarises_state_without_samples() {
+    let fresh = format!("{:?}", Session::scripted());
+    assert!(fresh.starts_with("Session"), "{fresh}");
+    assert!(fresh.contains("finished: false"), "{fresh}");
+    assert!(fresh.contains("queued_events: 0"), "{fresh}");
+
+    let finished = format!("{:?}", finished_session());
+    assert!(finished.contains("finished: true"), "{finished}");
+    assert!(!finished.contains("queued_events: 0"), "{finished}");
+    assert!(!finished.contains("0.0"), "{finished}");
+}
