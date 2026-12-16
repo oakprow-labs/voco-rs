@@ -13,6 +13,7 @@ One JSON object per event, one per line (JSON Lines), field order fixed so logs 
 - `u64` values are written as plain integers; non-finite floats as `null`.
 - Audio is never inlined. An event carrying samples holds `"audio":{"id":N,"sample_rate":R,"samples":S}`; the samples travel separately as binary, `id` counting up from 0 per encoder or session.
 - The text range of a TTS frame is `"covers_text_range":[start,end]`.
+- A line is at most `MAX_LINE_BYTES` (1 MiB, 1 048 576 bytes), its newline not counted. Escaping can double a text's size, so the limit is on the encoded line, not the text. `Encoder::encode` returns `WireError::LineTooLong { bytes }` for a longer one and its audio ids do not advance; the caller keeps each event under the limit (a long text delta sent as several deltas, each with its own seq). Readers such as `voco-adapter` accept every line up to the limit.
 
 ## Variants (v1)
 
