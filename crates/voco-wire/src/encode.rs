@@ -8,7 +8,10 @@ use crate::{MAX_LINE_BYTES, WIRE_VERSION};
 #[non_exhaustive]
 pub enum WireError {
     UnknownVariant(&'static str),
-    LineTooLong { bytes: usize },
+    #[non_exhaustive]
+    LineTooLong {
+        bytes: usize,
+    },
 }
 
 impl fmt::Display for WireError {

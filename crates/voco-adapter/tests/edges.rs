@@ -123,11 +123,10 @@ async fn an_encoded_line_exactly_at_the_limit_reaches_the_parent() {
 async fn a_line_one_byte_over_the_limit_is_refused_by_both_sides() {
     guarded(async {
         let text = text_for_line_len(MAX_LINE_BYTES + 1);
-        assert_eq!(
-            Encoder::new().encode(&final_event(text.clone())),
-            Err(WireError::LineTooLong {
-                bytes: MAX_LINE_BYTES + 1
-            })
+        let result = Encoder::new().encode(&final_event(text.clone()));
+        assert!(
+            matches!(result, Err(WireError::LineTooLong { bytes, .. }) if bytes == MAX_LINE_BYTES + 1),
+            "{result:?}"
         );
         let line = final_line(&text);
         assert_eq!(line.len(), MAX_LINE_BYTES + 1);

@@ -44,18 +44,20 @@ fn a_line_exactly_at_the_limit_is_encoded() {
 
 #[test]
 fn a_line_one_byte_over_the_limit_is_refused() {
-    assert_eq!(
-        encode(&escaped_delta_of_line_len(MAX_LINE_BYTES + 1)),
-        Err(WireError::LineTooLong {
-            bytes: MAX_LINE_BYTES + 1
-        })
+    let result = encode(&escaped_delta_of_line_len(MAX_LINE_BYTES + 1));
+    assert!(
+        matches!(result, Err(WireError::LineTooLong { bytes, .. }) if bytes == MAX_LINE_BYTES + 1),
+        "{result:?}"
     );
 }
 
 #[test]
 fn the_stress_case_of_600_000_quotes_is_refused() {
     let result = encode(&delta("\"".repeat(600_000)));
-    assert_eq!(result, Err(WireError::LineTooLong { bytes: 1_200_080 }));
+    assert!(
+        matches!(result, Err(WireError::LineTooLong { bytes, .. }) if bytes == 1_200_080),
+        "{result:?}"
+    );
     let message = result.unwrap_err().to_string();
     assert!(message.contains("1200080"), "{message}");
     assert!(message.contains(&MAX_LINE_BYTES.to_string()), "{message}");
