@@ -80,6 +80,7 @@ struct Run<P> {
     protocol: P,
     input: Option<Input>,
     cancel: CancelToken,
+    speculate: bool,
     turn: TurnId,
     seq: u64,
     state: State,
@@ -91,6 +92,7 @@ pub(crate) fn run<P: Protocol>(
     client: Client,
     input: Input,
     cancel: CancelToken,
+    speculate: bool,
     build: impl FnOnce(String) -> Request + Send + 'static,
     protocol: P,
 ) -> EventStream<MidOutput> {
@@ -100,6 +102,7 @@ pub(crate) fn run<P: Protocol>(
         protocol,
         input: Some(input),
         cancel,
+        speculate,
         turn: TurnId(0),
         seq: 0,
         state: State::Waiting,
@@ -116,6 +119,11 @@ pub(crate) fn run<P: Protocol>(
 impl<P: Protocol> Run<P> {
     async fn next(&mut self) -> Option<Result<Event<MidOutput>, Error>> {
         loop {
+            if self.discarded() {
+                self.pending.clear();
+                self.finish();
+                return None;
+            }
             if let Some(out) = self.pending.pop_front() {
                 let seq = self.seq;
                 self.seq += 1;
@@ -132,6 +140,12 @@ impl<P: Protocol> Run<P> {
         }
     }
 
+    fn discarded(&mut self) -> bool {
+        self.cancel.is_cancelled()
+            || (!self.pending.is_empty()
+                && cancel_message(&mut self.input).now_or_never().is_some())
+    }
+
     fn finish(&mut self) {
         self.state = State::Finished;
         self.input = None;
@@ -146,7 +160,8 @@ impl<P: Protocol> Run<P> {
         let Some(build) = self.build.take() else {
             return self.finish();
         };
-        let Some((turn, text)) = await_request(&mut self.input, &self.cancel).await else {
+        let Some((turn, text)) = await_request(&mut self.input, &self.cancel, self.speculate).await
+        else {
             return self.finish();
         };
         self.turn = turn;
@@ -266,6 +281,7 @@ async fn cancel_message(input: &mut Option<Input>) {
 async fn await_request(
     input: &mut Option<Input>,
     cancel: &CancelToken,
+    speculate: bool,
 ) -> Option<(TurnId, String)> {
     let mut cancelled = pin!(cancelled(cancel).fuse());
     let stream = input.as_mut()?;
@@ -276,6 +292,11 @@ async fn await_request(
                 let event = event?;
                 match event.kind {
                     MidInput::UserText { kind: TextKind::Final, text, .. } => {
+                        return Some((event.turn_id, text));
+                    }
+                    MidInput::UserText { kind: TextKind::Partial, text, speculative: true }
+                        if speculate =>
+                    {
                         return Some((event.turn_id, text));
                     }
                     MidInput::Cancel(_) => return None,

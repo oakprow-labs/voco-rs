@@ -1,5 +1,7 @@
 #![allow(dead_code, clippy::expect_used)]
 
+pub mod spec;
+
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -81,6 +83,16 @@ pub fn done() -> Step {
 
 pub fn ping() -> Step {
     event("ping", "{\"type\": \"ping\"}")
+}
+
+pub fn one_frame(steps: Vec<Step>) -> Step {
+    let mut bytes = Vec::new();
+    for step in steps {
+        if let Step::Send(part) = step {
+            bytes.extend(part);
+        }
+    }
+    Step::Send(bytes)
 }
 
 /// A full well-formed reply: start, block start, the deltas, block stop, message delta, stop.

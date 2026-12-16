@@ -23,6 +23,7 @@ pub struct AnthropicConfig {
     pub system: Option<String>,
     pub max_tokens: u32,
     pub api_version: String,
+    pub can_speculate: bool,
 }
 
 impl AnthropicConfig {
@@ -34,6 +35,7 @@ impl AnthropicConfig {
             system: None,
             max_tokens: DEFAULT_MAX_TOKENS,
             api_version: DEFAULT_API_VERSION.into(),
+            can_speculate: false,
         }
     }
 
@@ -56,6 +58,11 @@ impl AnthropicConfig {
         self.system = Some(system.into());
         self
     }
+
+    pub fn can_speculate(mut self, value: bool) -> Self {
+        self.can_speculate = value;
+        self
+    }
 }
 
 pub struct AnthropicMid {
@@ -76,7 +83,10 @@ impl AnthropicMid {
 
 impl Mid for AnthropicMid {
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default().takes_text(true).emits_text(true)
+        Capabilities::default()
+            .takes_text(true)
+            .emits_text(true)
+            .can_speculate(self.config.can_speculate)
     }
 
     fn run(
@@ -89,6 +99,7 @@ impl Mid for AnthropicMid {
             self.client.clone(),
             input,
             cancel,
+            self.config.can_speculate,
             move |text| build_request(&config, text),
             Events::default(),
         )
