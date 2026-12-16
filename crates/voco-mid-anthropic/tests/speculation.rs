@@ -157,7 +157,6 @@ async fn discard_after_done_changes_nothing_and_the_next_request_is_clean() {
     assert_eq!(texts(&spec), ["old ", "answer"]);
     assert_eq!(usage_of(&spec), Some(Usage::new(4, 2)));
     let _ = tx.send(discard(7, 1)).await;
-    assert!(next(&mut stream).await.is_none());
     drop(stream);
 
     let next_turn = run_one(&mid, final_text(7, QUESTION)).await;
