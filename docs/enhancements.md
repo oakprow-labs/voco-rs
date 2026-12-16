@@ -209,6 +209,46 @@ body data").
 
 **Source.** PR #48.
 
+### Concurrent fills of one clip both download
+
+**Limit.** Two threads that call `Store::ensure` on the same uncached (or
+corrupt) clip at once both fetch it; there is no in-process dedupe. Each
+writes its own temp file and renames it over the clip, so both succeed and
+the file is correct, but the bytes are downloaded twice.
+
+**When it matters.** When tests or tools fill the cache from many threads
+and one clip is large or comes from a rate-limited host (an archive clip
+then also waits out a second 5 s turn).
+
+**Options.** A per-path lock in the store, held across the cache check,
+fetch and rename, so the second caller finds a hit (recommended, a few
+lines with a `Mutex` per path); a lock file next to the clip, which also
+covers several processes but needs cleanup after a crash; keep both
+downloads (current).
+
+**Source.** The 0.1.0 freeze stress test (store shard), fix PR on
+`work/freeze-fix-testdata`.
+
+### The archive pacing key is the URL authority as written
+
+**Limit.** Requests are paced per lowercased URL authority, which includes
+any userinfo and an explicit port. `https://www.openslr.org` and
+`https://www.openslr.org:443`, or `http://user@h` and `http://h`, are paced
+separately.
+
+**When it matters.** Only if a redirect `Location` or a manifest URL names
+the same archive host in another form; the bundled archive URL is fixed and
+a test holds archive clips to `https://www.openslr.org`. Low.
+
+**Options.** Key on the lowercased host plus the port, with the scheme's
+default port filled in and userinfo dropped (recommended, a few lines in
+`host_key`); key on the host alone, which would also pace two services on
+different ports of one machine together; keep the authority string
+(current).
+
+**Source.** The 0.1.0 freeze stress test (range and HTTP shard), fix PR on
+`work/freeze-fix-testdata`.
+
 ## Latency benchmark: text Mids only
 
 **Limit.** `run_benchmark` replays scripted turns through the fake backends
