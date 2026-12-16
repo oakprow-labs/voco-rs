@@ -568,17 +568,18 @@ a cancel in the core trait and so needs GP's approval.
 rejects. The encoder does not split it: a split text delta would need seq
 numbers the producer has already given to later events, and `TurnGate` admits
 only a rising seq. A tool call, an error message or a transcript that long
-cannot be split at all. `WireLog` turns the refusal into an error, and the
-MCP session (`voco-mcp`, `record`) leaves such an event out of its event list
-without a word.
+cannot be split at all. `WireLog` turns the refusal into an
+`Error::Unsupported` whose message names the length and the limit, and the
+MCP session (`voco-mcp`) records a Mid `error` event in its place and ends
+the turn.
 
 **When it matters.** Only for a single event of about half a megabyte of
 text or more (escaping can double it), far above per-token deltas.
 
 **Options.**
 
-- Producers keep deltas small; report the refusal in the MCP session rather
-  than drop the event silently (recommended, cheap).
+- Producers keep deltas small, and the MCP session reports the refusal as
+  a Mid error (recommended, cheap; done).
 - A continuation field in wire v2, so a long text travels as several lines
   of one event.
 - A higher limit on both sides, which moves the boundary without removing it.
