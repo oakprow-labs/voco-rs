@@ -10,8 +10,7 @@ first, and where it came from. Remove an entry when a milestone takes it up.
 ### About 120 public items have no rustdoc
 
 **Limit.** Most public items of `voco-audio` and `voco-testdata` have no `///`
-comment (about 48 and 76); a script count at the 0.1.0 freeze found about 190
-undocumented items across three crates, and `voco-vad` is now done. Their behaviour is written down in
+comment (about 48 and 76, so about 124 in all); `voco-vad` is now documented. Their behaviour is written down in
 the `docs/api-m*.md` notes instead, so `cargo doc` shows bare signatures. No
 `missing_docs` lint is set, so CI does not catch it.
 
