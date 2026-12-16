@@ -23,7 +23,7 @@ fn paused_with(config: OverlapConfig) -> Result<Conversation, Error> {
     conversation.agent_text("hello world")?;
     assert!(conversation.agent_audio(&audio(0, 100, 0..6))?);
     assert!(conversation.agent_audio(&audio(1, 100, 6..11))?);
-    conversation.played_up_to(PlayedUpTo(150));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(150));
     let step = conversation.handle(TurnSignal::SpeechStarted)?;
     assert_eq!(step.actions, [TurnAction::PausePlayback]);
     Ok(conversation)
@@ -296,7 +296,7 @@ fn the_heard_text_moves_on_after_a_resume() {
     conversation
         .overlap(100, OverlapInput::SpeechStopped)
         .unwrap();
-    conversation.played_up_to(PlayedUpTo(200));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(200));
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     let step = conversation
         .overlap(300, transcript("that is wrong"))

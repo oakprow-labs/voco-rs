@@ -109,7 +109,8 @@ impl Call {
 
     fn play(&mut self, frames: u64) {
         self.render(frames);
-        self.conversation.played_up_to(PlayedUpTo(self.played()));
+        self.conversation
+            .played_up_to(TurnId(0), PlayedUpTo(self.played()));
     }
 
     fn apply(&mut self, step: &ConversationStep) {

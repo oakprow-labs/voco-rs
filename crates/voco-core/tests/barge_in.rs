@@ -62,7 +62,7 @@ fn an_illegal_signal_is_refused_and_changes_nothing() {
 #[test]
 fn a_finished_turn_keeps_the_whole_agent_text() {
     let mut conversation = hello_world_or_error().unwrap();
-    conversation.played_up_to(PlayedUpTo(50));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(50));
     let step = conversation.handle(TurnSignal::AgentFinished).unwrap();
     assert_eq!(step, ConversationStep::default());
     assert_eq!(
@@ -84,7 +84,7 @@ fn speech_over_the_agent_pauses_and_records_nothing_yet() {
 #[test]
 fn an_interruption_keeps_only_the_played_text() {
     let mut conversation = hello_world_or_error().unwrap();
-    conversation.played_up_to(PlayedUpTo(150));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(150));
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     let step = conversation
         .handle(TurnSignal::InterruptionConfirmed)
@@ -117,7 +117,7 @@ fn an_interruption_keeps_only_the_played_text() {
 #[test]
 fn an_interruption_without_pause_also_truncates() {
     let mut conversation = hello_world_or_error().unwrap();
-    conversation.played_up_to(PlayedUpTo(200));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(200));
     let step = conversation
         .handle(TurnSignal::InterruptionConfirmed)
         .unwrap();
@@ -151,10 +151,10 @@ fn an_interruption_before_any_audio_played_adds_no_agent_entry() {
 #[test]
 fn the_latest_played_position_is_used() {
     let mut conversation = hello_world_or_error().unwrap();
-    conversation.played_up_to(PlayedUpTo(99));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(99));
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     conversation.handle(TurnSignal::BackchannelOrNoise).unwrap();
-    conversation.played_up_to(PlayedUpTo(100));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(100));
     let step = conversation
         .handle(TurnSignal::InterruptionConfirmed)
         .unwrap();
@@ -169,8 +169,8 @@ fn the_latest_played_position_is_used() {
 #[test]
 fn a_lower_played_position_does_not_move_back() {
     let mut conversation = hello_world_or_error().unwrap();
-    conversation.played_up_to(PlayedUpTo(100));
-    conversation.played_up_to(PlayedUpTo(99));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(100));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(99));
     assert_eq!(conversation.heard_text(), "hello ");
 }
 
@@ -185,7 +185,7 @@ fn late_audio_of_the_cancelled_turn_is_not_played() {
     conversation.handle(TurnSignal::EndOfTurn).unwrap();
     conversation.agent_text("ok").unwrap();
     assert!(!conversation.agent_audio(&audio(0, 3, 100, 0..2)).unwrap());
-    conversation.played_up_to(PlayedUpTo(1_000));
+    conversation.played_up_to(TurnId(1), PlayedUpTo(1_000));
     assert_eq!(conversation.heard_text(), "");
     assert!(conversation.agent_audio(&audio(1, 0, 10, 0..2)).unwrap());
     assert_eq!(conversation.heard_text(), "ok");
@@ -195,7 +195,7 @@ fn late_audio_of_the_cancelled_turn_is_not_played() {
 fn audio_of_another_turn_is_not_played() {
     let mut conversation = speaking_or_error("hi", "hello").unwrap();
     assert!(!conversation.agent_audio(&audio(5, 0, 10, 0..5)).unwrap());
-    conversation.played_up_to(PlayedUpTo(10));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(10));
     assert_eq!(conversation.heard_text(), "");
 }
 
@@ -206,7 +206,7 @@ fn duplicate_and_reordered_audio_is_not_played() {
     assert!(!conversation.agent_audio(&audio(0, 1, 10, 2..4)).unwrap());
     assert!(!conversation.agent_audio(&audio(0, 0, 10, 2..4)).unwrap());
     assert!(conversation.agent_audio(&audio(0, 2, 10, 2..5)).unwrap());
-    conversation.played_up_to(PlayedUpTo(20));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(20));
     assert_eq!(conversation.heard_text(), "hello");
 }
 
@@ -222,7 +222,7 @@ fn agent_audio_while_paused_is_still_recorded() {
     let mut conversation = speaking_or_error("hi", "hello world").unwrap();
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     assert!(conversation.agent_audio(&audio(0, 0, 10, 0..5)).unwrap());
-    conversation.played_up_to(PlayedUpTo(10));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(10));
     assert_eq!(conversation.heard_text(), "hello");
 }
 
@@ -289,7 +289,7 @@ fn a_finished_turn_with_no_agent_text_adds_no_agent_entry() {
 #[test]
 fn the_next_turn_starts_with_a_fresh_tracker() {
     let mut conversation = hello_world_or_error().unwrap();
-    conversation.played_up_to(PlayedUpTo(200));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(200));
     conversation.handle(TurnSignal::AgentFinished).unwrap();
     assert_eq!(conversation.heard_text(), "");
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
@@ -297,9 +297,9 @@ fn the_next_turn_starts_with_a_fresh_tracker() {
     conversation.handle(TurnSignal::EndOfTurn).unwrap();
     conversation.agent_text("yes").unwrap();
     assert!(conversation.agent_audio(&audio(1, 0, 10, 0..3)).unwrap());
-    conversation.played_up_to(PlayedUpTo(9));
+    conversation.played_up_to(TurnId(1), PlayedUpTo(9));
     assert_eq!(conversation.heard_text(), "");
-    conversation.played_up_to(PlayedUpTo(10));
+    conversation.played_up_to(TurnId(1), PlayedUpTo(10));
     assert_eq!(conversation.heard_text(), "yes");
 }
 
@@ -307,7 +307,7 @@ fn the_next_turn_starts_with_a_fresh_tracker() {
 fn a_position_reported_while_the_user_speaks_is_ignored() {
     let mut conversation = Conversation::new();
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
-    conversation.played_up_to(PlayedUpTo(1_000));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(1_000));
     conversation.user_text("hi").unwrap();
     conversation.handle(TurnSignal::EndOfTurn).unwrap();
     conversation.agent_text("hello world").unwrap();
@@ -329,7 +329,7 @@ fn a_position_reported_while_the_user_speaks_is_ignored() {
 fn a_position_reported_after_the_agent_finished_is_ignored() {
     let mut conversation = hello_world_or_error().unwrap();
     conversation.handle(TurnSignal::AgentFinished).unwrap();
-    conversation.played_up_to(PlayedUpTo(1_000));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(1_000));
     conversation.handle(TurnSignal::SpeechStarted).unwrap();
     conversation.user_text("again").unwrap();
     conversation.handle(TurnSignal::EndOfTurn).unwrap();
@@ -343,7 +343,7 @@ fn a_leading_chunk_of_zero_frames_is_not_heard_at_sample_zero() {
     let mut conversation = speaking_or_error("hi", "hello world").unwrap();
     assert!(conversation.agent_audio(&audio(0, 0, 0, 0..5)).unwrap());
     assert!(conversation.agent_audio(&audio(0, 1, 100, 5..11)).unwrap());
-    conversation.played_up_to(PlayedUpTo(0));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(0));
     let step = conversation
         .handle(TurnSignal::InterruptionConfirmed)
         .unwrap();
@@ -364,6 +364,6 @@ fn a_refused_chunk_can_be_sent_again_with_the_same_seq() {
         Err(Error::Backend(_))
     ));
     assert!(conversation.agent_audio(&audio(0, 0, 10, 0..5)).unwrap());
-    conversation.played_up_to(PlayedUpTo(10));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(10));
     assert_eq!(conversation.heard_text(), "hello");
 }

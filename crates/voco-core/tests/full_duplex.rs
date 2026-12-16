@@ -116,7 +116,7 @@ fn interrupt_at(sample: u64) -> Result<Outcome, Error> {
     }
 
     play(&playback, sample);
-    conversation.played_up_to(PlayedUpTo(playback.played_frames() - baseline));
+    conversation.played_up_to(TurnId(0), PlayedUpTo(playback.played_frames() - baseline));
     let mut actions = Vec::new();
     for action in conversation.handle(TurnSignal::SpeechStarted)?.actions {
         if action == TurnAction::PausePlayback {
