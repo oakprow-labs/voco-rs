@@ -146,6 +146,20 @@ fn a_kernel_table_just_over_the_cap_is_invalid() {
 }
 
 #[test]
+fn a_table_of_many_phases_up_to_the_cap_is_accepted() -> Result<(), AudioError> {
+    Resampler::new(4_095, 1_024)?;
+    Ok(())
+}
+
+#[test]
+fn a_table_of_many_phases_just_over_the_cap_is_invalid() {
+    assert!(matches!(
+        Resampler::new(4_097, 1_024),
+        Err(AudioError::InvalidConfig(_))
+    ));
+}
+
+#[test]
 fn huge_downsampling_ratios_are_invalid_without_building_the_filter() {
     for from in [1_000_000, u32::MAX] {
         assert!(matches!(
