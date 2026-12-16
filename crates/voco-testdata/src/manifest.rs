@@ -6,6 +6,7 @@ use serde::Deserialize;
 use crate::{Error, LicenseAllowList};
 
 const SCHEMA: u32 = 1;
+const MAX_MEMBER_NAME: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -27,10 +28,18 @@ pub struct Segment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
+pub struct ArchiveMember {
+    pub path: String,
+    pub prefix_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Clip {
     pub id: String,
     pub path: String,
     pub url: Option<String>,
+    pub archive: Option<ArchiveMember>,
     pub sha256: String,
     pub sample_rate: u32,
     pub segments: Vec<Segment>,
@@ -84,6 +93,8 @@ struct RawClip {
     id: String,
     path: String,
     url: Option<String>,
+    member: Option<String>,
+    prefix_bytes: Option<u64>,
     sha256: String,
     sample_rate: u32,
     #[serde(default)]
@@ -223,6 +234,7 @@ fn build_clip(raw: RawClip) -> Result<Clip, Error> {
             raw.id
         )));
     }
+    let archive = build_archive(&raw)?;
     if !is_lower_hex(&raw.sha256, 64) {
         return Err(invalid(format!(
             "clip {}: sha256 must be 64 lowercase hex digits",
@@ -250,10 +262,43 @@ fn build_clip(raw: RawClip) -> Result<Clip, Error> {
         id: raw.id,
         path: raw.path,
         url: raw.url,
+        archive,
         sha256: raw.sha256,
         sample_rate: raw.sample_rate,
         segments,
     })
+}
+
+fn build_archive(raw: &RawClip) -> Result<Option<ArchiveMember>, Error> {
+    let (path, prefix_bytes) = match (&raw.member, raw.prefix_bytes) {
+        (None, None) => return Ok(None),
+        (Some(path), Some(prefix_bytes)) => (path, prefix_bytes),
+        _ => {
+            return Err(invalid(format!(
+                "clip {}: member and prefix_bytes must be given together",
+                raw.id
+            )));
+        }
+    };
+    if raw.url.is_none() {
+        return Err(invalid(format!(
+            "clip {}: an archive member needs the archive's url",
+            raw.id
+        )));
+    }
+    if path.trim().is_empty() || path.len() > MAX_MEMBER_NAME || path.contains('\0') {
+        return Err(invalid(format!(
+            "clip {}: member must be a tar name of 1 to {MAX_MEMBER_NAME} bytes",
+            raw.id
+        )));
+    }
+    if prefix_bytes == 0 {
+        return Err(invalid(format!("clip {}: prefix_bytes is zero", raw.id)));
+    }
+    Ok(Some(ArchiveMember {
+        path: path.clone(),
+        prefix_bytes,
+    }))
 }
 
 fn is_absolute_url(url: &str) -> bool {

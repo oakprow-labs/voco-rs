@@ -92,10 +92,9 @@ fn fetch(server: &Server, prefix: u64) -> Result<Vec<u8>, Error> {
 }
 
 fn fetch_error(got: Result<Vec<u8>, Error>) -> String {
-    match got {
-        Ok(bytes) => panic!("fetched {} bytes, expected an error", bytes.len()),
-        Err(Error::Fetch(message)) => message,
-        Err(other) => panic!("expected a fetch error, got {other:?}"),
+    match got.expect_err("expected an error") {
+        Error::Fetch(message) => message,
+        other => format!("not a fetch error: {other:?}"),
     }
 }
 
