@@ -209,25 +209,27 @@ body data").
 
 **Source.** PR #48.
 
-## Latency benchmark: no hardware label, text Mids only
+## Latency benchmark: text Mids only
 
 **Limit.** `run_benchmark` replays scripted turns through the fake backends
-with scripted stage delays. `run_benchmark_with` adds a speculation option and
-`BenchmarkRun::speculation` says whether a run speculated, but the report has
-no label for the hardware, and it refuses speech-to-speech Mids.
+with scripted stage delays and refuses speech-to-speech Mids
+(`Error::Unsupported`): their first output is audio, so the Mid and TTS rows
+need their own definition. The hardware label is no longer open:
+`BenchmarkOptions::hardware` is carried onto `BenchmarkRun::hardware`.
 
-**When it matters.** For the M9 acceptance check, which reports p50 and p90 on
-named hardware, with and without speculation, over the same recorded
+**When it matters.** For the M9 acceptance check on a speech-to-speech Mid,
+which reports p50 and p90 with and without speculation over the same recorded
 conversations.
 
 **Options.**
 
-- Add a hardware label to `BenchmarkOptions` and `BenchmarkRun` when the real
-  backends land (recommended).
-- Keep the report bare and let the CLI print the label.
+- Define the rows for a speech-to-speech Mid (first audio out in place of the
+  first text token and TTS audio) when such a backend lands (recommended).
+- Keep refusing them and time speech-to-speech outside the benchmark.
 
 **Source.** [api-m9.md](api-m9.md), "Open points"; M9 part 1 pull request;
-the speculation label came with M8b part 2.
+the speculation label came with M8b part 2; the hardware label with the M9
+hardware-label follow-up.
 
 ## Latency tracer: the first speech end of a turn is kept
 
