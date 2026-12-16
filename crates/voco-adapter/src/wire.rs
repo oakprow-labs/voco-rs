@@ -1,11 +1,11 @@
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use voco_core::{AudioFrame, Capabilities, Event, SttEvent, TtsOutput, TurnId};
-use voco_wire::WIRE_VERSION;
+use voco_wire::{MAX_LINE_BYTES, WIRE_VERSION};
 
 use crate::launch::BoxReader;
 
-const MAX_LINE: u64 = 1 << 20;
+const MAX_LINE: u64 = MAX_LINE_BYTES as u64;
 const MAX_SAMPLES: u64 = 1 << 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::future::pending;
+use std::future::{Future, pending};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,15 +95,40 @@ pub(crate) async fn connect<T: Decode>(
     launcher: &dyn Launch,
     options: &AdapterOptions,
 ) -> Result<(Connection, Capabilities), Error> {
-    let channel = launcher.launch().await?;
+    connect_unless::<T>(launcher, options, pending())
+        .await
+        .and_then(|connected| connected.ok_or_else(|| failure("the connection was cancelled")))
+}
+
+/// Connects as [`connect`] does, unless `cancelled` resolves first. A
+/// connection cut off half way is dropped at once, its child killed, with no
+/// `cancel` line: the child has not finished its handshake.
+async fn connect_unless<T: Decode>(
+    launcher: &dyn Launch,
+    options: &AdapterOptions,
+    cancelled: impl Future<Output = ()>,
+) -> Result<Option<(Connection, Capabilities)>, Error> {
+    let mut cancelled = pin!(cancelled.fuse());
+    let channel = select_biased! {
+        () = cancelled.as_mut() => return Ok(None),
+        channel = launcher.launch().fuse() => channel?,
+    };
     let mut connection = Connection {
         reader: Reader::new(channel.reader),
         writer: channel.writer,
         child: channel.child,
     };
-    match handshake::<T>(&mut connection, options.reply_timeout).await {
-        Ok(capabilities) => Ok((connection, capabilities)),
-        Err(message) => {
+    let shaken = select_biased! {
+        () = cancelled.as_mut() => None,
+        shaken = handshake::<T>(&mut connection, options.reply_timeout).fuse() => Some(shaken),
+    };
+    match shaken {
+        None => {
+            tokio::spawn(connection.close(Duration::ZERO));
+            Ok(None)
+        }
+        Some(Ok(capabilities)) => Ok(Some((connection, capabilities))),
+        Some(Err(message)) => {
             connection.close(options.exit_grace).await;
             Err(failure(message))
         }
@@ -119,14 +144,17 @@ async fn handshake<T: Decode>(
     connection: &mut Connection,
     reply_timeout: Duration,
 ) -> Result<Capabilities, String> {
-    let deadline = Instant::now() + reply_timeout;
+    let deadline = Instant::now().checked_add(reply_timeout);
     let timed_out = || format!("timed out after {reply_timeout:?} waiting for the child's hello");
     let sent = async {
         write(&mut connection.writer, &wire::hello(T::ROLE), None).await?;
         connection.reader.next::<T>().await
     };
-    let reply = timeout_at(deadline, sent).await.map_err(|_| timed_out())?;
-    if deadline_reached(Instant::now(), deadline) {
+    let reply = match deadline {
+        Some(deadline) => timeout_at(deadline, sent).await.map_err(|_| timed_out())?,
+        None => sent.await,
+    };
+    if deadline.is_some_and(|deadline| deadline_reached(Instant::now(), deadline)) {
         return Err(timed_out());
     }
     match reply? {
@@ -161,6 +189,7 @@ enum Note {
     Flushed,
     Ended,
     Cancelled,
+    WriteFailed,
 }
 
 async fn cancelled(cancel: &CancelToken) {
@@ -299,7 +328,13 @@ async fn write_loop(
             cut_off = true;
             break;
         };
-        if written.is_err() || out.mark == Mark::Cancel {
+        if written.is_err() {
+            if out.mark != Mark::Cancel {
+                let _ = state.notes.unbounded_send(Note::WriteFailed);
+            }
+            break;
+        }
+        if out.mark == Mark::Cancel {
             break;
         }
     }
@@ -328,6 +363,7 @@ struct Running<T> {
     reader: Option<JoinHandle<()>>,
     child: Option<Child>,
     ended: bool,
+    write_failed: bool,
     open_flushes: usize,
     last: Instant,
 }
@@ -374,7 +410,8 @@ async fn step<T: Decode>(state: State<T>) -> (Option<Result<Event<T>, Error>>, S
             look_ahead,
             cancel,
         } => match start(&*launcher, options, input, look_ahead, cancel).await {
-            Ok(running) => Box::new(running),
+            Ok(Some(running)) => Box::new(running),
+            Ok(None) => return (None, State::Finished),
             Err(error) => return (Some(Err(error)), State::Finished),
         },
         State::Running(running) => running,
@@ -395,8 +432,14 @@ async fn start<T: Decode>(
     input: BoxStream<'static, Outgoing>,
     look_ahead: bool,
     cancel: CancelToken,
-) -> Result<Running<T>, Error> {
-    let (connection, _) = connect::<T>(launcher, &options).await?;
+) -> Result<Option<Running<T>>, Error> {
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    let Some((connection, _)) = connect_unless::<T>(launcher, &options, cancelled(&cancel)).await?
+    else {
+        return Ok(None);
+    };
     let (note_sender, notes) = unbounded();
     let (message_sender, messages) = channel(READ_AHEAD);
     let writer = tokio::spawn(write_loop(
@@ -407,7 +450,7 @@ async fn start<T: Decode>(
         note_sender,
     ));
     let reader = tokio::spawn(read_loop(connection.reader, message_sender));
-    Ok(Running {
+    Ok(Some(Running {
         messages,
         notes,
         cancel,
@@ -416,14 +459,23 @@ async fn start<T: Decode>(
         reader: Some(reader),
         child: connection.child,
         ended: false,
+        write_failed: false,
         open_flushes: 0,
         last: Instant::now(),
-    })
+    }))
 }
 
 impl<T: Decode> Running<T> {
+    /// `None` while the child may stay quiet, and also when the timeout is
+    /// too long to add to the clock, which then means no deadline.
     fn deadline(&self) -> Option<Instant> {
-        (self.ended || self.open_flushes > 0).then(|| self.last + self.options.reply_timeout)
+        self.waiting()
+            .then(|| self.last.checked_add(self.options.reply_timeout))
+            .flatten()
+    }
+
+    fn waiting(&self) -> bool {
+        self.ended || self.write_failed || self.open_flushes > 0
     }
 
     async fn next(&mut self) -> Option<Result<Event<T>, Error>> {
@@ -442,17 +494,18 @@ impl<T: Decode> Running<T> {
             let message = select_biased! {
                 note = self.notes.next() => match note {
                     Some(Note::Flushed) => {
-                        if self.deadline().is_none() {
-                            self.last = Instant::now();
-                        }
+                        self.start_waiting();
                         self.open_flushes += 1;
                         continue;
                     }
                     Some(Note::Ended) => {
-                        if self.deadline().is_none() {
-                            self.last = Instant::now();
-                        }
+                        self.start_waiting();
                         self.ended = true;
+                        continue;
+                    }
+                    Some(Note::WriteFailed) => {
+                        self.start_waiting();
+                        self.write_failed = true;
                         continue;
                     }
                     Some(Note::Cancelled) => {
@@ -494,6 +547,12 @@ impl<T: Decode> Running<T> {
                 }
                 Some(Err(message)) => return self.fail(message).await,
             }
+        }
+    }
+
+    fn start_waiting(&mut self) {
+        if !self.waiting() {
+            self.last = Instant::now();
         }
     }
 
