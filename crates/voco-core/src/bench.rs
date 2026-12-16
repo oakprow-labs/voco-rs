@@ -14,77 +14,107 @@ use crate::types::{
     TextKind, Tts, TtsInput, TtsOutput, TurnId,
 };
 
+/// Simulated time each stage takes in a benchmark turn.
+///
+/// The benchmark advances a [`ManualClock`] by these amounts, so results are exact and repeatable. Every delay defaults to zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StageDelays {
+    /// Time from the end of speech to the endpoint decision.
     pub endpointing: Duration,
+    /// Time from the endpoint decision to the final transcript.
     pub stt_final: Duration,
+    /// Time from the mid request to its first output.
     pub mid_first_token: Duration,
+    /// Time from the text-to-speech request to its first audio.
     pub tts_first_audio: Duration,
+    /// Time from the first audio to the first speaker sample.
     pub output: Duration,
 }
 
 impl StageDelays {
+    /// Sets [`StageDelays::endpointing`].
     pub fn endpointing(mut self, value: Duration) -> Self {
         self.endpointing = value;
         self
     }
+    /// Sets [`StageDelays::stt_final`].
     pub fn stt_final(mut self, value: Duration) -> Self {
         self.stt_final = value;
         self
     }
+    /// Sets [`StageDelays::mid_first_token`].
     pub fn mid_first_token(mut self, value: Duration) -> Self {
         self.mid_first_token = value;
         self
     }
+    /// Sets [`StageDelays::tts_first_audio`].
     pub fn tts_first_audio(mut self, value: Duration) -> Self {
         self.tts_first_audio = value;
         self
     }
+    /// Sets [`StageDelays::output`].
     pub fn output(mut self, value: Duration) -> Self {
         self.output = value;
         self
     }
 }
 
+/// One scripted turn for the benchmark to replay.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct BenchTurn {
+    /// The speech-to-text events the turn produces, in order.
     pub script: Vec<SttEvent>,
+    /// How long each stage takes on this turn.
     pub delays: StageDelays,
 }
 
 impl BenchTurn {
+    /// Creates a turn from a speech-to-text script and its stage delays.
     pub fn new(script: Vec<SttEvent>, delays: StageDelays) -> Self {
         Self { script, delays }
     }
 }
 
+/// Optional settings for [`run_benchmark_with`].
+///
+/// The default replays turns without speculation and attaches no hardware label.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct BenchmarkOptions {
+    /// Speculation settings. When set, the replay speculates on partial transcripts and the run reports its [`SpeculationStats`].
     pub speculation: Option<SpeculationConfig>,
+    /// A free-form label for the machine, copied into the run so results can be compared.
     pub hardware: Option<String>,
 }
 
 impl BenchmarkOptions {
+    /// Sets [`BenchmarkOptions::speculation`].
     pub fn speculation(mut self, config: SpeculationConfig) -> Self {
         self.speculation = Some(config);
         self
     }
+    /// Sets [`BenchmarkOptions::hardware`].
     pub fn hardware(mut self, label: impl Into<String>) -> Self {
         self.hardware = Some(label.into());
         self
     }
 }
 
+/// The result of replaying a list of turns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BenchmarkRun {
+    /// The latency trace of each turn, oldest first.
     pub traces: Vec<TurnTrace>,
+    /// The latency table computed from [`BenchmarkRun::traces`].
     pub report: LatencyReport,
+    /// The text the agent answered with on each turn, empty if it did not answer.
     pub agent_text: Vec<String>,
+    /// Speculation totals, present only if speculation was enabled.
     pub speculation: Option<SpeculationStats>,
+    /// The label from [`BenchmarkOptions::hardware`].
     pub hardware: Option<String>,
 }
 
@@ -106,6 +136,13 @@ impl Turn<'_> {
     }
 }
 
+/// Replays `turns` through `mid` and `tts` with default options.
+///
+/// See [`run_benchmark_with`].
+///
+/// # Errors
+///
+/// See [`run_benchmark_with`].
 pub async fn run_benchmark(
     turns: &[BenchTurn],
     mid: &dyn Mid,
@@ -115,6 +152,13 @@ pub async fn run_benchmark(
     run_benchmark_with(turns, mid, tts, clock, &BenchmarkOptions::default()).await
 }
 
+/// Replays `turns` through `mid` and `tts`, measuring each stage on `clock`.
+///
+/// Each turn's script is played by a scripted speech-to-text stage and the clock is advanced by the turn's [`StageDelays`], so the report shows exactly those delays. With speculation enabled, the mid request may start before the endpoint, as a live conversation would.
+///
+/// # Errors
+///
+/// Returns [`Error::Unsupported`] unless `mid` takes and emits text only, [`Error::Backend`] if the mid stage reports an error, and any error the stages or tracer return.
 pub async fn run_benchmark_with(
     turns: &[BenchTurn],
     mid: &dyn Mid,
