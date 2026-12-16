@@ -359,3 +359,110 @@ fn monotonic_clock_never_goes_backwards() {
     let second = clock.now();
     assert!(second >= first);
 }
+
+const LATER_MARKS: [Mark; 7] = [
+    Mark::SttFinal,
+    Mark::SpeculationStart,
+    Mark::MidRequest,
+    Mark::FirstMidToken,
+    Mark::TtsRequest,
+    Mark::FirstTtsAudio,
+    Mark::FirstSpeakerSample,
+];
+
+#[test]
+fn a_second_speech_end_before_the_endpoint_replaces_the_first() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 400);
+    record_at(&clock, &mut tracer, 1, Mark::EndpointDecision, 700);
+    record_at(&clock, &mut tracer, 1, Mark::FirstSpeakerSample, 1_000);
+    let turn = tracer.turns().next().unwrap();
+    assert_eq!(turn.mark(Mark::SpeechEnd), Some(ms(400)));
+    assert_eq!(turn.row(LatencyRow::Endpointing), Some(ms(300)));
+    assert_eq!(turn.row(LatencyRow::Total), Some(ms(600)));
+}
+
+#[test]
+fn resuming_speech_clears_the_discarded_speculation_marks() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SpeculationStart, 200);
+    record_at(&clock, &mut tracer, 1, Mark::MidRequest, 200);
+    record_at(&clock, &mut tracer, 1, Mark::FirstMidToken, 250);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 400);
+    let turn = tracer.turns().next().unwrap();
+    assert_eq!(turn.mark(Mark::SpeechEnd), Some(ms(400)));
+    assert_eq!(turn.mark(Mark::EndpointDecision), None);
+    for mark in LATER_MARKS {
+        assert_eq!(turn.mark(mark), None, "{mark:?}");
+    }
+    record_at(&clock, &mut tracer, 1, Mark::SpeculationStart, 500);
+    let turn = tracer.turns().next().unwrap();
+    assert_eq!(turn.mark(Mark::SpeculationStart), Some(ms(500)));
+}
+
+#[test]
+fn resuming_speech_clears_an_earlier_stt_final() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SttFinal, 150);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 400);
+    let turn = tracer.turns().next().unwrap();
+    assert_eq!(turn.mark(Mark::SttFinal), None);
+}
+
+#[test]
+fn a_speech_end_at_or_after_the_endpoint_is_ignored() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SpeculationStart, 200);
+    record_at(&clock, &mut tracer, 1, Mark::EndpointDecision, 400);
+    for at in [400, 401] {
+        record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, at);
+        let turn = tracer.turns().next().unwrap();
+        assert_eq!(turn.mark(Mark::SpeechEnd), Some(ms(100)), "at {at}");
+        assert_eq!(turn.mark(Mark::SpeculationStart), Some(ms(200)), "at {at}");
+        assert_eq!(turn.mark(Mark::EndpointDecision), Some(ms(400)), "at {at}");
+    }
+}
+
+#[test]
+fn a_speech_end_just_before_the_endpoint_wins() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 399);
+    record_at(&clock, &mut tracer, 1, Mark::EndpointDecision, 399);
+    let turn = tracer.turns().next().unwrap();
+    assert_eq!(turn.mark(Mark::SpeechEnd), Some(ms(399)));
+    assert_eq!(turn.row(LatencyRow::Endpointing), Some(Duration::ZERO));
+}
+
+#[test]
+fn a_repeated_speech_end_at_the_same_time_clears_nothing() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SpeculationStart, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    let turn = tracer.turns().next().unwrap();
+    assert_eq!(turn.mark(Mark::SpeechEnd), Some(ms(100)));
+    assert_eq!(turn.mark(Mark::SpeculationStart), Some(ms(100)));
+}
+
+#[test]
+fn a_speech_end_going_backwards_is_rejected_and_changes_nothing() {
+    let (clock, mut tracer) = tracer(1);
+    record_at(&clock, &mut tracer, 1, Mark::SpeechEnd, 100);
+    record_at(&clock, &mut tracer, 1, Mark::SpeculationStart, 500);
+    clock.set(ms(400));
+    assert_eq!(
+        tracer.record(TurnId(1), Mark::SpeechEnd),
+        Err(TraceError::ClockWentBackwards {
+            last: ms(500),
+            now: ms(400),
+        })
+    );
+    let turn = tracer.turns().next().unwrap();
+    assert_eq!(turn.mark(Mark::SpeechEnd), Some(ms(100)));
+    assert_eq!(turn.mark(Mark::SpeculationStart), Some(ms(500)));
+}
