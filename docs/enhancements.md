@@ -521,6 +521,26 @@ would be lost).
 
 **Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
 
+### `Reframer` refuses frames over 192000 samples
+
+**Limit.** `Reframer::new` refuses a `frame_len` over `Reframer::MAX_FRAME_LEN`
+(192000) with `AecError::InvalidConfig`, so that a huge length is an error
+rather than a capacity-overflow panic or an allocation abort. The documented
+frames are 10 ms (160 samples at 16 kHz, 480 at 48 kHz) and the largest
+documented device buffer is 1024 frames; 192000 is 400 times the largest frame
+(4 s at 48 kHz). The headroom is the author's own choice; no source names it.
+
+**When it matters.** Only for a backend that wants frames longer than 4 s at
+48 kHz, or 1 s at 192 kHz.
+
+**Options.** Keep the fixed bound and raise it when a backend needs more
+(recommended: a one-line change to the constant); derive the bound from the
+sample rate, which `Reframer` does not take; use `try_reserve_exact` with no
+bound, which still lets an overcommitted allocation fail later on the zero-fill.
+
+**Source.** 0.1.0 freeze stress test (aec shard); `crates/voco-aec/src/reframe.rs`;
+[api-m7.md](api-m7.md), "Follow-up: reframing into the backend's fixed frames".
+
 ## Speculative generation
 
 ### Speculative TTS is not built
@@ -793,3 +813,82 @@ separate cancel channel next to the input, which changes how `Tts::run` takes
 a cancel in the core trait and so needs GP's approval.
 
 **Source.** PR #49.
+
+### Wire format: an event over the 1 MiB line limit cannot be sent
+
+**Limit.** `voco_wire::Encoder` refuses an event whose line is over
+`MAX_LINE_BYTES` (1 MiB), so the reader of `voco-adapter` never meets one it
+rejects. The encoder does not split it: a split text delta would need seq
+numbers the producer has already given to later events, and `TurnGate` admits
+only a rising seq. A tool call, an error message or a transcript that long
+cannot be split at all. `WireLog` turns the refusal into an
+`Error::Unsupported` whose message names the length and the limit, and the
+MCP session (`voco-mcp`) records a Mid `error` event in its place and ends
+the turn.
+
+**When it matters.** Only for a single event of about half a megabyte of
+text or more (escaping can double it), far above per-token deltas.
+
+**Options.**
+
+- Producers keep deltas small, and the MCP session reports the refusal as
+  a Mid error (recommended, cheap; done).
+- A continuation field in wire v2, so a long text travels as several lines
+  of one event.
+- A higher limit on both sides, which moves the boundary without removing it.
+
+**Source.** Freeze stress test of 0.1.0 (batch 2); [api-m3b-wire.md](api-m3b-wire.md).
+
+### Out-of-process adapter: the parent's own lines have no length limit
+
+**Limit.** The 1 MiB limit binds the child's lines. The parent writes a
+`TtsInput::Text` delta of any length as one `text` line, so a child whose
+reader uses the same limit would reject it.
+
+**When it matters.** For a TTS backend that limits its line length and a
+producer that sends a delta of a megabyte or more.
+
+**Options.** Split a long delta into several `text` lines on the parent side,
+which the adapter can do because the child's seq numbers for `text` are its
+own concern (recommended); document the parent's lines as unlimited (today).
+
+**Source.** Freeze stress test of 0.1.0 (batch 2); [api-m9a.md](api-m9a.md).
+
+### Out-of-process adapter: a closed stdin is noticed only at the next write
+
+**Limit.** A child that closes its stdin but keeps its stdout open is
+noticed when the parent next writes to it; from then on `reply_timeout`
+bounds the run. An STT run with no further input, or a TTS run waiting for
+the next delta, does not notice before that.
+
+**When it matters.** A backend that stops reading by mistake while the
+caller's input is quiet; the run then ends at the next input, or by cancel.
+
+**Options.** Watch the pipe for closure (no portable way in tokio's child
+pipes); leave it at the next write (recommended).
+
+**Source.** Freeze stress test of 0.1.0 (batch 2).
+
+## Mid crates
+
+### SSE lines and events are capped at a fixed 1 MiB
+
+**Limit.** The SSE parsers of `voco-mid-anthropic` and
+`voco-mid-openai-compat` end the run with `MidOutput::Error` when a line is over
+1 MiB (bytes before its `\n`, counting a `\r`) or an event's joined `data` is
+over 1 MiB. The caps are private constants in each crate's `src/sse.rs`; no
+config setter changes them. Provider events are single text deltas of a few
+hundred bytes, so 1 MiB is the author's own headroom, not a figure from a
+provider's documentation.
+
+**When it matters.** When a provider or proxy sends one event over 1 MiB, for
+example a large tool-call argument or a whole response in one event once the
+crates handle those: the run ends with an error though the stream is valid.
+
+**Options.** A `max_event_bytes` setter on `AnthropicConfig` and
+`OpenAiCompatConfig`, defaulting to 1 MiB (recommended when the crates take
+tool calls); raise the fixed constant; no cap, which brings back unbounded
+memory on a stream that never ends a line or an event.
+
+**Source.** 0.1.0 freeze stress test (mid shard); `src/sse.rs` in both crates;
+[api-m5.md](api-m5.md), "SSE".

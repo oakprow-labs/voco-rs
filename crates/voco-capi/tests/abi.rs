@@ -168,3 +168,52 @@ fn error_codes_are_stable() {
         [0, 1, -1, -2, -3, -4, -5]
     );
 }
+
+#[test]
+fn no_event_leaves_len_unwritten() {
+    let session = new_session();
+    let mut buf = [0 as c_char; 16];
+    let mut len = 99usize;
+    // SAFETY: `session` is live, `buf` has 16 bytes and `len` is a valid out-pointer.
+    let code = unsafe { voco_session_next_event(session, buf.as_mut_ptr(), 16, &mut len) };
+    assert_eq!((code, len), (VOCO_NO_EVENT, 99));
+    // SAFETY: `session` is live and not used again.
+    unsafe { voco_session_free(session) };
+}
+
+#[test]
+fn input_after_a_cancel_before_finish_is_accepted_and_yields_no_events() {
+    let session = new_session();
+    let samples = [0.0f32; 160];
+    // SAFETY: `session` is live and `samples` holds 160 floats.
+    unsafe {
+        assert_eq!(voco_session_cancel(session), VOCO_OK);
+        assert_eq!(
+            voco_session_feed_audio(session, samples.as_ptr(), 160, 16_000),
+            VOCO_OK
+        );
+        assert_eq!(voco_session_finish_input(session), VOCO_OK);
+    }
+    assert_eq!(next_event(session, 4096).0, VOCO_NO_EVENT);
+    // SAFETY: `session` is live and not used again.
+    unsafe { voco_session_free(session) };
+}
+
+#[test]
+fn input_after_finish_then_cancel_is_a_state_error() {
+    let session = new_session();
+    run_input(session);
+    let samples = [0.0f32; 1];
+    // SAFETY: `session` is live and `samples` holds one float.
+    unsafe {
+        assert_eq!(voco_session_cancel(session), VOCO_OK);
+        assert_eq!(
+            voco_session_feed_audio(session, samples.as_ptr(), 1, 16_000),
+            VOCO_ERR_BAD_STATE
+        );
+        assert_eq!(voco_session_finish_input(session), VOCO_ERR_BAD_STATE);
+    }
+    assert_eq!(next_event(session, 4096).0, VOCO_NO_EVENT);
+    // SAFETY: `session` is live and not used again.
+    unsafe { voco_session_free(session) };
+}

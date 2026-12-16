@@ -57,9 +57,27 @@ fn fail(handle: &mut Handle, code: i32, text: &str) -> i32 {
     code
 }
 
+const PANIC_MESSAGE: &str = "internal panic";
+
 fn guard(call: impl FnOnce() -> i32) -> i32 {
     catch_unwind(AssertUnwindSafe(call))
-        .unwrap_or_else(|_| fail_thread(VOCO_ERR_PANIC, "internal panic"))
+        .unwrap_or_else(|_| fail_thread(VOCO_ERR_PANIC, PANIC_MESSAGE))
+}
+
+/// Like [`guard`], and on a panic also sets the error of `session` when it is
+/// not null.
+///
+/// # Safety
+/// As for [`handle`]: `session` is null or live and unshared.
+unsafe fn guard_session(session: *mut voco_session, call: impl FnOnce() -> i32) -> i32 {
+    catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|_| {
+        // SAFETY: the caller guarantees `session` is null or live and unshared;
+        // any borrow of it inside `call` ended with the unwind.
+        if let Some(h) = unsafe { handle(session) } {
+            h.error = message(PANIC_MESSAGE);
+        }
+        fail_thread(VOCO_ERR_PANIC, PANIC_MESSAGE)
+    })
 }
 
 /// Borrows the handle behind `session`, or `None` for null.
@@ -145,7 +163,7 @@ pub unsafe extern "C" fn voco_session_feed_audio(
     len: usize,
     sample_rate: u32,
 ) -> i32 {
-    guard(|| {
+    let call = || {
         // SAFETY: the caller guarantees `session` is live and unshared.
         let Some(h) = (unsafe { handle(session) }) else {
             return fail_thread(VOCO_ERR_INVALID_ARG, "session is null");
@@ -163,7 +181,9 @@ pub unsafe extern "C" fn voco_session_feed_audio(
             Ok(()) => VOCO_OK,
             Err(e) => session_error(h, e),
         }
-    })
+    };
+    // SAFETY: the caller guarantees `session` is null or live and unshared.
+    unsafe { guard_session(session, call) }
 }
 
 /// Ends the input and runs the conversation; events are then ready to pull.
@@ -172,7 +192,7 @@ pub unsafe extern "C" fn voco_session_feed_audio(
 /// `session` is live and unshared.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voco_session_finish_input(session: *mut voco_session) -> i32 {
-    guard(|| {
+    let call = || {
         // SAFETY: the caller guarantees `session` is live and unshared.
         let Some(h) = (unsafe { handle(session) }) else {
             return fail_thread(VOCO_ERR_INVALID_ARG, "session is null");
@@ -181,30 +201,38 @@ pub unsafe extern "C" fn voco_session_finish_input(session: *mut voco_session) -
             Ok(()) => VOCO_OK,
             Err(e) => session_error(h, e),
         }
-    })
+    };
+    // SAFETY: the caller guarantees `session` is null or live and unshared.
+    unsafe { guard_session(session, call) }
 }
 
 /// Drops queued events and stops the conversation. Idempotent.
+///
+/// Before `voco_session_finish_input`, later feed and finish calls still
+/// return `VOCO_OK` but the session yields no events; after it, they return
+/// `VOCO_ERR_BAD_STATE` as on a session that was not cancelled.
 ///
 /// # Safety
 /// `session` is live and unshared.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voco_session_cancel(session: *mut voco_session) -> i32 {
-    guard(|| {
+    let call = || {
         // SAFETY: the caller guarantees `session` is live and unshared.
         let Some(h) = (unsafe { handle(session) }) else {
             return fail_thread(VOCO_ERR_INVALID_ARG, "session is null");
         };
         h.session.cancel();
         VOCO_OK
-    })
+    };
+    // SAFETY: the caller guarantees `session` is null or live and unshared.
+    unsafe { guard_session(session, call) }
 }
 
 /// Pops the next event as a NUL-terminated JSON line into `buf`.
 ///
 /// Returns `VOCO_NO_EVENT` when none is queued. If `cap` is too small the event
 /// stays queued, `*len` gets the length without the NUL and the result is
-/// `VOCO_ERR_BUFFER_TOO_SMALL`.
+/// `VOCO_ERR_BUFFER_TOO_SMALL`. On `VOCO_NO_EVENT` `*len` is not written.
 ///
 /// # Safety
 /// `session` is live and unshared; `buf` is valid for `cap` bytes (or null with
@@ -216,7 +244,7 @@ pub unsafe extern "C" fn voco_session_next_event(
     cap: usize,
     len: *mut usize,
 ) -> i32 {
-    guard(|| {
+    let call = || {
         // SAFETY: the caller guarantees `session` is live and unshared.
         let Some(h) = (unsafe { handle(session) }) else {
             return fail_thread(VOCO_ERR_INVALID_ARG, "session is null");
@@ -243,7 +271,9 @@ pub unsafe extern "C" fn voco_session_next_event(
         }
         h.session.pop_event();
         VOCO_OK
-    })
+    };
+    // SAFETY: the caller guarantees `session` is null or live and unshared.
+    unsafe { guard_session(session, call) }
 }
 
 /// Copies the samples of the audio frame an event refers to by `id`.
@@ -259,7 +289,7 @@ pub unsafe extern "C" fn voco_session_read_audio(
     cap: usize,
     len: *mut usize,
 ) -> i32 {
-    guard(|| {
+    let call = || {
         // SAFETY: the caller guarantees `session` is live and unshared.
         let Some(h) = (unsafe { handle(session) }) else {
             return fail_thread(VOCO_ERR_INVALID_ARG, "session is null");
@@ -284,13 +314,17 @@ pub unsafe extern "C" fn voco_session_read_audio(
             unsafe { ptr::copy_nonoverlapping(frame.samples.as_ptr(), out, samples) };
         }
         VOCO_OK
-    })
+    };
+    // SAFETY: the caller guarantees `session` is null or live and unshared.
+    unsafe { guard_session(session, call) }
 }
 
 /// The last error message of `session`, or of the calling thread when null.
 ///
 /// The pointer stays valid until the next call on that session (or thread) that
-/// fails, or until the session is freed.
+/// fails, or until the session is freed. A call that fails with
+/// `VOCO_ERR_PANIC` sets the message of the session it was given, if not null,
+/// and of the calling thread.
 ///
 /// # Safety
 /// `session` is null or live and unshared.
@@ -300,5 +334,63 @@ pub unsafe extern "C" fn voco_last_error(session: *const voco_session) -> *const
     match unsafe { handle(session.cast_mut()) } {
         Some(h) => h.error.as_ptr(),
         None => THREAD_ERROR.with(|e| e.borrow().as_ptr()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CStr;
+
+    use super::*;
+
+    fn last_error(session: *const voco_session) -> String {
+        // SAFETY: `session` is null or live, and the string is read at once.
+        unsafe { CStr::from_ptr(voco_last_error(session)) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn new_session() -> *mut voco_session {
+        let mut session = ptr::null_mut();
+        // SAFETY: `session` is a valid out-pointer; null options select the defaults.
+        let code = unsafe { voco_session_new_scripted(ptr::null(), &mut session) };
+        assert_eq!(code, VOCO_OK);
+        session
+    }
+
+    #[test]
+    fn a_panic_with_a_session_sets_the_session_and_thread_errors() {
+        let session = new_session();
+        THREAD_ERROR.with(|e| *e.borrow_mut() = CString::default());
+        // SAFETY: `session` is live and unshared.
+        let code = unsafe { guard_session(session, || panic!("boom")) };
+        assert_eq!(code, VOCO_ERR_PANIC);
+        assert_eq!(last_error(session), "internal panic");
+        assert_eq!(last_error(ptr::null()), "internal panic");
+        // SAFETY: `session` is live and not used again.
+        unsafe { voco_session_free(session) };
+    }
+
+    #[test]
+    fn a_panic_without_a_session_sets_the_thread_error() {
+        THREAD_ERROR.with(|e| *e.borrow_mut() = CString::default());
+        // SAFETY: a null session is allowed.
+        let code = unsafe { guard_session(ptr::null_mut(), || panic!("boom")) };
+        assert_eq!(code, VOCO_ERR_PANIC);
+        assert_eq!(last_error(ptr::null()), "internal panic");
+    }
+
+    #[test]
+    fn a_call_that_does_not_panic_keeps_the_session_error() {
+        let session = new_session();
+        // SAFETY: `session` is live and `samples` is null with length 0.
+        let code = unsafe { voco_session_feed_audio(session, ptr::null(), 0, 0) };
+        assert_eq!(code, VOCO_ERR_INVALID_ARG);
+        let before = last_error(session);
+        // SAFETY: `session` is live and unshared.
+        assert_eq!(unsafe { guard_session(session, || VOCO_OK) }, VOCO_OK);
+        assert_eq!(last_error(session), before);
+        // SAFETY: `session` is live and not used again.
+        unsafe { voco_session_free(session) };
     }
 }

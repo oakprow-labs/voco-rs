@@ -894,3 +894,94 @@ async fn a_child_that_stops_reading_holds_a_fast_producer_at_the_queue_cap() {
     assert!(cancelled.elapsed() < CANCEL_BOUND);
     pid.assert_reaped(Duration::from_secs(1)).await;
 }
+
+/// The first launch answers the start's handshake; every later one is a
+/// child that never answers.
+struct SilentAfterStart {
+    first: ChildCommand,
+    then: ChildCommand,
+    launches: std::sync::atomic::AtomicUsize,
+}
+
+impl voco_adapter::Launch for SilentAfterStart {
+    fn launch(&self) -> futures::future::BoxFuture<'static, Result<voco_adapter::Channel, Error>> {
+        let n = self
+            .launches
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 0 {
+            self.first.launch()
+        } else {
+            self.then.launch()
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_run_cancelled_during_its_handshake_ends_with_none_and_reaps_the_child() {
+    for role in ["stt", "tts"] {
+        let pid = PidFile::new(&format!("handshake-cancel-{role}"));
+        let launcher = SilentAfterStart {
+            first: faulty(role, "clean"),
+            then: pid.command(role, "silent"),
+            launches: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let cancel = CancelToken::new();
+        let mut events = if role == "stt" {
+            let stt = AdapterStt::start(launcher, options()).await.unwrap();
+            stt.run(stream::pending().boxed(), cancel.clone())
+                .map(|e| e.map(|_| ()))
+                .boxed()
+        } else {
+            let tts = AdapterTts::start(launcher, options()).await.unwrap();
+            tts.run(stream::pending().boxed(), cancel.clone())
+                .map(|e| e.map(|_| ()))
+                .boxed()
+        };
+        let pid_path = pid.0.clone();
+        let canceller = cancel.clone();
+        let cancelled_at = tokio::spawn(async move {
+            while !std::fs::read_to_string(&pid_path).is_ok_and(|pid| !pid.trim().is_empty()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            canceller.cancel();
+            Instant::now()
+        });
+        let first = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+        let ended = Instant::now();
+        assert!(first.is_none(), "{role}: {first:?}");
+        let cancelled = cancelled_at.await.unwrap();
+        assert!(
+            ended.saturating_duration_since(cancelled) < CANCEL_BOUND,
+            "{role}: ended {:?} after the cancel",
+            ended.saturating_duration_since(cancelled)
+        );
+        pid.assert_reaped(Duration::from_secs(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_child_that_closes_its_input_at_once_times_out_after_the_failed_write() {
+    let pid = PidFile::new("close-stdin-at-once");
+    let timeout = Duration::from_millis(500);
+    let stt = AdapterStt::start(
+        pid.command("stt", "close_stdin_at_once"),
+        options().reply_timeout(timeout),
+    )
+    .await
+    .unwrap();
+    let late = stream::once(async {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        AudioFrame::new(vec![0.0; 160], 16000)
+    })
+    .boxed();
+    let begun = Instant::now();
+    let events = collect(stt.run(late, CancelToken::new())).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(backend_message(&events[0]).contains("timed out"));
+    assert!(
+        begun.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        begun.elapsed()
+    );
+    pid.assert_reaped(Duration::from_secs(5)).await;
+}

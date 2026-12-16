@@ -180,6 +180,14 @@ def main():
     if FAULT == "close_stdin":
         close_stdin()
         return
+    if FAULT == "close_stdin_at_once":
+        sys.stdin.close()
+        try:
+            os.close(0)
+        except OSError:
+            pass
+        time.sleep(60)
+        return
     if FAULT == "hang_after_end":
         wait_for("end")
         time.sleep(60)

@@ -24,6 +24,30 @@ fn zero_frame_length_is_refused() {
 }
 
 #[test]
+fn frame_length_is_bounded_at_one_second_of_192_khz() {
+    assert_eq!(Reframer::MAX_FRAME_LEN, 192_000);
+    let under = Reframer::new(Reframer::MAX_FRAME_LEN - 1).unwrap();
+    assert_eq!(under.frame_len(), Reframer::MAX_FRAME_LEN - 1);
+    let at = Reframer::new(Reframer::MAX_FRAME_LEN).unwrap();
+    assert_eq!(at.frame_len(), Reframer::MAX_FRAME_LEN);
+    for len in [Reframer::MAX_FRAME_LEN + 1, usize::MAX / 4 + 1, usize::MAX] {
+        assert!(
+            matches!(Reframer::new(len), Err(AecError::InvalidConfig(_))),
+            "{len}"
+        );
+    }
+}
+
+#[test]
+fn a_whole_frame_at_the_bound_passes_through() {
+    let mut reframer = Reframer::new(Reframer::MAX_FRAME_LEN).unwrap();
+    let chunk = ramp(Reframer::MAX_FRAME_LEN);
+    let mut frames = Vec::new();
+    assert_eq!(collect(&mut reframer, &chunk, &mut frames).unwrap(), 1);
+    assert_eq!(frames, [chunk]);
+}
+
+#[test]
 fn a_frame_length_of_one_passes_every_sample_alone() {
     let mut reframer = Reframer::new(1).unwrap();
     let mut frames = Vec::new();

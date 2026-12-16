@@ -172,17 +172,27 @@ impl Session {
         if self.state != State::Responding || !gate.admit(event) {
             return false;
         }
-        let Ok(encoded) = self.encoder.encode(event) else {
-            return false;
+        if let (GateOf::Mid, Some(turn)) = (kind, &mut self.turn) {
+            turn.next_mid_seq = event.seq.saturating_add(1);
+        }
+        let encoded = match self.encoder.encode(event) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                if let (GateOf::Mid, Some(seq)) = (kind, event.seq.checked_add(1)) {
+                    let message = format!("mid event {} could not be sent: {error}", event.seq);
+                    self.record(
+                        &Event::new(event.turn_id, seq, MidOutput::Error { message }),
+                        GateOf::Mid,
+                    );
+                }
+                return false;
+            }
         };
         let Ok(value) = serde_json::from_str(&encoded.json) else {
             return false;
         };
         self.events.push(value);
         self.changed();
-        if let (GateOf::Mid, Some(turn)) = (kind, &mut self.turn) {
-            turn.next_mid_seq = event.seq + 1;
-        }
         true
     }
 }
