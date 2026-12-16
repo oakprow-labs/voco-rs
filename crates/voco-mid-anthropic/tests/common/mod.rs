@@ -83,6 +83,16 @@ pub fn ping() -> Step {
     event("ping", "{\"type\": \"ping\"}")
 }
 
+pub fn one_frame(steps: Vec<Step>) -> Step {
+    let mut bytes = Vec::new();
+    for step in steps {
+        if let Step::Send(part) = step {
+            bytes.extend(part);
+        }
+    }
+    Step::Send(bytes)
+}
+
 /// A full well-formed reply: start, block start, the deltas, block stop, message delta, stop.
 pub fn reply(deltas: &[&str], input_tokens: u64, output_tokens: u64) -> Vec<Step> {
     let mut steps = vec![start(input_tokens), block_start(), ping()];
