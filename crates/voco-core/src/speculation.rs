@@ -115,7 +115,10 @@ impl SpeculationStats {
 #[non_exhaustive]
 pub enum SpeculationAction {
     /// Start a speculation on `text`, the stable part of the transcript. The caller picks a fresh [`SpecId`] and calls [`Speculator::start`] with it, which returns the request for the mid.
-    Start { text: String },
+    Start {
+        /// The stable text to speculate on.
+        text: String,
+    },
     /// The speculation with this id is stale: cancel its mid request and ignore its output. The speculator has already dropped it and counted the discard.
     Discard(SpecId),
 }

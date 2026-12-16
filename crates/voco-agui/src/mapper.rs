@@ -16,6 +16,9 @@ struct Run {
     usage: Option<TokenUsage>,
 }
 
+/// Turns the events of a voice conversation into [`AguiEvent`]s, one run per turn.
+///
+/// A run starts on the first event of a turn and ends when the turn finishes, is cancelled, fails, or is replaced by a later turn. Events for a turn that has already ended are dropped.
 #[derive(Debug)]
 pub struct AguiMapper {
     thread_id: String,
@@ -24,6 +27,7 @@ pub struct AguiMapper {
 }
 
 impl AguiMapper {
+    /// A mapper for the conversation thread `thread_id`.
     pub fn new(thread_id: impl Into<String>) -> Self {
         Self {
             thread_id: thread_id.into(),
@@ -32,16 +36,21 @@ impl AguiMapper {
         }
     }
 
+    /// The thread id given to [`AguiMapper::new`].
     pub fn thread_id(&self) -> &str {
         &self.thread_id
     }
 
+    /// Starts the run for `turn` ahead of any event, so that the run begins before the first one arrives. Returns the events to emit, which are empty if the turn has already ended or its run is open.
     pub fn start_turn(&mut self, turn: TurnId) -> Vec<AguiEvent> {
         let mut out = Vec::new();
         self.enter(turn, &mut out);
         out
     }
 
+    /// Maps one event from the mid and returns the events to emit.
+    ///
+    /// Text deltas open and extend a text message, a tool call becomes a start, an arguments and an end event, and [`MidOutput::Done`] closes the text and records the usage. [`MidOutput::Error`] ends the run with a run error.
     pub fn mid(&mut self, event: &Event<MidOutput>) -> Vec<AguiEvent> {
         let mut out = Vec::new();
         if !self.enter(event.turn_id, &mut out) {
@@ -72,6 +81,7 @@ impl AguiMapper {
         out
     }
 
+    /// Maps one event from the text to speech stage and returns the events to emit. Its [`TtsOutput::Done`] marks the speech as finished; the run ends once the mid is done as well.
     pub fn tts(&mut self, event: &Event<TtsOutput>) -> Vec<AguiEvent> {
         let mut out = Vec::new();
         if !self.enter(event.turn_id, &mut out) {
@@ -86,6 +96,7 @@ impl AguiMapper {
         out
     }
 
+    /// Maps one event from the speech to text stage and returns the events to emit. A non-empty final transcript becomes a transcript custom event; other events and empty transcripts produce nothing.
     pub fn stt(&mut self, event: &Event<SttEvent>) -> Vec<AguiEvent> {
         let mut out = Vec::new();
         let SttEvent::Final { text, .. } = &event.kind else {
@@ -102,10 +113,12 @@ impl AguiMapper {
         out
     }
 
+    /// Ends the run of `turn` as successful and returns the closing events. Returns nothing if `turn` is not the open run.
     pub fn finish_turn(&mut self, turn: TurnId) -> Vec<AguiEvent> {
         self.end(turn, RunOutcome::Success)
     }
 
+    /// Ends the run of `turn` as cancelled and returns the closing events. Returns nothing if `turn` is not the open run.
     pub fn cancel_turn(&mut self, turn: TurnId) -> Vec<AguiEvent> {
         self.end(turn, RunOutcome::Cancelled)
     }

@@ -4,12 +4,16 @@ use voco_core::{AudioFrame, Event, MidOutput, Stage, SttEvent, TtsOutput};
 
 use crate::{MAX_LINE_BYTES, WIRE_VERSION};
 
+/// Why an event could not be encoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WireError {
+    /// The event has a variant with no wire form. Holds the stage name, such as `"mid"`.
     UnknownVariant(&'static str),
+    /// The encoded line is over [`MAX_LINE_BYTES`].
     #[non_exhaustive]
     LineTooLong {
+        /// The length of the line in bytes, without a newline.
         bytes: usize,
     },
 }
@@ -28,23 +32,29 @@ impl fmt::Display for WireError {
 
 impl std::error::Error for WireError {}
 
+/// One encoded event: its JSON line and, when it carries samples, the audio sent beside it.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Encoded {
+    /// The JSON line, without a newline.
     pub json: String,
+    /// The frame the line's `"audio"` id refers to, or `None` if the event has no audio.
     pub audio: Option<AudioFrame>,
 }
 
+/// Encodes events into wire lines. It numbers the audio frames it sees, from 0, so keep one encoder for one conversation.
 #[derive(Debug, Default)]
 pub struct Encoder {
     audio_count: u64,
 }
 
 impl Encoder {
+    /// A new encoder whose first audio frame is numbered 0.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Encodes `event` as one JSON line. Fails with [`WireError::LineTooLong`] if the line is over [`MAX_LINE_BYTES`]; the audio numbering does not advance for a failed event.
     pub fn encode<T: WireKind>(&mut self, event: &Event<T>) -> Result<Encoded, WireError> {
         let mut json = String::new();
         let mut audio = None;
@@ -132,7 +142,9 @@ mod sealed {
     pub trait Sealed {}
 }
 
+/// An event payload type the [`Encoder`] can encode: [`SttEvent`], [`MidOutput`] and [`TtsOutput`]. The trait is sealed.
 pub trait WireKind: sealed::Sealed {
+    /// The pipeline stage whose events this type carries.
     const STAGE: Stage;
     #[doc(hidden)]
     fn write(&self, body: &mut Body<'_>) -> Result<(), WireError>;

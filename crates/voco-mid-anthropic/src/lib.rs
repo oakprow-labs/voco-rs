@@ -11,22 +11,33 @@ use voco_core::{
 
 use run::{Client, Item, Protocol, Request};
 
+/// The `anthropic-version` header value sent unless [`AnthropicConfig::api_version`] sets another.
 pub const DEFAULT_API_VERSION: &str = "2026-10-21";
+/// The `max_tokens` value sent unless [`AnthropicConfig::max_tokens`] sets another.
 pub const DEFAULT_MAX_TOKENS: u32 = 1024;
 
+/// Settings for an [`AnthropicMid`]. Start from [`AnthropicConfig::new`] and chain the setters.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct AnthropicConfig {
+    /// The server address without the `/v1/messages` path, such as `https://api.anthropic.com`. An `http://` address skips TLS.
     pub base_url: String,
+    /// The model name sent in the request body.
     pub model: String,
+    /// The API key, sent in the `x-api-key` header. No header is sent when it is `None`.
     pub api_key: Option<String>,
+    /// The system prompt sent with each request. None is sent when it is `None`.
     pub system: Option<String>,
+    /// The `max_tokens` value sent with each request.
     pub max_tokens: u32,
+    /// The `anthropic-version` header value.
     pub api_version: String,
+    /// Whether the [`Mid`] reports that it can handle speculative input, in its [`Capabilities`].
     pub can_speculate: bool,
 }
 
 impl AnthropicConfig {
+    /// Settings for `model` at `base_url`, with no key or system prompt, [`DEFAULT_MAX_TOKENS`], [`DEFAULT_API_VERSION`] and no speculation.
     pub fn new(base_url: impl Into<String>, model: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into(),
@@ -39,43 +50,51 @@ impl AnthropicConfig {
         }
     }
 
+    /// Sets the API key sent in the `x-api-key` header.
     pub fn api_key(mut self, key: impl Into<String>) -> Self {
         self.api_key = Some(key.into());
         self
     }
 
+    /// Sets the `max_tokens` value sent with each request.
     pub fn max_tokens(mut self, max_tokens: u32) -> Self {
         self.max_tokens = max_tokens;
         self
     }
 
+    /// Sets the `anthropic-version` header value.
     pub fn api_version(mut self, version: impl Into<String>) -> Self {
         self.api_version = version.into();
         self
     }
 
+    /// Sets the system prompt sent with each request.
     pub fn system(mut self, system: impl Into<String>) -> Self {
         self.system = Some(system.into());
         self
     }
 
+    /// Sets whether the [`Mid`] reports that it can handle speculative input.
     pub fn can_speculate(mut self, value: bool) -> Self {
         self.can_speculate = value;
         self
     }
 }
 
+/// A [`Mid`] that sends each user text to the Anthropic Messages API as a streaming request and yields the reply as text deltas and a final usage count.
 pub struct AnthropicMid {
     config: AnthropicConfig,
     client: Client,
 }
 
 impl AnthropicMid {
+    /// Builds a mid for `config`. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
     pub fn new(config: AnthropicConfig) -> Result<Self, Error> {
         let client = run::client(&config.base_url)?;
         Ok(Self { config, client })
     }
 
+    /// The settings this mid was built with.
     pub fn config(&self) -> &AnthropicConfig {
         &self.config
     }
