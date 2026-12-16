@@ -4,6 +4,7 @@
 mod common;
 mod http_server;
 
+use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -318,6 +319,58 @@ fn a_corrupted_cache_file_is_refetched() {
     assert_eq!(again.outcome, CacheOutcome::Refetched);
     assert_eq!(server.count(), 2);
     assert_eq!(std::fs::read(&again.path).expect("read"), fixture_wav());
+}
+
+fn ensure_twice_at_once(corrupt_first: bool) {
+    let server = Server::serving(fixture_wav());
+    for run in 0..50 {
+        let dir = TempDir::new();
+        let store = store_over(&dir, fetcher_for(&server));
+        let path = {
+            let m = good_manifest();
+            let (d, c) = m.clip("burst-a").expect("clip");
+            Cache::new(dir.path()).clip_path(d, c)
+        };
+        if corrupt_first {
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(&path, b"corrupt").expect("corrupt");
+        }
+        let barrier = Barrier::new(2);
+        let results: Vec<_> = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..2)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        store.ensure("burst-a")
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().expect("thread"))
+                .collect()
+        });
+        for result in &results {
+            assert!(result.is_ok(), "run {run}: {results:?}");
+        }
+        assert_eq!(std::fs::read(&path).expect("read"), fixture_wav());
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().expect("parent"))
+            .expect("list")
+            .map(|e| e.expect("entry").file_name())
+            .filter(|name| name.to_string_lossy().ends_with(".part"))
+            .collect();
+        assert!(leftovers.is_empty(), "run {run}: {leftovers:?}");
+    }
+}
+
+#[test]
+fn two_threads_filling_one_clip_at_once_both_succeed() {
+    ensure_twice_at_once(false);
+}
+
+#[test]
+fn two_threads_repairing_one_corrupt_clip_at_once_both_succeed() {
+    ensure_twice_at_once(true);
 }
 
 #[test]
