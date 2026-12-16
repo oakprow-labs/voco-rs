@@ -25,6 +25,9 @@ struct Filter {
     total_in: u64,
 }
 
+/// Streaming mono resampler from one sample rate to another, with exactly predictable output length.
+///
+/// Equal rates pass samples through unchanged and with no delay. Otherwise it is a polyphase windowed-sinc filter whose output lags the input by the filter delay; [`finish`](Resampler::finish) returns the tail, so that the total output over a stream is `round(total_in * to / from)` samples (half rounds up) however the input was split into chunks.
 #[derive(Debug)]
 pub struct Resampler {
     mode: Mode,
@@ -115,6 +118,7 @@ impl Filter {
 }
 
 impl Resampler {
+    /// Creates a resampler from `from_hz` to `to_hz`. Fails with [`AudioError::InvalidConfig`] for a rate of 0 Hz, or for a ratio that needs more than 1024 filter phases or a filter table of more than 65536 coefficients.
     pub fn new(from_hz: u32, to_hz: u32) -> Result<Self, AudioError> {
         if from_hz == 0 || to_hz == 0 {
             return Err(AudioError::InvalidConfig(
@@ -139,12 +143,14 @@ impl Resampler {
         Ok(Self { mode })
     }
 
+    /// Feeds `input` and returns the samples that are ready, which can be fewer than a proportional share while the filter fills.
     pub fn process(&mut self, input: &[f32]) -> Result<Vec<f32>, AudioError> {
         let mut out = Vec::new();
         self.process_into(input, &mut out)?;
         Ok(out)
     }
 
+    /// Flushes the filter's tail, so the stream's total output reaches its exact length, and resets the resampler for a new stream.
     pub fn finish(&mut self) -> Result<Vec<f32>, AudioError> {
         let mut out = Vec::new();
         self.finish_into(&mut out)?;

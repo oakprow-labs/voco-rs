@@ -4,27 +4,37 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::ring::Ring;
 use crate::{AudioDevice, AudioError, InputCallback, OutputCallback, PlaybackBuffer, Resampler};
 
+/// Sample rate of the capture and far-end queues in Hz: 16 kHz mono, whatever the device rate.
 pub const CAPTURE_SAMPLE_RATE: u32 = 16_000;
 
+/// Queue sizes of an [`AudioEngine`], in frames at [`CAPTURE_SAMPLE_RATE`]. `Default` holds 48000 playback frames and 32000 capture and far-end frames.
+///
+/// The struct is `#[non_exhaustive]`; use `Default` and the `with_*` setters. A capacity of 0 is refused by [`AudioEngine::start`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EngineConfig {
+    /// Capacity of the [`PlaybackBuffer`], in frames at the rate the caller pushes.
     pub playback_capacity_frames: usize,
+    /// Capacity of the capture queue, in frames at [`CAPTURE_SAMPLE_RATE`]. When it is full, new capture frames are dropped and counted.
     pub capture_capacity_frames: usize,
+    /// Capacity of the far-end queue, in frames at [`CAPTURE_SAMPLE_RATE`]. When it is full, new far-end frames are dropped and counted.
     pub far_end_capacity_frames: usize,
 }
 
 impl EngineConfig {
+    /// Returns the config with `playback_capacity_frames` replaced.
     pub fn with_playback_capacity_frames(mut self, frames: usize) -> Self {
         self.playback_capacity_frames = frames;
         self
     }
 
+    /// Returns the config with `capture_capacity_frames` replaced.
     pub fn with_capture_capacity_frames(mut self, frames: usize) -> Self {
         self.capture_capacity_frames = frames;
         self
     }
 
+    /// Returns the config with `far_end_capacity_frames` replaced.
     pub fn with_far_end_capacity_frames(mut self, frames: usize) -> Self {
         self.far_end_capacity_frames = frames;
         self
@@ -41,6 +51,9 @@ impl Default for EngineConfig {
     }
 }
 
+/// The audio side of a pipeline: a playback buffer feeding the device's output, and two bounded queues at [`CAPTURE_SAMPLE_RATE`], one with what the microphone captured and one with the exact audio handed to the speaker (the far-end reference for echo cancellation).
+///
+/// Neither queue ever blocks the device callbacks: when one is full the new frames are dropped and counted.
 #[derive(Debug)]
 pub struct AudioEngine {
     playback: PlaybackBuffer,
@@ -51,6 +64,11 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
+    /// Starts `device` with callbacks wired to a new engine.
+    ///
+    /// The output callback renders the [`PlaybackBuffer`] into the speaker buffer and copies what was sent to the speaker, silence for padding and pause, into the far-end queue. The input callback resamples captured audio into the capture queue. Both split their buffers into chunks of at most the device's `buffer_frames`, so they reuse the memory reserved here whatever size the driver delivers.
+    ///
+    /// Fails with [`AudioError::InvalidConfig`] when the device buffer or the capture or far-end capacity is zero, when the playback capacity is zero, or when the device rate cannot be resampled to [`CAPTURE_SAMPLE_RATE`]; any error from `device.start` is passed on.
     pub fn start(device: &mut impl AudioDevice, config: EngineConfig) -> Result<Self, AudioError> {
         let device_config = device.config();
         if device_config.buffer_frames == 0 {
@@ -121,22 +139,27 @@ impl AudioEngine {
         })
     }
 
+    /// Returns a handle to the playback buffer. Clones share one buffer, so the caller feeds, pauses and flushes it from any thread.
     pub fn playback(&self) -> PlaybackBuffer {
         self.playback.clone()
     }
 
+    /// Moves up to `out.len()` captured samples, already at [`CAPTURE_SAMPLE_RATE`], from the capture queue into `out`, and returns how many it wrote. It never blocks: 0 means nothing is queued.
     pub fn read_capture(&mut self, out: &mut [f32]) -> usize {
         self.capture.pop(out)
     }
 
+    /// Number of capture samples dropped so far because the capture queue was full.
     pub fn capture_dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
 
+    /// Moves up to `out.len()` far-end samples, at [`CAPTURE_SAMPLE_RATE`], into `out`, and returns how many it wrote. The far end is what the output callback handed the speaker, with zeros for padding and for pauses. It never blocks.
     pub fn read_far_end(&mut self, out: &mut [f32]) -> usize {
         self.far_end.pop(out)
     }
 
+    /// Number of far-end samples dropped so far because the far-end queue was full.
     pub fn far_end_dropped(&self) -> u64 {
         self.far_end_dropped.load(Ordering::Relaxed)
     }
