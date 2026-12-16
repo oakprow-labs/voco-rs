@@ -483,24 +483,6 @@ keep chunks short in the chunker; interpolate characters across a chunk
 
 **Source.** [api-m7.md](api-m7.md), "Heard rule"; spec section 3.6 step 4.
 
-### PlayedUpTo carries no turn id
-
-**Limit.** `Conversation::played_up_to` ignores reports outside the agent's
-turn, but a report from a flushed turn that arrives after the next agent turn
-has started is taken as a position in the new turn.
-
-**When it matters.** When the host reads `played_frames()` on one thread and
-reports it on another with enough delay to straddle a user turn and the next
-agent reply, typically only under heavy load.
-
-**Options.** Add the turn id to the report (`played_up_to(TurnId,
-PlayedUpTo)`) and drop reports for other turns (recommended, when M7 part 2
-wires `Conversation` to the engine); clamp each report to the frames queued
-in the turn (rejected for now: a report taken before the turn's audio arrives
-would be lost).
-
-**Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
-
 ### `Reframer` refuses frames over 192000 samples
 
 **Limit.** `Reframer::new` refuses a `frame_len` over `Reframer::MAX_FRAME_LEN`

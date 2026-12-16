@@ -307,8 +307,8 @@ impl Conversation {
         Ok(play)
     }
 
-    pub fn played_up_to(&mut self, played: PlayedUpTo) {
-        if self.agent_has_turn() {
+    pub fn played_up_to(&mut self, turn: TurnId, played: PlayedUpTo) {
+        if self.agent_has_turn() && self.current_turn() == Some(turn) {
             self.played = self.played.max(played);
         }
     }

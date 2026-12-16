@@ -22,7 +22,7 @@ Status: M8, implemented on the fake backends. Spec sections 3.5 and 3.6 give the
 | Config on the conversation | `Conversation::with_overlap_config(OverlapConfig)` and `overlap_config()`; `new()` uses the defaults | A setter on a live conversation: a threshold changed in the middle of an overlap would mix rules |
 | Duck | The reversible action stays M2's `PausePlayback`/`ResumePlayback`; the spec allows "ducked or paused" | Lowering the gain: playback would advance during the overlap, so the heard text would include audio the user may not have heard; needs a gain in `PlaybackBuffer` (enhancements.md) |
 | Timeout start | The resume timeout counts from confirmation | Counting from the last `SpeechStopped` (the first M8 version): a sound that stays voiced never resumed, so the pause could last for ever; the spec counts from confirmation |
-| Played positions | `played_up_to(PlayedUpTo)` keeps its M7 shape. A resume continues the same turn, so positions stay valid across it | `played_up_to(TurnId, PlayedUpTo)`: M8 does not need it; it stays the recommendation for wiring the engine (enhancements.md) |
+| Played positions | `played_up_to(TurnId, PlayedUpTo)` (the turn id was added in a follow-up to M7). A resume continues the same turn, so the same id stays valid across it | Leaving the turn id out: M8 does not need it, and a later report could count in the wrong turn |
 
 ## Defaults and their sources
 

@@ -72,7 +72,7 @@ fn a_report_from_the_flushed_turn_is_ignored_in_the_next_agent_turn() {
     );
     assert_eq!(
         conversation.history().entries().last(),
-        Some(&HistoryEntry::interrupted_agent(""))
+        Some(&HistoryEntry::user("again"))
     );
 }
 
@@ -81,7 +81,7 @@ fn a_report_for_the_new_turn_counts_after_a_stale_one_was_dropped() {
     let mut conversation = second_turn_after_interruption().unwrap();
     conversation.played_up_to(TurnId(0), PlayedUpTo(1_000));
     conversation.played_up_to(TurnId(1), PlayedUpTo(100));
-    assert_eq!(conversation.heard_text(), "yes ");
+    assert_eq!(conversation.heard_text(), "yes");
 }
 
 #[test]

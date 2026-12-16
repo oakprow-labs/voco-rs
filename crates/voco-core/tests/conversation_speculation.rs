@@ -425,7 +425,7 @@ fn a_barge_in_during_a_promoted_speculative_stream_discards_the_rest() -> Result
     }
     driver
         .conversation
-        .played_up_to(PlayedUpTo(("You said ".len() * 16) as u64));
+        .played_up_to(TurnId(0), PlayedUpTo(("You said ".len() * 16) as u64));
 
     let pause = driver.conversation.handle(TurnSignal::SpeechStarted)?;
     assert_eq!(pause.actions, vec![TurnAction::PausePlayback]);
