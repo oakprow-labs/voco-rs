@@ -7,8 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{ptr, slice};
 
 use voco_core::AudioFrame;
-
-use crate::session::{Session, SessionError};
+use voco_ffi::{Session, SessionError};
 
 pub const VOCO_ABI_VERSION: u32 = 1;
 
@@ -94,6 +93,7 @@ fn session_error(handle: &mut Handle, error: SessionError) -> i32 {
     match error {
         SessionError::BadState(text) => fail(handle, VOCO_ERR_BAD_STATE, text),
         SessionError::Backend(text) => fail(handle, VOCO_ERR_BACKEND, &text),
+        other => fail(handle, VOCO_ERR_BACKEND, &other.to_string()),
     }
 }
 
