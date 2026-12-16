@@ -43,6 +43,18 @@ pub struct Session {
     audio: Vec<AudioFrame>,
 }
 
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("finished", &self.finished)
+            .field("cancelled", &self.cancel.is_cancelled())
+            .field("input_frames", &self.input.len())
+            .field("queued_events", &self.events.len())
+            .field("audio_frames", &self.audio.len())
+            .finish()
+    }
+}
+
 fn scripted_stt() -> ScriptedStt {
     ScriptedStt::new(
         TurnId(1),
