@@ -314,3 +314,25 @@ pub fn flac_verbatim(sample_rate: u32, channels: u32, bits: u32, samples: &[i32]
     }
     out
 }
+
+pub fn archive_clip_toml(
+    id: &str,
+    path: &str,
+    sha256: &str,
+    url: &str,
+    member: &str,
+    prefix_bytes: u64,
+) -> String {
+    format!(
+        r#"
+[[dataset.clip]]
+id = "{id}"
+path = "{path}"
+url = "{url}"
+member = "{member}"
+prefix_bytes = {prefix_bytes}
+sha256 = "{sha256}"
+sample_rate = 16000
+"#
+    )
+}
