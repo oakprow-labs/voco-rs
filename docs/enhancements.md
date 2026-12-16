@@ -5,6 +5,44 @@ becomes work only when [plan.md](plan.md) has a milestone for it. Each entry
 gives the limit, when it would matter, the options with the recommended one
 first, and where it came from. Remove an entry when a milestone takes it up.
 
+## Public API
+
+### About 190 public items have no rustdoc
+
+**Limit.** Most public items of `voco-audio`, `voco-vad` and `voco-testdata`
+have no `///` comment; a script count at the 0.1.0 freeze found about 190
+undocumented items across the three crates. Their behaviour is written down in
+the `docs/api-m*.md` notes instead, so `cargo doc` shows bare signatures. No
+`missing_docs` lint is set, so CI does not catch it.
+
+**When it matters.** For anyone reading the API on docs.rs or in an editor,
+and before any crate is published.
+
+**Options.** Write rustdoc for the public items, starting with the traits and
+error types, then turn on `missing_docs` for those crates (recommended; the
+lint is a change to the protected `[workspace.lints]`, or a per-crate lint
+table); keep the API notes as the only reference.
+
+**Source.** 0.1.0 freeze stress test (docs against code shard).
+
+### `voco_core::Error` has no `Display` or `std::error::Error`
+
+**Limit.** `voco_core::Error`, the error type of the core traits, derives
+only `Clone`, `Debug`, `PartialEq` and `Eq`. It cannot be printed with `{}`
+or boxed as `Box<dyn std::error::Error>`, so `?` into such a box does not
+compile.
+
+**When it matters.** For any caller that reports or propagates core errors
+with standard error handling.
+
+**Options.** Implement `Display` and `std::error::Error` by hand
+(recommended; additive, the enum is `#[non_exhaustive]`, no new
+dependency); derive them with a crate such as `thiserror`, which adds a
+dependency.
+
+**Source.** 0.1.0 freeze stress test (core shard);
+`crates/voco-core/src/types.rs`.
+
 ## Turn handling
 
 ### Gain ducking instead of pausing
@@ -120,6 +158,98 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [PR #11](https://github.com/oakprow-labs/voco-rs/pull/11); [api-m3.md](api-m3.md).
 
+### `FakeDevice` restarted on a tick boundary plays a tick twice
+
+**Limit.** `FakeDevice` accepts a second `start`. When it comes exactly on a
+tick boundary that has already fired, the new engine renders that tick again,
+and `frames_played()` counts the same span twice (1440 frames by 20 ms at
+48 kHz with 480-frame buffers, where at most 960 were due). `CpalDevice`
+refuses a second `start`.
+
+**When it matters.** Only for a test that restarts the fake. No test does, so
+the M3 loopback evidence is unaffected.
+
+**Options.** Make the fake refuse a second `start` with
+`AudioError::Device("device already started")`, like `CpalDevice`
+(recommended); or resume at the tick after the last one fired.
+
+**Source.** 0.1.0 freeze stress test (audio engine shard);
+`crates/voco-audio/src/fake.rs`.
+
+### `FakeDevice::output()` includes an unfinished tick when started late
+
+**Limit.** If the fake's clock is advanced before `start`, `output()` returns
+the span of the tick in progress, while `frames_played()` correctly leaves it
+out; the fake clock rule says a span counts only once it has ended.
+`output()` measures ended ticks from time zero, but the recording only holds
+ticks since `start`.
+
+**When it matters.** Only for a test that starts the fake at a clock time
+above zero and reads `output()`. No test does, so the M3 loopback evidence is
+unaffected.
+
+**Options.** Count ended ticks from the tick of `start` in `output()`
+(recommended, a few lines); or refuse `start` when the clock is not at zero.
+
+**Source.** 0.1.0 freeze stress test (audio engine shard);
+`crates/voco-audio/src/fake.rs`.
+
+### `FakeDevice` reads a NaN sample as padding
+
+**Limit.** The fake marks the output buffer with NaN before each callback and
+counts the samples the callback overwrote. A NaN in the audio itself is
+therefore counted as padding: one NaN in 480 frames gives
+`frames_played() == 479` while `played_frames() == 480`, and the sample is
+recorded as 0.0.
+
+**When it matters.** Only for a test that plays NaN audio through the fake.
+No test does, so the M3 loopback evidence is unaffected.
+
+**Options.** Mark the buffer with a NaN payload no arithmetic produces and
+compare bit patterns (recommended); or keep a per-sample written flag, which
+needs a wrapper around the callback's buffer.
+
+**Source.** 0.1.0 freeze stress test (audio engine shard);
+`crates/voco-audio/src/fake.rs`.
+
+### The counter can lead the speaker by a full buffer
+
+**Limit.** The played-frame counter leads what the speaker has emitted by up
+to one device buffer, inclusive: right after a tick fires, the lead is
+exactly `buffer_frames`. The M3 note said "less than one device buffer", and
+the test `the_counter_leads_the_speaker_by_less_than_one_buffer` keeps that
+name while it asserts `<=`. M3's acceptance check ("within one buffer") and
+the loopback tests use `<=`, so the behaviour is as intended.
+
+**When it matters.** Only to a reader who takes the old wording or the test
+name as `<`.
+
+**Options.** Rename the test to say "at most one buffer" (recommended; the
+note now says "up to one device buffer"); leave the name.
+
+**Source.** 0.1.0 freeze stress test (audio engine shard);
+[api-m3.md](api-m3.md), "Counter"; `crates/voco-audio/tests/engine.rs`.
+
+### The resampler refuses four common upsampling pairs
+
+**Limit.** `Resampler::new` refuses a pair whose reduced target rate needs
+more than 1024 filter phases (see [api-m3.md](api-m3.md), "Resampler").
+Four pairs of common rates are refused: 11025 to 32000 Hz (441:1280),
+11025 to 96000 Hz (147:1280), 11025 to 192000 Hz (147:2560) and 22050 to
+192000 Hz (147:1280). Every pair that involves 16 kHz, the engine's capture
+rate, is accepted.
+
+**When it matters.** For a caller that resamples old 11.025 or 22.05 kHz
+material up to 32, 96 or 192 kHz, for example to play it on a device at one
+of those rates.
+
+**Options.** Compute a phase on the fly for large phase counts instead of
+holding a table (recommended, inside `resample.rs`, no API change); raise the
+phase limit, which grows the table; resample in two stages.
+
+**Source.** [PR #7](https://github.com/oakprow-labs/voco-rs/pull/7) and its
+Revisit line; named by the 0.1.0 freeze stress test (resampler shard).
+
 ### 4B: an open VAD model trained on data we disclose
 
 **Limit.** The `earshot` backend's weights don't say what data they were trained on. The research found no ready-made detector that passes the licence rule with permissive code, permissive weights, and training data that is both documented and permissively licensed. Silero, MarbleNet, pyannote and SpeechBrain each use, or may use, non-commercial, share-alike, research-only or paid data, or name none. FireRedVAD and earshot don't name theirs.
@@ -179,6 +309,52 @@ user cache kept between runs (recommended, waits on GP); or a documented
 manual command only.
 
 **Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
+
+### WAV files with an extensible header are refused
+
+**Limit.** `read_wav` reads PCM16 mono with the plain PCM format tag only. A
+16-bit mono file written with a `WAVE_FORMAT_EXTENSIBLE` header (tag `0xFFFE`,
+PCM sub-format) is refused with `InvalidWav`, though its samples are the same.
+
+**When it matters.** When a clip source or a recording tool writes extensible
+headers for mono 16-bit audio. The bundled clips do not.
+
+**Options.** Accept tag `0xFFFE` when its sub-format is PCM, its bits are 16
+and it has one channel (recommended, a few lines in `parse_fmt`); convert such
+files when they are added.
+
+**Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
+`crates/voco-testdata/src/audio.rs`.
+
+### `write_wav` writes a short header past 4 GiB of data
+
+**Limit.** `write_wav` returns `Vec<u8>` with no error path. For audio of more
+than about 2.1 billion samples (over 37 hours at 16 kHz), the data length does
+not fit the header's `u32`, so the header claims less than is written and
+`read_wav` returns a shorter clip with no error.
+
+**When it matters.** Only for audio far longer than any test clip.
+
+**Options.** Make `write_wav` return a `Result` and refuse such audio
+(recommended when its signature next changes; a breaking change while
+unpublished is cheap); document the limit and leave it.
+
+**Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
+`crates/voco-testdata/src/audio.rs`.
+
+### An archive member name of only whitespace is refused
+
+**Limit.** The manifest refuses an archive `member` made only of whitespace,
+while [api-m4a.md](api-m4a.md) says only "1 to 256 bytes, with no NUL".
+
+**When it matters.** Practically never: such a name cannot be a real tar
+member.
+
+**Options.** Document the stricter rule in api-m4a.md and in the error message
+(recommended); drop the `trim()` so the docs hold as written.
+
+**Source.** 0.1.0 freeze stress test (manifest and store shard);
+`crates/voco-testdata/src/manifest.rs`.
 
 ### Retry-After as an HTTP date
 
