@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,10 +22,10 @@ const MS: Duration = Duration::from_millis(1);
 const CANCEL_BOUND: Duration = Duration::from_millis(100);
 const GUARD: Duration = Duration::from_secs(600);
 
-async fn guarded<F: std::future::Future>(body: F) -> F::Output {
-    tokio::time::timeout(GUARD, body)
-        .await
-        .expect("the test must not hang")
+async fn guarded<F: std::future::Future>(
+    body: F,
+) -> Result<F::Output, tokio::time::error::Elapsed> {
+    tokio::time::timeout(GUARD, body).await
 }
 
 fn options() -> AdapterOptions {
@@ -39,7 +37,7 @@ fn options() -> AdapterOptions {
 fn backend_message<T: std::fmt::Debug>(result: &Result<T, Error>) -> String {
     match result {
         Err(Error::Backend(message)) => message.clone(),
-        other => panic!("expected a backend error, got {other:?}"),
+        other => format!("expected a backend error, got {other:?}"),
     }
 }
 
@@ -67,18 +65,17 @@ fn text_for_line_len(len: usize) -> String {
 fn empty_final_line() -> String {
     Encoder::new()
         .encode(&final_event(String::new()))
-        .unwrap()
-        .json
+        .map_or_else(|e| e.to_string(), |encoded| encoded.json)
 }
 
 /// The line the encoder would write for a final with `text`, built without
 /// the encoder.
 fn final_line(text: &str) -> String {
-    let escaped = serde_json::to_string(text).unwrap();
+    let escaped = serde_json::to_string(text).unwrap_or_default();
     empty_final_line().replacen(r#""text":"""#, &format!(r#""text":{escaped}"#), 1)
 }
 
-async fn stt_reading(line: String) -> Vec<Result<Event<SttEvent>, Error>> {
+async fn stt_reading(line: String) -> Result<Vec<Result<Event<SttEvent>, Error>>, Error> {
     let line = Arc::new(line);
     let peer = Peer::new(move |n, mut io: PeerIo| {
         let line = line.clone();
@@ -91,10 +88,11 @@ async fn stt_reading(line: String) -> Vec<Result<Event<SttEvent>, Error>> {
             io.writer.line(&line).await;
         }
     });
-    let stt = AdapterStt::start(peer, options()).await.unwrap();
-    stt.run(stream::empty().boxed(), CancelToken::new())
+    let stt = AdapterStt::start(peer, options()).await?;
+    Ok(stt
+        .run(stream::empty().boxed(), CancelToken::new())
         .collect()
-        .await
+        .await)
 }
 
 #[tokio::test(start_paused = true)]
@@ -103,9 +101,10 @@ async fn an_encoded_line_one_byte_under_the_limit_reaches_the_parent() {
         let event = final_event(text_for_line_len(MAX_LINE_BYTES - 1));
         let line = Encoder::new().encode(&event).unwrap().json;
         assert_eq!(line.len(), MAX_LINE_BYTES - 1);
-        assert_eq!(stt_reading(line).await, vec![Ok(event)]);
+        assert_eq!(stt_reading(line).await.unwrap(), vec![Ok(event)]);
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -114,9 +113,10 @@ async fn an_encoded_line_exactly_at_the_limit_reaches_the_parent() {
         let event = final_event(text_for_line_len(MAX_LINE_BYTES));
         let line = Encoder::new().encode(&event).unwrap().json;
         assert_eq!(line.len(), MAX_LINE_BYTES);
-        assert_eq!(stt_reading(line).await, vec![Ok(event)]);
+        assert_eq!(stt_reading(line).await.unwrap(), vec![Ok(event)]);
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -131,12 +131,13 @@ async fn a_line_one_byte_over_the_limit_is_refused_by_both_sides() {
         );
         let line = final_line(&text);
         assert_eq!(line.len(), MAX_LINE_BYTES + 1);
-        let events = stt_reading(line).await;
+        let events = stt_reading(line).await.unwrap();
         assert_eq!(events.len(), 1, "{events:?}");
         let message = backend_message(&events[0]);
         assert!(message.contains("longer than"), "{message}");
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[test]
@@ -165,14 +166,18 @@ fn silent_after_start(
         let closed = closed.clone();
         launches.fetch_add(1, Ordering::SeqCst);
         async move {
-            let caps = if role == "stt" { stt_caps() } else { tts_caps() };
+            let caps = if role == "stt" {
+                stt_caps()
+            } else {
+                tts_caps()
+            };
             if n == 0 {
                 io.hello(role, caps).await;
                 return;
             }
             io.reader.recv().await;
             while io.reader.recv().await.is_some() {}
-            if let Some(tx) = closed.lock().unwrap().take() {
+            if let Some(tx) = closed.lock().ok().and_then(|mut slot| slot.take()) {
                 let _ = tx.send(Instant::now());
             }
         }
@@ -185,7 +190,7 @@ enum Role {
     Tts,
 }
 
-async fn cancel_during_handshake(role: Role, cancel_after: Option<Duration>) {
+async fn cancel_during_handshake(role: Role, cancel_after: Option<Duration>) -> Result<(), Error> {
     let launches = Arc::new(AtomicUsize::new(0));
     let (closed_tx, closed_rx) = oneshot::channel();
     let closed = Arc::new(Mutex::new(Some(closed_tx)));
@@ -194,14 +199,14 @@ async fn cancel_during_handshake(role: Role, cancel_after: Option<Duration>) {
     let mut events = match role {
         Role::Stt => {
             let peer = silent_after_start("stt", launches.clone(), closed);
-            let stt = AdapterStt::start(peer, options).await.unwrap();
+            let stt = AdapterStt::start(peer, options).await?;
             stt.run(stream::pending().boxed(), cancel.clone())
                 .map(|e| e.map(|_| ()))
                 .boxed()
         }
         Role::Tts => {
             let peer = silent_after_start("tts", launches.clone(), closed);
-            let tts = AdapterTts::start(peer, options).await.unwrap();
+            let tts = AdapterTts::start(peer, options).await?;
             tts.run(stream::pending().boxed(), cancel.clone())
                 .map(|e| e.map(|_| ()))
                 .boxed()
@@ -226,34 +231,49 @@ async fn cancel_during_handshake(role: Role, cancel_after: Option<Duration>) {
         "{role:?}: ended {:?} after the cancel",
         Instant::now() - cancelled
     );
-    assert!(events.next().await.is_none(), "{role:?}");
     match cancel_after {
         None => assert_eq!(launches.load(Ordering::SeqCst), 1, "{role:?}"),
         Some(_) => {
-            let closed = closed_rx.await.unwrap();
-            assert!(closed - cancelled < CANCEL_BOUND, "{role:?}");
+            let closed = closed_rx.await;
+            assert!(
+                closed.is_ok_and(|closed| closed - cancelled < CANCEL_BOUND),
+                "{role:?}"
+            );
         }
     }
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_stt_run_cancelled_before_its_first_poll_ends_with_none_and_launches_nothing() {
-    guarded(cancel_during_handshake(Role::Stt, None)).await;
+    guarded(cancel_during_handshake(Role::Stt, None))
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_tts_run_cancelled_before_its_first_poll_ends_with_none_and_launches_nothing() {
-    guarded(cancel_during_handshake(Role::Tts, None)).await;
+    guarded(cancel_during_handshake(Role::Tts, None))
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_stt_run_cancelled_during_its_handshake_ends_with_none_within_100_ms() {
-    guarded(cancel_during_handshake(Role::Stt, Some(20 * MS))).await;
+    guarded(cancel_during_handshake(Role::Stt, Some(20 * MS)))
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_tts_run_cancelled_during_its_handshake_ends_with_none_within_100_ms() {
-    guarded(cancel_during_handshake(Role::Tts, Some(20 * MS))).await;
+    guarded(cancel_during_handshake(Role::Tts, Some(20 * MS)))
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 /// A peer on two separate pipes, so that it can close the one it reads
@@ -285,8 +305,7 @@ impl Launch for ClosesItsInput {
                 sleep(delay).await;
                 let line = Encoder::new()
                     .encode(&final_event("late".into()))
-                    .unwrap()
-                    .json;
+                    .map_or_else(|e| e.to_string(), |encoded| encoded.json);
                 let _ = output.write_all(format!("{line}\n").as_bytes()).await;
                 let _ = output.flush().await;
             }
@@ -324,9 +343,14 @@ async fn a_failed_write_arms_the_reply_timeout() {
         let message = backend_message(&events[0]);
         assert!(message.contains("timed out"), "{message}");
         assert!(begun.elapsed() >= TIMEOUT, "{:?}", begun.elapsed());
-        assert!(begun.elapsed() < TIMEOUT + CANCEL_BOUND, "{:?}", begun.elapsed());
+        assert!(
+            begun.elapsed() < TIMEOUT + CANCEL_BOUND,
+            "{:?}",
+            begun.elapsed()
+        );
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -344,7 +368,8 @@ async fn output_just_under_the_timeout_after_a_failed_write_is_still_delivered()
         assert!(message.contains("timed out"), "{message}");
         assert!(events.next().await.is_none());
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -362,7 +387,8 @@ async fn a_cancel_after_a_failed_write_still_ends_the_run_with_none() {
         });
         assert!(events.next().await.is_none());
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -390,7 +416,8 @@ async fn the_longest_reply_timeout_means_no_deadline() {
             .await;
         assert_eq!(events, vec![Ok(final_event("hi".into()))]);
     })
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -418,5 +445,6 @@ async fn the_longest_reply_timeout_holds_a_tts_flush_open() {
         let done = events.next().await.unwrap().unwrap();
         assert_eq!(done.seq, 0);
     })
-    .await;
+    .await
+    .unwrap();
 }

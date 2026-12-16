@@ -10,8 +10,7 @@ fn delta(text: String) -> Event<MidOutput> {
 fn escaped_delta_of_line_len(len: usize) -> Event<MidOutput> {
     let overhead = Encoder::new()
         .encode(&delta(String::new()))
-        .map(|encoded| encoded.json.len())
-        .unwrap();
+        .map_or(0, |encoded| encoded.json.len());
     let body = len - overhead;
     let mut text = "\"".repeat(body / 2);
     text.push_str(&"a".repeat(body % 2));
@@ -52,10 +51,7 @@ fn a_line_one_byte_over_the_limit_is_refused() {
 #[test]
 fn the_stress_case_of_600_000_quotes_is_refused() {
     let result = encode(&delta("\"".repeat(600_000)));
-    assert_eq!(
-        result,
-        Err(WireError::LineTooLong { bytes: 1_200_080 })
-    );
+    assert_eq!(result, Err(WireError::LineTooLong { bytes: 1_200_080 }));
     let message = result.unwrap_err().to_string();
     assert!(message.contains("1200080"), "{message}");
     assert!(message.contains(&MAX_LINE_BYTES.to_string()), "{message}");

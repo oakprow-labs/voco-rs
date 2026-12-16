@@ -904,9 +904,7 @@ struct SilentAfterStart {
 }
 
 impl voco_adapter::Launch for SilentAfterStart {
-    fn launch(
-        &self,
-    ) -> futures::future::BoxFuture<'static, Result<voco_adapter::Channel, Error>> {
+    fn launch(&self) -> futures::future::BoxFuture<'static, Result<voco_adapter::Channel, Error>> {
         let n = self
             .launches
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -980,6 +978,10 @@ async fn a_child_that_closes_its_input_at_once_times_out_after_the_failed_write(
     let events = collect(stt.run(late, CancelToken::new())).await;
     assert_eq!(events.len(), 1, "{events:?}");
     assert!(backend_message(&events[0]).contains("timed out"));
-    assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
+    assert!(
+        begun.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        begun.elapsed()
+    );
     pid.assert_reaped(Duration::from_secs(5)).await;
 }
