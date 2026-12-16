@@ -27,6 +27,19 @@ const CANCEL_POLL: Duration = Duration::from_millis(5);
 /// largest frame the reader accepts (2^24 samples) at worst.
 const READ_AHEAD: usize = 4;
 
+/// Bytes of input lines a TTS run reads ahead while a write to the child is
+/// in flight. One default Linux pipe's worth (pipe(7)), so a stalled child
+/// holds the producer at most two pipes ahead; per-token deltas of about 60
+/// bytes a line at 100 tokens a second take over ten seconds to fill it, so
+/// a child that is only slow never makes the producer wait.
+const QUEUE_CAP: usize = 64 * 1024;
+
+/// Reading ahead goes on while the queue is under the cap, so the item that
+/// reaches or passes it is the last one read.
+fn read_ahead_open(queued_bytes: usize) -> bool {
+    queued_bytes < QUEUE_CAP
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
     Plain,
@@ -39,6 +52,12 @@ pub(crate) struct Outgoing {
     pub(crate) samples: Option<Vec<f32>>,
     pub(crate) turn: Option<TurnId>,
     pub(crate) mark: Mark,
+}
+
+impl Outgoing {
+    fn bytes(&self) -> usize {
+        self.line.len() + 1 + self.samples.as_ref().map_or(0, |s| s.len() * 4)
+    }
 }
 
 fn failure(message: impl std::fmt::Display) -> Error {
@@ -155,6 +174,7 @@ struct Writer {
     input: BoxStream<'static, Outgoing>,
     look_ahead: bool,
     queued: VecDeque<Outgoing>,
+    queued_bytes: usize,
     input_done: bool,
     cancel: CancelToken,
     notes: UnboundedSender<Note>,
@@ -163,27 +183,32 @@ struct Writer {
 impl Writer {
     async fn next_input(&mut self) -> Option<Outgoing> {
         match self.queued.pop_front() {
-            Some(out) => Some(out),
+            Some(out) => {
+                self.queued_bytes -= out.bytes();
+                Some(out)
+            }
             None if self.input_done => None,
             None => self.input.next().await,
         }
     }
 
     /// Writes one message while watching the token and, with `look_ahead`,
-    /// the input. Returns `None` if a cancel cut the write off.
+    /// the input until the queue reaches [`QUEUE_CAP`]. Returns `None` if a
+    /// cancel cut the write off.
     async fn write_watched(&mut self, out: &Outgoing) -> Option<Result<(), String>> {
         let Self {
             writer,
             input,
             look_ahead,
             queued,
+            queued_bytes,
             input_done,
             cancel,
             notes,
         } = self;
         let mut written = pin!(write(writer, &out.line, out.samples.as_deref()).fuse());
         loop {
-            let watch = *look_ahead && !*input_done;
+            let watch = *look_ahead && !*input_done && read_ahead_open(*queued_bytes);
             let ahead = async {
                 if watch {
                     input.next().await
@@ -199,7 +224,10 @@ impl Writer {
                         let _ = notes.unbounded_send(Note::Cancelled);
                         return None;
                     }
-                    Some(next) => queued.push_back(next),
+                    Some(next) => {
+                        *queued_bytes += next.bytes();
+                        queued.push_back(next);
+                    }
                     None => *input_done = true,
                 },
             }
@@ -210,7 +238,8 @@ impl Writer {
 /// Returns `true` if a cancel cut off a write half way, so the child never
 /// got the cancel line and should be killed at once. With `look_ahead`, the
 /// input is read while a write is in flight, so a `Mark::Cancel` behind a
-/// blocked write cuts it off like the token.
+/// blocked write cuts it off like the token; once [`QUEUE_CAP`] bytes are
+/// queued, it waits for the write like the rest of the input.
 async fn write_loop(
     writer: BoxWriter,
     input: BoxStream<'static, Outgoing>,
@@ -223,6 +252,7 @@ async fn write_loop(
         input,
         look_ahead,
         queued: VecDeque::new(),
+        queued_bytes: 0,
         input_done: false,
         cancel: cancel.clone(),
         notes,
@@ -534,6 +564,21 @@ mod tests {
 
     fn deadline() -> Instant {
         Instant::now() + Duration::from_secs(1)
+    }
+
+    #[test]
+    fn reading_ahead_goes_on_one_byte_under_the_cap() {
+        assert!(read_ahead_open(QUEUE_CAP - 1));
+    }
+
+    #[test]
+    fn reading_ahead_stops_exactly_at_the_cap() {
+        assert!(!read_ahead_open(QUEUE_CAP));
+    }
+
+    #[test]
+    fn reading_ahead_stops_one_byte_over_the_cap() {
+        assert!(!read_ahead_open(QUEUE_CAP + 1));
     }
 
     #[test]
