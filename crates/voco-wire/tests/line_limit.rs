@@ -1,5 +1,9 @@
-use voco_core::{AudioFrame, Event, MidOutput, TurnId};
-use voco_wire::{Encoded, Encoder, MAX_LINE_BYTES, WireError};
+use futures::executor::block_on;
+use voco_core::{
+    AudioFrame, CancelToken, Error, Event, MidOutput, ScriptedMid, ScriptedStt, ScriptedTts,
+    SttEvent, TurnId,
+};
+use voco_wire::{Encoded, Encoder, MAX_LINE_BYTES, WireError, conversation_log};
 
 fn delta(text: String) -> Event<MidOutput> {
     Event::new(TurnId(1), 1, MidOutput::TextDelta { text })
@@ -67,4 +71,29 @@ fn a_refused_line_leaves_the_audio_ids_unchanged() {
         .encode(&Event::new(TurnId(1), 2, MidOutput::AudioFrame { frame }))
         .unwrap();
     assert!(audio.json.contains(r#""audio":{"id":0,"#), "{}", audio.json);
+}
+
+#[test]
+fn a_conversation_log_with_an_overlong_reply_is_an_error_naming_the_limit() {
+    let stt = ScriptedStt::new(
+        TurnId(1),
+        vec![SttEvent::Final {
+            text: "hi".into(),
+            start_ms: 0,
+            end_ms: 100,
+        }],
+    );
+    let mid = ScriptedMid::new(|_| vec!["\"".repeat(600_000)]);
+    let result = block_on(conversation_log(
+        &stt,
+        &mid,
+        &ScriptedTts::new(),
+        Vec::new(),
+        CancelToken::new(),
+    ));
+    let Err(Error::Unsupported(message)) = result else {
+        panic!("expected an unsupported error, got {result:?}");
+    };
+    assert!(message.contains("1200080"), "{message}");
+    assert!(message.contains(&MAX_LINE_BYTES.to_string()), "{message}");
 }
