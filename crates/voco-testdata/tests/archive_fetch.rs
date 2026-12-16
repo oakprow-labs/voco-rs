@@ -195,6 +195,25 @@ fn a_wrong_content_range_is_refused() {
 }
 
 #[test]
+fn a_whole_file_one_byte_longer_than_the_prefix_is_refused() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let content_range = format!("bytes 0-{prefix}/{}", prefix + 1);
+    let body = archive[..=prefix as usize].to_vec();
+    let header = Some(content_range.clone());
+    let server = Server::start(move |_| Reply::Partial {
+        content_range: header.clone(),
+        body: body.clone(),
+    });
+    let message = fetch_error(fetch(&server, prefix));
+    assert!(
+        message.contains("Content-Range"),
+        "{content_range}: {message}"
+    );
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
 fn a_content_range_ending_at_the_largest_u64_is_refused() {
     let archive = archive();
     let prefix = cut(&archive);
