@@ -250,4 +250,18 @@ mod tests {
         }
         Ok(())
     }
+
+    fn table_len(r: &Resampler) -> Option<usize> {
+        match &r.mode {
+            Mode::Passthrough => None,
+            Mode::Filter(f) => Some(f.kernels.len()),
+        }
+    }
+
+    #[test]
+    fn the_cap_boundary_pairs_sit_at_and_just_under_the_cap() -> Result<(), AudioError> {
+        assert_eq!(table_len(&Resampler::new(4_096, 1)?), Some(65_536));
+        assert!(table_len(&Resampler::new(4_095, 1)?) < Some(65_536));
+        Ok(())
+    }
 }

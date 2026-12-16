@@ -150,6 +150,18 @@ mod tests {
     }
 
     #[test]
+    fn fixed_buffer_accepts_a_range_of_one_size() {
+        assert_eq!(fixed_buffer(480, Some((64, 64))), Some(64));
+    }
+
+    #[test]
+    fn fixed_buffer_treats_an_inverted_range_as_unknown() {
+        assert_eq!(fixed_buffer(480, Some((65, 64))), None);
+        assert_eq!(fixed_buffer(480, Some((4096, 64))), None);
+        assert_eq!(fixed_buffer(480, Some((u32::MAX, 0))), None);
+    }
+
+    #[test]
     fn channel_count_accepts_one_or_more_channels() {
         assert_eq!(channel_count("output", 1), Ok(1));
         assert_eq!(channel_count("output", 8), Ok(8));
