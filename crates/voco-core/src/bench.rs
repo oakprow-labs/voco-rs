@@ -64,11 +64,16 @@ impl BenchTurn {
 #[non_exhaustive]
 pub struct BenchmarkOptions {
     pub speculation: Option<SpeculationConfig>,
+    pub hardware: Option<String>,
 }
 
 impl BenchmarkOptions {
     pub fn speculation(mut self, config: SpeculationConfig) -> Self {
         self.speculation = Some(config);
+        self
+    }
+    pub fn hardware(mut self, label: impl Into<String>) -> Self {
+        self.hardware = Some(label.into());
         self
     }
 }
@@ -80,6 +85,7 @@ pub struct BenchmarkRun {
     pub report: LatencyReport,
     pub agent_text: Vec<String>,
     pub speculation: Option<SpeculationStats>,
+    pub hardware: Option<String>,
 }
 
 struct Turn<'a> {
@@ -131,6 +137,7 @@ pub async fn run_benchmark_with(
                 .speculation
                 .as_ref()
                 .map(|_| SpeculationStats::default()),
+            hardware: options.hardware.clone(),
         });
     };
     let mut tracer = LatencyTracer::new(clock.clone(), capacity);
@@ -163,6 +170,7 @@ pub async fn run_benchmark_with(
         traces,
         agent_text,
         speculation: stats,
+        hardware: options.hardware.clone(),
     })
 }
 
