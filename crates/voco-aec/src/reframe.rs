@@ -50,10 +50,11 @@ impl Reframer {
         self.pending
     }
 
-    /// Adds `chunk` to the stream and calls `on_frame` once per complete frame, in order, and returns how
-    /// many frames it was called with. If `on_frame` fails, the push stops,
-    /// the rest of the chunk and any remainder are dropped as by
-    /// [`Reframer::reset`], and the error is returned.
+    /// Adds `chunk` to the stream and calls `on_frame` once per complete
+    /// frame, in order, and returns how many frames it was called with. If
+    /// `on_frame` fails, the push stops, the rest of the chunk and any
+    /// remainder are dropped as by [`Reframer::reset`], and the error is
+    /// returned.
     pub fn push<F>(&mut self, chunk: &[f32], mut on_frame: F) -> Result<usize, AecError>
     where
         F: FnMut(&[f32]) -> Result<(), AecError>,

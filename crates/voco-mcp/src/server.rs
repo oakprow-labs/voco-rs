@@ -112,8 +112,8 @@ impl McpServer {
     }
 
     /// Makes a server backed by the fakes of `voco-core`: `EchoMid`, which
-    /// answers with `echo: ` and the text it was sent, and `ScriptedTts`. For tests and
-    /// demos; it cannot fail.
+    /// answers with `echo: ` and the text it was sent, and `ScriptedTts`.
+    /// For tests and demos; it cannot fail.
     pub fn with_fakes(options: ServerOptions) -> Self {
         Self::build(
             Arc::new(EchoMid::new()),
