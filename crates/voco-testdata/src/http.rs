@@ -1,0 +1,821 @@
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use http_body_util::{BodyExt, Empty};
+use hyper::body::{Body, Bytes};
+use hyper::header::{
+    AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, LOCATION, RANGE, RETRY_AFTER, USER_AGENT,
+};
+use hyper::{Method, Request, Uri};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
+use rustls::crypto::aws_lc_rs::default_provider;
+use rustls::{ClientConfig, RootCertStore};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+use tokio::time::{Instant, timeout};
+
+use crate::{Clip, Dataset, Error, Fetcher, tar_gz};
+
+const DEFAULT_BASE_URL: &str = "https://huggingface.co";
+const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const DEFAULT_MAX_REDIRECTS: usize = 5;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+const ENV_RETRIES: u32 = 5;
+const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(3);
+const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
+const TRANSIENT: [u16; 5] = [429, 500, 502, 503, 504];
+const HONOURS_RETRY_AFTER: [u16; 2] = [429, 503];
+const ARCHIVE_REQUEST_GAP: Duration = Duration::from_secs(5);
+
+static ARCHIVE_HOSTS: Pacer = Pacer::new(ARCHIVE_REQUEST_GAP);
+
+type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
+
+#[derive(Debug, Clone)]
+pub struct HttpFetcher {
+    base_url: String,
+    token: Option<String>,
+    max_bytes: u64,
+    max_redirects: usize,
+    timeout: Duration,
+    idle_timeout: Duration,
+    retries: u32,
+    retry_delay: Duration,
+    max_retry_after: Duration,
+}
+
+struct Failure {
+    error: Error,
+    transient: bool,
+    retry_after: Option<Duration>,
+}
+
+impl Failure {
+    fn permanent(message: String) -> Self {
+        Self {
+            error: fetch_error(message),
+            transient: false,
+            retry_after: None,
+        }
+    }
+
+    fn transient(message: String) -> Self {
+        Self {
+            error: fetch_error(message),
+            transient: true,
+            retry_after: None,
+        }
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            transient: false,
+            retry_after: None,
+        }
+    }
+}
+
+impl Default for HttpFetcher {
+    fn default() -> Self {
+        Self {
+            base_url: DEFAULT_BASE_URL.into(),
+            token: None,
+            max_bytes: DEFAULT_MAX_BYTES,
+            max_redirects: DEFAULT_MAX_REDIRECTS,
+            timeout: DEFAULT_TIMEOUT,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            retries: 0,
+            retry_delay: DEFAULT_RETRY_DELAY,
+            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
+        }
+    }
+}
+
+impl HttpFetcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_env() -> Self {
+        let fetcher = Self::new().with_retries(ENV_RETRIES);
+        match std::env::var("HF_TOKEN") {
+            Ok(token) if !token.trim().is_empty() => fetcher.with_token(token.trim()),
+            _ => fetcher,
+        }
+    }
+
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = base_url.into().trim_end_matches('/').to_string();
+        self
+    }
+
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    pub fn with_max_redirects(mut self, max_redirects: usize) -> Self {
+        self.max_redirects = max_redirects;
+        self
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
+        self.idle_timeout = idle_timeout;
+        self
+    }
+
+    pub fn with_retries(mut self, retries: u32) -> Self {
+        self.retries = retries;
+        self
+    }
+
+    pub fn with_retry_delay(mut self, delay: Duration) -> Self {
+        self.retry_delay = delay;
+        self
+    }
+
+    pub fn with_max_retry_after(mut self, max: Duration) -> Self {
+        self.max_retry_after = max;
+        self
+    }
+
+    fn clip_url(&self, dataset: &Dataset, clip: &Clip) -> String {
+        if let Some(url) = &clip.url {
+            return url.clone();
+        }
+        format!(
+            "{}/datasets/{}/resolve/{}/{}",
+            self.base_url,
+            dataset.repo,
+            dataset.revision,
+            percent_encode(&clip.path)
+        )
+    }
+
+    async fn get(&self, url: &str, prefix: Option<u64>) -> Result<Vec<u8>, Failure> {
+        let token_origin = parse(&self.base_url).ok();
+        let client = client()?;
+        let mut current = parse(url)?;
+        for hop in 0..=self.max_redirects {
+            let turn = match prefix {
+                Some(_) => Some(ARCHIVE_HOSTS.turn(&host_key(&current)).await),
+                None => None,
+            };
+            let response = client
+                .request(self.request(&current, token_origin.as_ref(), prefix)?)
+                .await
+                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
+            drop(turn);
+            let status = response.status().as_u16();
+            if REDIRECTS.contains(&status) {
+                if hop == self.max_redirects {
+                    return Err(Failure::permanent(format!(
+                        "GET {url}: more than {} redirects",
+                        self.max_redirects
+                    )));
+                }
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| {
+                        Failure::permanent(format!("GET {current}: redirect without Location"))
+                    })?;
+                current = resolve(&current, location)?;
+                continue;
+            }
+            let expected = match (prefix, status) {
+                (None, 200) => None,
+                (Some(prefix), 206) => {
+                    Some(partial_length(&response, prefix).ok_or_else(|| {
+                        Failure::permanent(format!(
+                            "GET {current}: bad Content-Range {:?} for bytes=0-{}",
+                            response.headers().get(CONTENT_RANGE),
+                            prefix - 1
+                        ))
+                    })?)
+                }
+                (Some(_), 200) => {
+                    return Err(Failure::permanent(format!(
+                        "GET {current}: status 200 to a Range request; the whole file is not read"
+                    )));
+                }
+                _ => return Err(self.status_failure(&current, status, &response)),
+            };
+            let max = expected.map_or(self.max_bytes, |len| len.min(self.max_bytes));
+            let bytes = self.read_body(response, max).await?;
+            if let Some(len) = expected
+                && bytes.len() as u64 != len
+            {
+                return Err(Failure::transient(format!(
+                    "GET {current}: body ended after {} of {len} bytes",
+                    bytes.len()
+                )));
+            }
+            return Ok(bytes);
+        }
+        Err(Failure::permanent(format!("GET {url}: too many redirects")))
+    }
+
+    fn status_failure(
+        &self,
+        current: &Uri,
+        status: u16,
+        response: &hyper::Response<hyper::body::Incoming>,
+    ) -> Failure {
+        let message = format!("GET {current}: status {status}");
+        if !TRANSIENT.contains(&status) {
+            return Failure::permanent(message);
+        }
+        let retry_after = HONOURS_RETRY_AFTER
+            .contains(&status)
+            .then(|| response.headers().get(RETRY_AFTER))
+            .flatten()
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| retry_after_wait(v, self.max_retry_after));
+        Failure {
+            retry_after,
+            ..Failure::transient(message)
+        }
+    }
+
+    async fn attempt(&self, url: &str, prefix: Option<u64>) -> Result<Vec<u8>, Failure> {
+        tokio::time::timeout(self.timeout, self.get(url, prefix))
+            .await
+            .unwrap_or_else(|_| Err(Failure::transient(format!("GET {url}: timed out"))))
+    }
+
+    fn request(
+        &self,
+        uri: &Uri,
+        token_origin: Option<&Uri>,
+        prefix: Option<u64>,
+    ) -> Result<Request<Empty<Bytes>>, Error> {
+        let mut builder = Request::builder()
+            .method(Method::GET)
+            .uri(uri.clone())
+            .header(
+                USER_AGENT,
+                concat!("voco-testdata/", env!("CARGO_PKG_VERSION")),
+            );
+        if let Some(token) = self
+            .token
+            .as_ref()
+            .filter(|_| token_origin.is_some_and(|origin| same_origin(uri, origin)))
+        {
+            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some(prefix) = prefix {
+            builder = builder.header(RANGE, format!("bytes=0-{}", prefix - 1));
+        }
+        builder
+            .body(Empty::new())
+            .map_err(|e| fetch_error(format!("building request: {e}")))
+    }
+
+    async fn read_body(
+        &self,
+        response: hyper::Response<hyper::body::Incoming>,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, Failure> {
+        let declared = response
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if declared.is_some_and(|n| n > max_bytes) {
+            return Err(limit_error(max_bytes));
+        }
+        read_frames(response.into_body(), max_bytes, self.idle_timeout).await
+    }
+}
+
+async fn read_frames<B>(mut body: B, max_bytes: u64, idle: Duration) -> Result<Vec<u8>, Failure>
+where
+    B: Body<Data = Bytes> + Unpin,
+    B::Error: std::error::Error,
+{
+    let stalled = || {
+        Failure::transient(format!(
+            "reading body: stalled, no data for {} ms",
+            idle.as_millis()
+        ))
+    };
+    let mut bytes = Vec::new();
+    loop {
+        let started = Instant::now();
+        let frame = timeout(idle, body.frame()).await.map_err(|_| stalled())?;
+        let Some(frame) = frame else {
+            return Ok(bytes);
+        };
+        if started.elapsed() >= idle {
+            return Err(stalled());
+        }
+        let frame =
+            frame.map_err(|e| Failure::transient(format!("reading body: {}", describe(&e))))?;
+        if let Some(data) = frame.data_ref() {
+            if (bytes.len() + data.len()) as u64 > max_bytes {
+                return Err(limit_error(max_bytes));
+            }
+            bytes.extend_from_slice(data);
+        }
+    }
+}
+
+impl Fetcher for HttpFetcher {
+    fn fetch(&self, dataset: &Dataset, clip: &Clip) -> Result<Vec<u8>, Error> {
+        let url = self.clip_url(dataset, clip);
+        let prefix = clip.archive.as_ref().map(|archive| archive.prefix_bytes);
+        if prefix == Some(0) {
+            return Err(fetch_error(format!(
+                "clip {}: prefix_bytes is zero",
+                clip.id
+            )));
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let mut delay = self.retry_delay;
+        for attempt in 0..=self.retries {
+            match runtime.block_on(self.attempt(&url, prefix)) {
+                Ok(bytes) => {
+                    return match &clip.archive {
+                        Some(archive) => {
+                            tar_gz::extract_member(&bytes, &archive.path, self.max_bytes)
+                        }
+                        None => Ok(bytes),
+                    };
+                }
+                Err(failure) if failure.transient && attempt < self.retries => {
+                    std::thread::sleep(failure.retry_after.unwrap_or(delay));
+                    delay = delay.saturating_mul(2);
+                }
+                Err(failure) => return Err(failure.error),
+            }
+        }
+        Err(fetch_error(format!("GET {url}: no attempt made")))
+    }
+}
+
+fn host_key(uri: &Uri) -> String {
+    uri.authority()
+        .map(|a| a.as_str().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+type Gate = Arc<AsyncMutex<Option<Instant>>>;
+
+struct Pacer {
+    gap: Duration,
+    hosts: Mutex<Vec<(String, Gate)>>,
+}
+
+struct Turn {
+    last_sent: OwnedMutexGuard<Option<Instant>>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *self.last_sent = Some(Instant::now());
+    }
+}
+
+impl Pacer {
+    const fn new(gap: Duration) -> Self {
+        Self {
+            gap,
+            hosts: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn gate(&self, host: &str) -> Gate {
+        let mut hosts = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, gate)) = hosts.iter().find(|(h, _)| h == host) {
+            return Arc::clone(gate);
+        }
+        let gate = Gate::default();
+        hosts.push((host.to_string(), Arc::clone(&gate)));
+        gate
+    }
+
+    async fn turn(&self, host: &str) -> Turn {
+        let last_sent = self.gate(host).lock_owned().await;
+        if let Some(last) = *last_sent {
+            tokio::time::sleep_until(last + self.gap).await;
+        }
+        Turn { last_sent }
+    }
+}
+
+fn partial_length(response: &hyper::Response<hyper::body::Incoming>, prefix: u64) -> Option<u64> {
+    let value = response.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    let (range, total) = value.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let (start, end) = (decimal(start)?, decimal(end)?);
+    let total = match total {
+        "*" => None,
+        total => Some(decimal(total)?),
+    };
+    let length = end.checked_add(1)?;
+    let whole_file = total == Some(length);
+    let fits = start == 0 && end < prefix && (length == prefix || whole_file);
+    (fits && total.is_none_or(|total| total > end)).then_some(length)
+}
+
+fn decimal(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn limit_error(max_bytes: u64) -> Failure {
+    Failure::permanent(format!("body exceeds the {max_bytes} byte limit"))
+}
+
+fn retry_after_wait(value: &str, max: Duration) -> Option<Duration> {
+    let value = value.trim();
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let seconds = Duration::from_secs(value.parse().unwrap_or(u64::MAX));
+    Some(if seconds <= max { seconds } else { max })
+}
+
+fn fetch_error(message: String) -> Error {
+    Error::Fetch(message)
+}
+
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(inner) = source {
+        text.push_str(": ");
+        text.push_str(&inner.to_string());
+        source = inner.source();
+    }
+    text
+}
+
+fn client() -> Result<HttpClient, Error> {
+    let builder = HttpsConnectorBuilder::new();
+    let connector = match builder.with_native_roots() {
+        Ok(builder) => builder,
+        Err(_) => {
+            let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+                .with_safe_default_protocol_versions()
+                .map_err(|e| fetch_error(format!("building TLS configuration: {e}")))?
+                .with_root_certificates(RootCertStore::empty())
+                .with_no_client_auth();
+            HttpsConnectorBuilder::new().with_tls_config(config)
+        }
+    }
+    .https_or_http()
+    .enable_http1()
+    .build();
+    Ok(Client::builder(TokioExecutor::new()).build(connector))
+}
+
+fn parse(url: &str) -> Result<Uri, Error> {
+    let uri: Uri = url
+        .parse()
+        .map_err(|e| fetch_error(format!("bad URL {url:?}: {e}")))?;
+    let host = uri
+        .host()
+        .ok_or_else(|| fetch_error(format!("bad URL {url:?}: no host")))?;
+    match uri.scheme_str() {
+        Some("https") => Ok(uri),
+        Some("http") if is_loopback(host) => Ok(uri),
+        Some("http") => Err(fetch_error(format!(
+            "refusing plain http to {host}: only loopback may use http"
+        ))),
+        _ => Err(fetch_error(format!("unsupported URL scheme in {url:?}"))),
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    bare.eq_ignore_ascii_case("localhost")
+        || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn same_origin(a: &Uri, b: &Uri) -> bool {
+    a.scheme_str() == b.scheme_str() && a.authority() == b.authority()
+}
+
+fn resolve(current: &Uri, location: &str) -> Result<Uri, Error> {
+    if location.contains("://") {
+        return parse(location);
+    }
+    if !location.starts_with('/') {
+        return Err(fetch_error(format!(
+            "unsupported relative redirect {location:?}"
+        )));
+    }
+    let (Some(scheme), Some(authority)) = (current.scheme_str(), current.authority()) else {
+        return Err(fetch_error(format!("bad redirect base {current}")));
+    };
+    parse(&format!("{scheme}://{authority}{location}"))
+}
+
+fn percent_encode(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::convert::Infallible;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use hyper::body::Frame;
+    use tokio::time::Sleep;
+
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_value_at_the_cap_is_kept_and_one_over_is_held_to_it() {
+        assert_eq!(retry_after_wait("1", SECOND), Some(SECOND));
+        assert_eq!(retry_after_wait("2", SECOND), Some(SECOND));
+        assert_eq!(
+            retry_after_wait("1", SECOND - Duration::from_nanos(1)),
+            Some(SECOND - Duration::from_nanos(1))
+        );
+        assert_eq!(
+            retry_after_wait("1", SECOND + Duration::from_nanos(1)),
+            Some(SECOND)
+        );
+    }
+
+    #[test]
+    fn only_delta_seconds_are_read() {
+        assert_eq!(retry_after_wait("0", SECOND), Some(Duration::ZERO));
+        assert_eq!(retry_after_wait(" 1 ", SECOND), Some(SECOND));
+        for value in [
+            "",
+            " ",
+            "soon",
+            "-1",
+            "+1",
+            "1.5",
+            "1s",
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+        ] {
+            assert_eq!(retry_after_wait(value, SECOND), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn an_overflowing_value_is_held_to_the_cap() {
+        assert_eq!(
+            retry_after_wait("99999999999999999999999999", SECOND),
+            Some(SECOND)
+        );
+    }
+
+    struct Timed {
+        frames: VecDeque<(Duration, Bytes)>,
+        sleep: Option<Pin<Box<Sleep>>>,
+    }
+
+    impl Body for Timed {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            let this = &mut *self;
+            let Some((gap, _)) = this.frames.front() else {
+                return Poll::Ready(None);
+            };
+            let gap = *gap;
+            let sleep = this
+                .sleep
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep(gap)));
+            if sleep.as_mut().poll(cx).is_pending() {
+                return Poll::Pending;
+            }
+            this.sleep = None;
+            Poll::Ready(this.frames.pop_front().map(|(_, b)| Ok(Frame::data(b))))
+        }
+    }
+
+    const IDLE: Duration = Duration::from_secs(2);
+    const MS: Duration = Duration::from_millis(1);
+
+    fn read_paced(gaps: &[Duration]) -> (Result<Vec<u8>, Failure>, Duration) {
+        read_paced_with(gaps, IDLE)
+    }
+
+    fn read_paced_with(gaps: &[Duration], idle: Duration) -> (Result<Vec<u8>, Failure>, Duration) {
+        let body = Timed {
+            frames: gaps
+                .iter()
+                .map(|g| (*g, Bytes::from_static(b"x")))
+                .collect(),
+            sleep: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let started = tokio::time::Instant::now();
+            let got = read_frames(body, u64::MAX, idle).await;
+            (got, started.elapsed())
+        })
+    }
+
+    fn read_ok(got: Result<Vec<u8>, Failure>) -> Vec<u8> {
+        match got {
+            Ok(bytes) => bytes,
+            Err(failure) => panic!("{:?}", failure.error),
+        }
+    }
+
+    fn assert_stalled(got: Result<Vec<u8>, Failure>) {
+        match got {
+            Ok(bytes) => panic!("read {} bytes, expected a stall", bytes.len()),
+            Err(failure) => {
+                assert!(failure.transient);
+                assert!(
+                    matches!(&failure.error, Error::Fetch(m) if m.contains("stalled")),
+                    "{:?}",
+                    failure.error
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_just_under_the_idle_limit_is_kept() {
+        let (got, took) = read_paced(&[IDLE - MS, IDLE - MS, IDLE - MS]);
+        assert_eq!(read_ok(got), b"xxx");
+        assert_eq!(took, (IDLE - MS) * 3);
+    }
+
+    #[test]
+    fn a_gap_exactly_at_the_idle_limit_is_a_stall() {
+        assert_stalled(read_paced(&[IDLE]).0);
+        assert_stalled(read_paced(&[IDLE - MS, IDLE]).0);
+    }
+
+    #[test]
+    fn a_gap_just_over_the_idle_limit_fails_at_the_limit() {
+        let (got, took) = read_paced(&[IDLE + MS]);
+        assert_stalled(got);
+        assert_eq!(took, IDLE);
+        let (got, took) = read_paced(&[MS, IDLE + MS]);
+        assert_stalled(got);
+        assert_eq!(took, MS + IDLE);
+    }
+
+    #[test]
+    fn a_slow_steady_body_far_longer_than_the_idle_limit_is_read() {
+        let gaps = vec![IDLE - MS; 100];
+        let (got, took) = read_paced(&gaps);
+        assert_eq!(read_ok(got).len(), 100);
+        assert_eq!(took, (IDLE - MS) * 100);
+    }
+
+    #[test]
+    fn the_longest_idle_timeout_does_not_overflow() {
+        let (got, _) = read_paced_with(&[IDLE * 10], Duration::MAX);
+        assert_eq!(read_ok(got), b"x");
+    }
+
+    #[test]
+    fn an_empty_body_is_read_at_once() {
+        let (got, took) = read_paced(&[]);
+        assert!(read_ok(got).is_empty());
+        assert_eq!(took, Duration::ZERO);
+    }
+
+    #[test]
+    fn the_default_idle_timeout_is_fifteen_seconds_below_the_attempt_timeout() {
+        let fetcher = HttpFetcher::default();
+        assert_eq!(fetcher.idle_timeout, Duration::from_secs(15));
+        assert!(fetcher.idle_timeout < fetcher.timeout);
+        assert_eq!(HttpFetcher::new().with_idle_timeout(MS).idle_timeout, MS);
+    }
+
+    #[test]
+    fn the_default_cap_is_thirty_seconds() {
+        assert_eq!(
+            HttpFetcher::default().max_retry_after,
+            Duration::from_secs(30)
+        );
+    }
+
+    const GAP: Duration = Duration::from_secs(5);
+
+    fn paused<T>(test: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime")
+            .block_on(test)
+    }
+
+    #[test]
+    fn the_first_request_to_a_host_goes_at_once() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let started = Instant::now();
+            drop(pacer.turn("h").await);
+            assert_eq!(started.elapsed(), Duration::ZERO);
+        });
+    }
+
+    #[test]
+    fn the_next_request_goes_exactly_one_gap_after_the_last_was_sent() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let turn = pacer.turn("h").await;
+            tokio::time::sleep(2 * SECOND).await;
+            drop(turn);
+            let sent = Instant::now();
+            assert!(
+                timeout(GAP - MS, pacer.turn("h")).await.is_err(),
+                "went before the gap"
+            );
+            drop(pacer.turn("h").await);
+            assert_eq!(sent.elapsed(), GAP);
+        });
+    }
+
+    #[test]
+    fn a_request_waits_while_the_one_before_is_still_being_sent() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let started = Instant::now();
+            let first = pacer.turn("h").await;
+            tokio::spawn(async move {
+                tokio::time::sleep(10 * SECOND).await;
+                drop(first);
+            });
+            let second = pacer.turn("h").await;
+            drop(second);
+            assert_eq!(started.elapsed(), 10 * SECOND + GAP);
+        });
+    }
+
+    #[test]
+    fn a_wait_cancelled_before_sending_keeps_no_slot() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn("h").await);
+            let sent = Instant::now();
+            for _ in 0..3 {
+                assert!(timeout(SECOND, pacer.turn("h")).await.is_err());
+            }
+            drop(pacer.turn("h").await);
+            assert_eq!(sent.elapsed(), GAP);
+        });
+    }
+
+    #[test]
+    fn hosts_are_paced_apart_from_each_other() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn("a").await);
+            let started = Instant::now();
+            drop(pacer.turn("b").await);
+            assert_eq!(started.elapsed(), Duration::ZERO);
+        });
+    }
+}

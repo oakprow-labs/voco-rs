@@ -1,0 +1,9 @@
+## PR #8 — 2026-12-15
+
+Chosen: rcad-kernel's docs layout, adapted to voco-rs. `docs/plan.md` is a checklist that points to spec section 8 for the full text; `docs/STATUS.md` and `CHANGELOG.md` are written only at release; decisions go one file per PR from here on. Rejected: renaming `docs/spec.md` to `design.md` to match rcad, because the links in api-m1 to api-m5 and on the in-flight branches would break. Also rejected: backfilling decisions files for #3, #4 and #6, because the api-m* "Chosen in" tables already hold those choices with the rejected alternatives. Layout source: rcad-kernel's `docs/` at origin/gpullela/dev.
+
+Revisit: if voco gets a usable public API, add `docs/usage.md` and a README guide as rcad has. Both are new files, so this is cheap to add.
+
+Edit (2026-12-15): The README now follows rcad-kernel's layout (centred header with badges and doc links, warning callout, pitch, "At a glance" table, crate table, Mermaid roadmap, build commands, licence), and `docs/readme-guide.md` records it. Chosen: no Rust example and no "Try it" section, because a doctest needs a `#[doc = include_str!]` hook in a crate's `lib.rs`, which is code that M3 and M5 branches could also touch, and no runnable example exists. Rejected: an uncompiled example, which would drift. This replaces the first "Revisit" line's mention of a README guide, which now exists. Revisit: when voco-core has an example worth showing, add the hook and the example in one PR and update the guide.
+
+Edit (2026-12-15): GP asked for the earlier PRs to be backfilled after all; files PR-1 to PR-6 added. PR #7 carries its own file. Each backfilled entry is taken from the PR's body and its api-m note, and links the api note's "Chosen in" table rather than copying it. Rejected alternatives are from those sources; none is the author's own.

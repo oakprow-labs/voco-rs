@@ -1,0 +1,39 @@
+voco-rs
+Copyright 2026 Gourav Pullela
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+Third-party material
+
+AMI Meeting Corpus
+  Copyright 2006 the AMI Consortium, administered by the University of Edinburgh.
+  Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+  Source: https://groups.inf.ed.ac.uk/ami/corpus/ (licence page: https://groups.inf.ed.ac.uk/ami/corpus/license.shtml)
+  Changes: crates/voco-testdata/data/manifest.toml holds speech and overlap time ranges derived from the AMI manual annotations 1.6.2 (clips IS1009a and TS3012a) by crates/voco-testdata/tools/ami_labels.py. The audio is not included in this repository; it is downloaded from the AMI mirror at test time.
+  The AMI material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
+
+LibriTTS corpus
+  Heiga Zen, Viet Dang, Rob Clark, Yu Zhang, Ron J. Weiss, Ye Jia, Zhifeng Chen and Yonghui Wu.
+  Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/legalcode
+  Source: https://www.openslr.org/60/
+  Paper: Zen et al., "LibriTTS: A Corpus Derived from LibriSpeech for Text-to-Speech", arXiv, 2019, arXiv:1904.02882.
+  Changes: none. One WAV member of test-clean.tar.gz (clip libritts-260-123440-000014-000002 in crates/voco-testdata/data/manifest.toml) is fetched from OpenSLR at test time and extracted unchanged. The audio is not included in this repository and is not redistributed.
+  The LibriTTS material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
+
+LibriSpeech ASR corpus
+  Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur.
+  Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/legalcode
+  Source: https://www.openslr.org/12/
+  Paper: Panayotov et al., "LibriSpeech: an ASR corpus based on public domain audio books", ICASSP 2015.
+  Changes: none. Ten FLAC files of test-clean (dataset librispeech in crates/voco-testdata/data/manifest.toml) are fetched at test time, from a Hugging Face copy whose bytes were checked against test-clean.tar.gz from OpenSLR, and used unchanged. The audio is not included in this repository and is not redistributed.
+  The LibriTTS corpus credited above is derived from LibriSpeech.
+  The LibriSpeech material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
+
+MUSAN: A Music, Speech, and Noise Corpus
+  David Snyder, Guoguo Chen and Daniel Povey.
+  Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/legalcode
+  Source: https://www.openslr.org/17/
+  Paper: Snyder, Chen and Povey, "MUSAN: A Music, Speech, and Noise Corpus", arXiv, 2015, arXiv:1510.08484.
+  Changes: none. Ten WAV files of the noise/free-sound folder (dataset musan in crates/voco-testdata/data/manifest.toml) are fetched at test time, from a Hugging Face copy whose bytes were checked against musan.tar.gz from OpenSLR, and used unchanged. MUSAN's noise/free-sound/LICENSE says these recordings were marked as in the public domain on Freesound (https://freesound.org/). The audio is not included in this repository and is not redistributed.
+  The MUSAN material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).

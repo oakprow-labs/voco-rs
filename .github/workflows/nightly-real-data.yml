@@ -1,0 +1,36 @@
+name: Nightly real data
+
+# Downloads the pinned real-data clips and runs the checks behind
+# VOCO_REAL_DATA. Reports pass or fail; it is not a required check and
+# never gates a pull request (spec M4a and M4b).
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-real-data
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  real-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gpullela/dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Real-data checks
+        env:
+          VOCO_REAL_DATA: '1'
+        run: cargo test -p voco-testdata --features fetch --test bundled_real_data --test bundled_real_fetch

@@ -1,0 +1,636 @@
+schema = 1
+
+[[dataset]]
+id = "ami"
+name = "AMI Meeting Corpus"
+license = "CC-BY-4.0"
+license_url = "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml"
+source_url = "https://groups.inf.ed.ac.uk/ami/download/"
+attribution = "AMI Meeting Corpus, copyright 2006 the AMI Consortium, administered by the University of Edinburgh, CC BY 4.0 (https://groups.inf.ed.ac.uk/ami/corpus/license.shtml). Speech and overlap segments derived by crates/voco-testdata/tools/ami_labels.py from the AMI manual annotations 1.6.2 (CC BY 4.0). Provided as is, without warranties; see CC BY 4.0 section 5. Changes: segment ranges only; audio unmodified and not redistributed."
+
+[[dataset.clip]]
+id = "ami-is1009a-mix-headset"
+path = "IS1009a/audio/IS1009a.Mix-Headset.wav"
+url = "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/IS1009a/audio/IS1009a.Mix-Headset.wav"
+sha256 = "6eb5a0ede0d9e72794f976ce7bea5b78133eae969f99b4c5418b43c2468d25b1"
+sample_rate = 16000
+segment = [
+    { label = "speech", start_ms = 54928, end_ms = 60880 },
+    { label = "overlap", start_ms = 55680, end_ms = 56102 },
+    { label = "overlap", start_ms = 56864, end_ms = 57088 },
+    { label = "overlap", start_ms = 57232, end_ms = 57744 },
+    { label = "speech", start_ms = 61312, end_ms = 80880 },
+    { label = "overlap", start_ms = 61984, end_ms = 62637 },
+    { label = "overlap", start_ms = 66608, end_ms = 67328 },
+    { label = "overlap", start_ms = 76048, end_ms = 76528 },
+    { label = "speech", start_ms = 81008, end_ms = 82192 },
+    { label = "speech", start_ms = 83024, end_ms = 86976 },
+    { label = "speech", start_ms = 87424, end_ms = 88624 },
+    { label = "speech", start_ms = 88688, end_ms = 89728 },
+    { label = "speech", start_ms = 90160, end_ms = 90576 },
+    { label = "speech", start_ms = 91182, end_ms = 107504 },
+    { label = "speech", start_ms = 107856, end_ms = 118208 },
+    { label = "speech", start_ms = 118736, end_ms = 119984 },
+    { label = "overlap", start_ms = 118757, end_ms = 119120 },
+    { label = "speech", start_ms = 121344, end_ms = 146800 },
+    { label = "overlap", start_ms = 131104, end_ms = 131568 },
+    { label = "overlap", start_ms = 145520, end_ms = 145856 },
+    { label = "speech", start_ms = 149424, end_ms = 162352 },
+    { label = "overlap", start_ms = 159472, end_ms = 160057 },
+    { label = "speech", start_ms = 162992, end_ms = 163392 },
+    { label = "speech", start_ms = 164672, end_ms = 165008 },
+    { label = "speech", start_ms = 165104, end_ms = 167140 },
+    { label = "speech", start_ms = 188016, end_ms = 188448 },
+    { label = "speech", start_ms = 195024, end_ms = 195344 },
+    { label = "speech", start_ms = 195536, end_ms = 195872 },
+    { label = "speech", start_ms = 196336, end_ms = 202432 },
+    { label = "speech", start_ms = 203712, end_ms = 218240 },
+    { label = "speech", start_ms = 219424, end_ms = 222380 },
+    { label = "overlap", start_ms = 220400, end_ms = 221552 },
+    { label = "speech", start_ms = 222736, end_ms = 227312 },
+    { label = "overlap", start_ms = 225952, end_ms = 226769 },
+    { label = "speech", start_ms = 236032, end_ms = 238448 },
+    { label = "speech", start_ms = 240976, end_ms = 242613 },
+    { label = "speech", start_ms = 243872, end_ms = 245744 },
+    { label = "speech", start_ms = 248128, end_ms = 257776 },
+    { label = "overlap", start_ms = 249488, end_ms = 251232 },
+    { label = "overlap", start_ms = 252768, end_ms = 253040 },
+    { label = "overlap", start_ms = 254688, end_ms = 254768 },
+    { label = "speech", start_ms = 259984, end_ms = 272576 },
+    { label = "speech", start_ms = 274656, end_ms = 276128 },
+    { label = "speech", start_ms = 276176, end_ms = 285968 },
+    { label = "overlap", start_ms = 277568, end_ms = 279030 },
+    { label = "overlap", start_ms = 280064, end_ms = 280144 },
+    { label = "overlap", start_ms = 283488, end_ms = 285120 },
+    { label = "speech", start_ms = 287296, end_ms = 297888 },
+    { label = "overlap", start_ms = 288080, end_ms = 288160 },
+    { label = "overlap", start_ms = 289982, end_ms = 291184 },
+    { label = "speech", start_ms = 307520, end_ms = 318480 },
+    { label = "overlap", start_ms = 307984, end_ms = 311056 },
+    { label = "overlap", start_ms = 312304, end_ms = 314432 },
+    { label = "overlap", start_ms = 317584, end_ms = 318096 },
+    { label = "speech", start_ms = 320512, end_ms = 327536 },
+    { label = "overlap", start_ms = 322208, end_ms = 325360 },
+    { label = "speech", start_ms = 328000, end_ms = 335520 },
+    { label = "overlap", start_ms = 328651, end_ms = 329435 },
+    { label = "overlap", start_ms = 330176, end_ms = 332912 },
+    { label = "overlap", start_ms = 333344, end_ms = 333456 },
+    { label = "speech", start_ms = 335952, end_ms = 340064 },
+    { label = "overlap", start_ms = 336336, end_ms = 336528 },
+    { label = "overlap", start_ms = 338512, end_ms = 339264 },
+    { label = "speech", start_ms = 347072, end_ms = 350080 },
+    { label = "overlap", start_ms = 347968, end_ms = 348547 },
+    { label = "overlap", start_ms = 349634, end_ms = 350027 },
+    { label = "speech", start_ms = 355792, end_ms = 364988 },
+    { label = "overlap", start_ms = 355920, end_ms = 359152 },
+    { label = "overlap", start_ms = 359904, end_ms = 360480 },
+    { label = "overlap", start_ms = 361776, end_ms = 364280 },
+    { label = "speech", start_ms = 367232, end_ms = 375968 },
+    { label = "speech", start_ms = 377232, end_ms = 386144 },
+    { label = "overlap", start_ms = 377456, end_ms = 377990 },
+    { label = "overlap", start_ms = 382064, end_ms = 382832 },
+    { label = "speech", start_ms = 386384, end_ms = 387072 },
+    { label = "speech", start_ms = 387376, end_ms = 393696 },
+    { label = "speech", start_ms = 395168, end_ms = 398656 },
+    { label = "speech", start_ms = 398720, end_ms = 399344 },
+    { label = "speech", start_ms = 400176, end_ms = 400976 },
+    { label = "speech", start_ms = 402816, end_ms = 412704 },
+    { label = "overlap", start_ms = 403728, end_ms = 406528 },
+    { label = "speech", start_ms = 419136, end_ms = 427616 },
+    { label = "overlap", start_ms = 419724, end_ms = 420631 },
+    { label = "speech", start_ms = 428672, end_ms = 435024 },
+    { label = "overlap", start_ms = 428928, end_ms = 431822 },
+    { label = "speech", start_ms = 436544, end_ms = 449360 },
+    { label = "speech", start_ms = 450352, end_ms = 495712 },
+    { label = "overlap", start_ms = 450531, end_ms = 451822 },
+    { label = "overlap", start_ms = 453920, end_ms = 454426 },
+    { label = "overlap", start_ms = 459840, end_ms = 460752 },
+    { label = "overlap", start_ms = 461440, end_ms = 462072 },
+    { label = "overlap", start_ms = 465088, end_ms = 466496 },
+    { label = "overlap", start_ms = 469248, end_ms = 469728 },
+    { label = "overlap", start_ms = 480963, end_ms = 484514 },
+    { label = "overlap", start_ms = 486704, end_ms = 486768 },
+    { label = "overlap", start_ms = 488443, end_ms = 489493 },
+    { label = "overlap", start_ms = 489952, end_ms = 490583 },
+    { label = "overlap", start_ms = 492540, end_ms = 495568 },
+    { label = "speech", start_ms = 496144, end_ms = 506867 },
+    { label = "overlap", start_ms = 501744, end_ms = 503920 },
+    { label = "overlap", start_ms = 506160, end_ms = 506784 },
+    { label = "speech", start_ms = 507808, end_ms = 551204 },
+    { label = "overlap", start_ms = 513088, end_ms = 513642 },
+    { label = "overlap", start_ms = 517343, end_ms = 518774 },
+    { label = "overlap", start_ms = 521024, end_ms = 521104 },
+    { label = "overlap", start_ms = 524122, end_ms = 525449 },
+    { label = "overlap", start_ms = 527723, end_ms = 533084 },
+    { label = "overlap", start_ms = 537014, end_ms = 537519 },
+    { label = "overlap", start_ms = 537784, end_ms = 539581 },
+    { label = "overlap", start_ms = 539952, end_ms = 540496 },
+    { label = "overlap", start_ms = 544096, end_ms = 544608 },
+    { label = "speech", start_ms = 551232, end_ms = 637824 },
+    { label = "overlap", start_ms = 551616, end_ms = 552320 },
+    { label = "overlap", start_ms = 553216, end_ms = 554048 },
+    { label = "overlap", start_ms = 555617, end_ms = 556953 },
+    { label = "overlap", start_ms = 558096, end_ms = 558672 },
+    { label = "overlap", start_ms = 563941, end_ms = 564540 },
+    { label = "overlap", start_ms = 565881, end_ms = 567126 },
+    { label = "overlap", start_ms = 571909, end_ms = 575931 },
+    { label = "overlap", start_ms = 576720, end_ms = 576800 },
+    { label = "overlap", start_ms = 576855, end_ms = 577823 },
+    { label = "overlap", start_ms = 578437, end_ms = 580208 },
+    { label = "overlap", start_ms = 580254, end_ms = 581368 },
+    { label = "overlap", start_ms = 581440, end_ms = 581520 },
+    { label = "overlap", start_ms = 585664, end_ms = 586445 },
+    { label = "overlap", start_ms = 586976, end_ms = 588109 },
+    { label = "overlap", start_ms = 590832, end_ms = 593236 },
+    { label = "overlap", start_ms = 605664, end_ms = 605829 },
+    { label = "overlap", start_ms = 613264, end_ms = 613744 },
+    { label = "overlap", start_ms = 617938, end_ms = 618364 },
+    { label = "overlap", start_ms = 625408, end_ms = 626237 },
+    { label = "overlap", start_ms = 627582, end_ms = 628048 },
+    { label = "overlap", start_ms = 628272, end_ms = 628736 },
+    { label = "overlap", start_ms = 634202, end_ms = 637247 },
+    { label = "speech", start_ms = 638176, end_ms = 661879 },
+    { label = "overlap", start_ms = 639072, end_ms = 639184 },
+    { label = "overlap", start_ms = 641280, end_ms = 641296 },
+    { label = "overlap", start_ms = 641744, end_ms = 642224 },
+    { label = "overlap", start_ms = 652880, end_ms = 653391 },
+    { label = "overlap", start_ms = 653425, end_ms = 654333 },
+    { label = "overlap", start_ms = 658113, end_ms = 658480 },
+    { label = "speech", start_ms = 663805, end_ms = 684016 },
+    { label = "overlap", start_ms = 664064, end_ms = 664800 },
+    { label = "overlap", start_ms = 665200, end_ms = 665280 },
+    { label = "overlap", start_ms = 665296, end_ms = 667232 },
+    { label = "overlap", start_ms = 667680, end_ms = 667965 },
+    { label = "overlap", start_ms = 668498, end_ms = 671928 },
+    { label = "overlap", start_ms = 678064, end_ms = 680157 },
+    { label = "overlap", start_ms = 682048, end_ms = 683259 },
+    { label = "speech", start_ms = 685776, end_ms = 704016 },
+    { label = "overlap", start_ms = 691428, end_ms = 692381 },
+    { label = "overlap", start_ms = 693797, end_ms = 694170 },
+    { label = "overlap", start_ms = 702944, end_ms = 703376 },
+    { label = "speech", start_ms = 704592, end_ms = 711168 },
+    { label = "overlap", start_ms = 706800, end_ms = 707798 },
+    { label = "overlap", start_ms = 710240, end_ms = 710909 },
+    { label = "speech", start_ms = 711472, end_ms = 744656 },
+    { label = "overlap", start_ms = 711680, end_ms = 712095 },
+    { label = "overlap", start_ms = 714192, end_ms = 714544 },
+    { label = "overlap", start_ms = 715696, end_ms = 715776 },
+    { label = "overlap", start_ms = 717230, end_ms = 718752 },
+    { label = "overlap", start_ms = 720252, end_ms = 720970 },
+    { label = "overlap", start_ms = 741296, end_ms = 741744 },
+    { label = "speech", start_ms = 745232, end_ms = 750128 },
+    { label = "overlap", start_ms = 746272, end_ms = 746903 },
+    { label = "overlap", start_ms = 749424, end_ms = 749898 },
+    { label = "speech", start_ms = 750288, end_ms = 750816 },
+    { label = "speech", start_ms = 751360, end_ms = 758032 },
+    { label = "speech", start_ms = 764704, end_ms = 775984 },
+    { label = "speech", start_ms = 777136, end_ms = 787168 },
+    { label = "overlap", start_ms = 777776, end_ms = 777856 },
+    { label = "overlap", start_ms = 782670, end_ms = 783348 },
+    { label = "overlap", start_ms = 784162, end_ms = 784555 },
+    { label = "speech", start_ms = 787552, end_ms = 794055 },
+    { label = "overlap", start_ms = 790912, end_ms = 793984 },
+    { label = "speech", start_ms = 794464, end_ms = 794720 },
+    { label = "speech", start_ms = 795552, end_ms = 796016 },
+    { label = "speech", start_ms = 796243, end_ms = 797847 },
+    { label = "overlap", start_ms = 796480, end_ms = 797744 },
+    { label = "speech", start_ms = 797936, end_ms = 803748 },
+    { label = "overlap", start_ms = 801856, end_ms = 802449 },
+    { label = "overlap", start_ms = 803289, end_ms = 803728 },
+    { label = "speech", start_ms = 803776, end_ms = 805776 },
+    { label = "overlap", start_ms = 804064, end_ms = 804614 },
+    { label = "overlap", start_ms = 804657, end_ms = 805184 },
+    { label = "overlap", start_ms = 805440, end_ms = 805774 },
+]
+
+[[dataset.clip]]
+id = "ami-ts3012a-mix-headset"
+path = "TS3012a/audio/TS3012a.Mix-Headset.wav"
+url = "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/TS3012a/audio/TS3012a.Mix-Headset.wav"
+sha256 = "812d1b31e4cd160bbe6434fee2dde2de8bdc3a918cdc48ef3d34b3163c6e96cf"
+sample_rate = 16000
+segment = [
+    { label = "speech", start_ms = 2087, end_ms = 51789 },
+    { label = "overlap", start_ms = 3434, end_ms = 4362 },
+    { label = "overlap", start_ms = 4765, end_ms = 6161 },
+    { label = "overlap", start_ms = 25324, end_ms = 25671 },
+    { label = "overlap", start_ms = 43152, end_ms = 43637 },
+    { label = "overlap", start_ms = 44954, end_ms = 46847 },
+    { label = "speech", start_ms = 52240, end_ms = 68608 },
+    { label = "overlap", start_ms = 54180, end_ms = 54196 },
+    { label = "overlap", start_ms = 64451, end_ms = 65168 },
+    { label = "speech", start_ms = 68640, end_ms = 70214 },
+    { label = "speech", start_ms = 70848, end_ms = 71168 },
+    { label = "speech", start_ms = 72440, end_ms = 151069 },
+    { label = "overlap", start_ms = 103520, end_ms = 104287 },
+    { label = "overlap", start_ms = 105462, end_ms = 106066 },
+    { label = "overlap", start_ms = 117728, end_ms = 118415 },
+    { label = "speech", start_ms = 152800, end_ms = 167456 },
+    { label = "speech", start_ms = 168448, end_ms = 171136 },
+    { label = "speech", start_ms = 173040, end_ms = 201936 },
+    { label = "overlap", start_ms = 189429, end_ms = 190105 },
+    { label = "speech", start_ms = 203072, end_ms = 230864 },
+    { label = "speech", start_ms = 232745, end_ms = 239164 },
+    { label = "speech", start_ms = 240656, end_ms = 247574 },
+    { label = "overlap", start_ms = 242335, end_ms = 245056 },
+    { label = "overlap", start_ms = 245894, end_ms = 245952 },
+    { label = "speech", start_ms = 247584, end_ms = 259262 },
+    { label = "overlap", start_ms = 248167, end_ms = 249261 },
+    { label = "overlap", start_ms = 252200, end_ms = 253603 },
+    { label = "overlap", start_ms = 256999, end_ms = 257254 },
+    { label = "overlap", start_ms = 258060, end_ms = 258509 },
+    { label = "speech", start_ms = 259393, end_ms = 260467 },
+    { label = "speech", start_ms = 260898, end_ms = 262170 },
+    { label = "speech", start_ms = 264929, end_ms = 276928 },
+    { label = "speech", start_ms = 278096, end_ms = 278656 },
+    { label = "speech", start_ms = 281779, end_ms = 285939 },
+    { label = "overlap", start_ms = 284496, end_ms = 285888 },
+    { label = "speech", start_ms = 288140, end_ms = 295815 },
+    { label = "overlap", start_ms = 291129, end_ms = 291687 },
+    { label = "overlap", start_ms = 292470, end_ms = 293174 },
+    { label = "speech", start_ms = 299271, end_ms = 308016 },
+    { label = "overlap", start_ms = 299711, end_ms = 303385 },
+    { label = "overlap", start_ms = 303432, end_ms = 305104 },
+    { label = "overlap", start_ms = 306480, end_ms = 307664 },
+    { label = "speech", start_ms = 309152, end_ms = 310614 },
+    { label = "overlap", start_ms = 309473, end_ms = 309919 },
+    { label = "speech", start_ms = 312704, end_ms = 321083 },
+    { label = "overlap", start_ms = 315872, end_ms = 316032 },
+    { label = "overlap", start_ms = 316320, end_ms = 316896 },
+    { label = "overlap", start_ms = 318992, end_ms = 319072 },
+    { label = "speech", start_ms = 322720, end_ms = 323024 },
+    { label = "speech", start_ms = 331824, end_ms = 349875 },
+    { label = "overlap", start_ms = 332972, end_ms = 335762 },
+    { label = "overlap", start_ms = 336780, end_ms = 337518 },
+    { label = "overlap", start_ms = 338240, end_ms = 338509 },
+    { label = "overlap", start_ms = 343600, end_ms = 344130 },
+    { label = "overlap", start_ms = 346881, end_ms = 348832 },
+    { label = "speech", start_ms = 350337, end_ms = 360528 },
+    { label = "overlap", start_ms = 353077, end_ms = 354927 },
+    { label = "overlap", start_ms = 356119, end_ms = 356660 },
+    { label = "overlap", start_ms = 358544, end_ms = 359372 },
+    { label = "speech", start_ms = 360560, end_ms = 371856 },
+    { label = "overlap", start_ms = 361568, end_ms = 361989 },
+    { label = "speech", start_ms = 372944, end_ms = 375840 },
+    { label = "overlap", start_ms = 373235, end_ms = 374698 },
+    { label = "overlap", start_ms = 374727, end_ms = 375572 },
+    { label = "speech", start_ms = 376805, end_ms = 377472 },
+    { label = "speech", start_ms = 379967, end_ms = 381382 },
+    { label = "overlap", start_ms = 380983, end_ms = 381075 },
+    { label = "speech", start_ms = 382848, end_ms = 384064 },
+    { label = "speech", start_ms = 385040, end_ms = 385399 },
+    { label = "speech", start_ms = 392124, end_ms = 394228 },
+    { label = "speech", start_ms = 397312, end_ms = 401077 },
+    { label = "overlap", start_ms = 398736, end_ms = 399952 },
+    { label = "speech", start_ms = 401300, end_ms = 402071 },
+    { label = "speech", start_ms = 402960, end_ms = 404000 },
+    { label = "speech", start_ms = 415289, end_ms = 417508 },
+    { label = "speech", start_ms = 420945, end_ms = 421469 },
+    { label = "speech", start_ms = 422112, end_ms = 423113 },
+    { label = "speech", start_ms = 423689, end_ms = 425520 },
+    { label = "overlap", start_ms = 424608, end_ms = 424836 },
+    { label = "speech", start_ms = 428208, end_ms = 434600 },
+    { label = "overlap", start_ms = 428527, end_ms = 429398 },
+    { label = "overlap", start_ms = 430480, end_ms = 432849 },
+    { label = "speech", start_ms = 434999, end_ms = 436617 },
+    { label = "speech", start_ms = 436752, end_ms = 437232 },
+    { label = "speech", start_ms = 437600, end_ms = 446496 },
+    { label = "overlap", start_ms = 441696, end_ms = 442184 },
+    { label = "overlap", start_ms = 442976, end_ms = 443344 },
+    { label = "speech", start_ms = 446644, end_ms = 447651 },
+    { label = "speech", start_ms = 448048, end_ms = 449365 },
+    { label = "speech", start_ms = 451543, end_ms = 455644 },
+    { label = "overlap", start_ms = 452992, end_ms = 454296 },
+    { label = "speech", start_ms = 455738, end_ms = 456577 },
+    { label = "speech", start_ms = 458228, end_ms = 458999 },
+    { label = "speech", start_ms = 459010, end_ms = 462427 },
+    { label = "speech", start_ms = 463120, end_ms = 464016 },
+    { label = "speech", start_ms = 464784, end_ms = 467189 },
+    { label = "speech", start_ms = 470432, end_ms = 473776 },
+    { label = "overlap", start_ms = 470576, end_ms = 471882 },
+    { label = "overlap", start_ms = 472944, end_ms = 473024 },
+    { label = "speech", start_ms = 474336, end_ms = 475613 },
+    { label = "speech", start_ms = 475712, end_ms = 478544 },
+    { label = "overlap", start_ms = 476925, end_ms = 478231 },
+    { label = "speech", start_ms = 493153, end_ms = 494528 },
+    { label = "overlap", start_ms = 493674, end_ms = 494257 },
+    { label = "speech", start_ms = 499280, end_ms = 501648 },
+    { label = "speech", start_ms = 507952, end_ms = 510723 },
+    { label = "overlap", start_ms = 508475, end_ms = 509184 },
+    { label = "speech", start_ms = 511744, end_ms = 513089 },
+    { label = "speech", start_ms = 518778, end_ms = 528561 },
+    { label = "overlap", start_ms = 527353, end_ms = 527528 },
+    { label = "speech", start_ms = 529088, end_ms = 557394 },
+    { label = "overlap", start_ms = 544266, end_ms = 545138 },
+    { label = "overlap", start_ms = 548921, end_ms = 549793 },
+    { label = "overlap", start_ms = 555721, end_ms = 556518 },
+    { label = "speech", start_ms = 558170, end_ms = 561775 },
+    { label = "overlap", start_ms = 558784, end_ms = 558885 },
+    { label = "overlap", start_ms = 559830, end_ms = 560216 },
+    { label = "speech", start_ms = 564806, end_ms = 567155 },
+    { label = "speech", start_ms = 574437, end_ms = 575072 },
+    { label = "speech", start_ms = 575472, end_ms = 577948 },
+    { label = "overlap", start_ms = 576016, end_ms = 576585 },
+    { label = "speech", start_ms = 579216, end_ms = 580431 },
+    { label = "speech", start_ms = 581280, end_ms = 587884 },
+    { label = "overlap", start_ms = 582476, end_ms = 583366 },
+    { label = "overlap", start_ms = 583392, end_ms = 583903 },
+    { label = "overlap", start_ms = 585968, end_ms = 586795 },
+    { label = "speech", start_ms = 591642, end_ms = 597760 },
+    { label = "overlap", start_ms = 593988, end_ms = 594995 },
+    { label = "speech", start_ms = 601374, end_ms = 603184 },
+    { label = "speech", start_ms = 603371, end_ms = 604311 },
+    { label = "speech", start_ms = 611151, end_ms = 611822 },
+    { label = "speech", start_ms = 626319, end_ms = 628533 },
+    { label = "speech", start_ms = 629439, end_ms = 630278 },
+    { label = "speech", start_ms = 631077, end_ms = 663808 },
+    { label = "overlap", start_ms = 632487, end_ms = 632592 },
+    { label = "overlap", start_ms = 632760, end_ms = 637679 },
+    { label = "overlap", start_ms = 641668, end_ms = 642301 },
+    { label = "speech", start_ms = 666288, end_ms = 667200 },
+    { label = "speech", start_ms = 670016, end_ms = 738651 },
+    { label = "overlap", start_ms = 685328, end_ms = 686017 },
+    { label = "overlap", start_ms = 692370, end_ms = 693262 },
+    { label = "overlap", start_ms = 694672, end_ms = 694827 },
+    { label = "overlap", start_ms = 694973, end_ms = 696704 },
+    { label = "overlap", start_ms = 698008, end_ms = 698497 },
+    { label = "overlap", start_ms = 709408, end_ms = 709916 },
+    { label = "overlap", start_ms = 713519, end_ms = 716372 },
+    { label = "overlap", start_ms = 725408, end_ms = 726391 },
+    { label = "overlap", start_ms = 736942, end_ms = 737912 },
+    { label = "speech", start_ms = 738746, end_ms = 784663 },
+    { label = "overlap", start_ms = 753876, end_ms = 755904 },
+    { label = "overlap", start_ms = 763088, end_ms = 763514 },
+    { label = "overlap", start_ms = 763972, end_ms = 765328 },
+    { label = "overlap", start_ms = 765576, end_ms = 766126 },
+    { label = "overlap", start_ms = 770950, end_ms = 772326 },
+    { label = "overlap", start_ms = 777010, end_ms = 778184 },
+    { label = "overlap", start_ms = 779927, end_ms = 780466 },
+    { label = "overlap", start_ms = 781984, end_ms = 782064 },
+    { label = "overlap", start_ms = 782225, end_ms = 784109 },
+    { label = "speech", start_ms = 784710, end_ms = 794848 },
+    { label = "speech", start_ms = 794976, end_ms = 808016 },
+    { label = "overlap", start_ms = 797993, end_ms = 798241 },
+    { label = "overlap", start_ms = 802704, end_ms = 804528 },
+    { label = "overlap", start_ms = 805879, end_ms = 806550 },
+    { label = "speech", start_ms = 808255, end_ms = 816311 },
+    { label = "overlap", start_ms = 809183, end_ms = 810150 },
+    { label = "overlap", start_ms = 814704, end_ms = 815424 },
+    { label = "speech", start_ms = 818473, end_ms = 822902 },
+    { label = "overlap", start_ms = 819447, end_ms = 819879 },
+    { label = "overlap", start_ms = 820018, end_ms = 821363 },
+    { label = "overlap", start_ms = 822352, end_ms = 822450 },
+    { label = "speech", start_ms = 832994, end_ms = 833811 },
+    { label = "speech", start_ms = 850432, end_ms = 851848 },
+]
+
+# LibriSpeech, LJSpeech and MUSAN files come from third-party Hugging Face
+# repositories at pinned commits. Each pinned file was checked once, byte for
+# byte, against the matching member of its upstream archive, so the upstream
+# licence governs (see docs/decisions for the M4b part 3 pull request).
+[[dataset]]
+id = "librispeech"
+name = "LibriSpeech ASR corpus, test-clean"
+license = "CC-BY-4.0"
+license_url = "https://www.openslr.org/12/"
+source_url = "https://www.openslr.org/12/"
+repo = "JinchuanTian/librispeech-test-clean-plain-tts"
+revision = "4ce3c2c3808c492a9b0761f7cd704b74e7c494f7"
+attribution = "LibriSpeech ASR corpus by Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur, CC BY 4.0 (https://www.openslr.org/12/). Files served by the Hugging Face repository JinchuanTian/librispeech-test-clean-plain-tts and checked byte for byte against test-clean.tar.gz from OpenSLR."
+
+[[dataset.clip]]
+id = "ls-1089-134686-0000"
+path = "audio/1089/134686/1089-134686-0000.flac"
+sha256 = "30885601173f96b0d8ddd020dc959b055c6c1582b85a33e3fcab8c4b08ed94c2"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-1284-1180-0000"
+path = "audio/1284/1180/1284-1180-0000.flac"
+sha256 = "1b76cef86ab0f918aac7f576be7398f29bfa968e6c78bdf024c335faedd378f1"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-2094-142345-0000"
+path = "audio/2094/142345/2094-142345-0000.flac"
+sha256 = "557af1a29773cd4d78e62aa9e1ad55e2e46db5cde88b7a84c4692427df765279"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-2830-3979-0000"
+path = "audio/2830/3979/2830-3979-0000.flac"
+sha256 = "b21719bb12120d2ec798c65e4b251c3dca7a002d2c5fda59859524b171fa9d5c"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-3729-6852-0000"
+path = "audio/3729/6852/3729-6852-0000.flac"
+sha256 = "3fa96f8e0276d79ec027bb1595215a8bbeb488cefcc1702ff798e91ec8504403"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-4970-29093-0000"
+path = "audio/4970/29093/4970-29093-0000.flac"
+sha256 = "3363aa2d8feb8e22bc904cc55da031b8f61b6f443c37f942955e688ff7c8b40c"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-5639-40744-0000"
+path = "audio/5639/40744/5639-40744-0000.flac"
+sha256 = "5f25c4ad283ffb96549c83498dd4255ec20fd1470c7e4041d5c5b3ac86e62606"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-6829-68769-0000"
+path = "audio/6829/68769/6829-68769-0000.flac"
+sha256 = "2f5d7ee4899ac1ba7bd170757a30b3679aad182830b0900d27967761e6f60826"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-7176-88083-0000"
+path = "audio/7176/88083/7176-88083-0000.flac"
+sha256 = "bf4b56c5f7dc90dd70d7b7322155286d8c092010f9891269601f899c95f1b73b"
+sample_rate = 16000
+
+[[dataset.clip]]
+id = "ls-8455-210777-0000"
+path = "audio/8455/210777/8455-210777-0000.flac"
+sha256 = "7c018f36736c01becb5371dbcf0f41d3394d651a62c4121e60914a5312e04eb0"
+sample_rate = 16000
+
+# LibriTTS test-clean from OpenSLR's own host. The clip is the first WAV in
+# test-clean.tar.gz, so one Range request for the archive's first prefix_bytes
+# holds it; OpenSLR asks for one download at a time ("please don't use any fancy
+# software"), so the fetcher makes one request and spaces requests 5 s apart.
+[[dataset]]
+id = "libritts"
+name = "LibriTTS corpus, test-clean"
+license = "CC-BY-4.0"
+license_url = "https://www.openslr.org/60/"
+source_url = "https://www.openslr.org/60/"
+attribution = "LibriTTS corpus by Heiga Zen, Viet Dang, Rob Clark, Yu Zhang, Ron J. Weiss, Ye Jia, Zhifeng Chen and Yonghui Wu, CC BY 4.0 (https://www.openslr.org/60/). The clip is a member of test-clean.tar.gz from OpenSLR, extracted unchanged."
+
+[[dataset.clip]]
+id = "libritts-260-123440-000014-000002"
+path = "test-clean/260/123440/260_123440_000014_000002.wav"
+url = "https://www.openslr.org/resources/60/test-clean.tar.gz"
+member = "./LibriTTS/test-clean/260/123440/260_123440_000014_000002.wav"
+prefix_bytes = 368640
+sha256 = "fa6116da0977972de217ebb1bac93792ca700599301b2e838f467635b350ab93"
+sample_rate = 24000
+
+[[dataset]]
+id = "ljspeech"
+name = "The LJ Speech Dataset 1.1"
+license = "LicenseRef-PublicDomain"
+license_url = "https://keithito.com/LJ-Speech-Dataset/"
+source_url = "https://keithito.com/LJ-Speech-Dataset/"
+repo = "flexthink/ljspeech"
+revision = "7367bcc33648be329bbef057cc97d0b83cadee11"
+attribution = "The LJ Speech Dataset by Keith Ito and Linda Johnson, public domain (https://keithito.com/LJ-Speech-Dataset/). Files served by the Hugging Face repository flexthink/ljspeech and checked byte for byte against LJSpeech-1.1.tar.bz2."
+
+[[dataset.clip]]
+id = "lj-lj001-0001"
+path = "wavs/LJ001-0001.wav"
+sha256 = "4d2bd83ff0f7fe33491b03193abdf623f1b4cc2d8103972b33638d3607d86dc5"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj005-0192"
+path = "wavs/LJ005-0192.wav"
+sha256 = "8b834486dbc689552f7b0f22037cae4f5bf56b770aaf48cc99072339b1c1b499"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj010-0030"
+path = "wavs/LJ010-0030.wav"
+sha256 = "dc4bdfcc13306d5c5ace873203b09981e8219b936fcc61b82130c163606698e0"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj014-0167"
+path = "wavs/LJ014-0167.wav"
+sha256 = "ec2bd16b29a16a9c97d41842138633668b30181b181d52056af520f053f954a2"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj018-0104"
+path = "wavs/LJ018-0104.wav"
+sha256 = "4c70f934df3909aa2c83f9324b3bdf819cf1647675d3b1d2a0b65610def3c751"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj023-0097"
+path = "wavs/LJ023-0097.wav"
+sha256 = "b86c12e3c3ee24210cd774bae9b3fbb15b992eea55522d612048f38609815abc"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj029-0084"
+path = "wavs/LJ029-0084.wav"
+sha256 = "84ea3df8c9f0ae867a3ba2adc164270147872f9f0023d60710073258bd7cc292"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj034-0205"
+path = "wavs/LJ034-0205.wav"
+sha256 = "98bd750c6096a8f8ed6fef4d96056b95b13c69b29d3a66df2247e65f29a9fa1d"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj040-0047"
+path = "wavs/LJ040-0047.wav"
+sha256 = "35fdd83578bcebfd5a50d974b9741cd1227254fb774cf7b51c8a759aef84bd27"
+sample_rate = 22050
+
+[[dataset.clip]]
+id = "lj-lj045-0240"
+path = "wavs/LJ045-0240.wav"
+sha256 = "c930ebf4432770721046d26f9e446fb4c957897573da27048e7dc2ebda693e1f"
+sample_rate = 22050
+
+# MUSAN noise/free-sound, per-file licence: MUSAN's noise/free-sound/LICENSE
+# (byte for byte the same in musan.tar.gz from https://www.openslr.org/17/ and in
+# the mirror) says "All selected recordings were marked as in the Public Domain
+# on Free Sound (url: https://www.freesound.org/)". It covers every file below;
+# MUSAN lists no per-file source URL for this folder. The sound-bible folder,
+# whose files carry mixed licences, is not used.
+[[dataset]]
+id = "musan"
+name = "MUSAN, noise/free-sound"
+license = "CC-BY-4.0"
+license_url = "https://www.openslr.org/17/"
+source_url = "https://www.openslr.org/17/"
+repo = "0x3/musan-noise"
+revision = "5a3a0ec8b8c531cb9002523809706b6386aa505f"
+attribution = "MUSAN: A Music, Speech, and Noise Corpus by David Snyder, Guoguo Chen and Daniel Povey, CC BY 4.0 (https://www.openslr.org/17/); the noise/free-sound recordings are marked public domain on Freesound (MUSAN's noise/free-sound/LICENSE). Files served by the Hugging Face repository 0x3/musan-noise and checked byte for byte against musan.tar.gz from OpenSLR."
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0000"
+path = "noise/free-sound/noise-free-sound-0000.wav"
+sha256 = "38624671753649af38f97b5872463017badcb3e29411787a95f6f2beb9edbfec"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 17658 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0085"
+path = "noise/free-sound/noise-free-sound-0085.wav"
+sha256 = "ca4dab50bb37fc571c5e3f9ea4213c372c963a96562fc556fde2158b62052c88"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 4671 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0170"
+path = "noise/free-sound/noise-free-sound-0170.wav"
+sha256 = "069b70fecee689f50ca6486d2b4564529cae3f1f229b89085b94cd5f63f96c46"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 5290 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0232"
+path = "noise/free-sound/noise-free-sound-0232.wav"
+sha256 = "be147d201bc97d3456ada4b08806ca6aa6b133fedb80d1b96f7e3aca2083a764"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 44289 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0255"
+path = "noise/free-sound/noise-free-sound-0255.wav"
+sha256 = "ccaa2d79f67a811eda59d4fc1c0cd38f28593a7ffba959a0f9da51c86e81f584"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 5537 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0340"
+path = "noise/free-sound/noise-free-sound-0340.wav"
+sha256 = "9a6a40e0222efc339956b997ba260cf23c9046a71bce17322af2319e58d811c6"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 33672 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0425"
+path = "noise/free-sound/noise-free-sound-0425.wav"
+sha256 = "e68154fba7bdf44cfa74f90909aa333f018314957ba8bc9e2124961ec1e4cbb2"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 1410 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0510"
+path = "noise/free-sound/noise-free-sound-0510.wav"
+sha256 = "d6a851ba6ff60020f16d54737b372e133c936703e0eaaf1b74ecd694b7adc2b6"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 19845 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0595"
+path = "noise/free-sound/noise-free-sound-0595.wav"
+sha256 = "55f5ef35eded44c134b79c7d077828f46823433f0d503a68ede9ec4acd88365c"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 26898 }]
+
+[[dataset.clip]]
+id = "musan-noise-free-sound-0680"
+path = "noise/free-sound/noise-free-sound-0680.wav"
+sha256 = "b72177b7c43e564ba2df9c96de686a5ff0e267abf5e53f79b34116b0554db20d"
+sample_rate = 16000
+segment = [{ label = "noise", start_ms = 0, end_ms = 14568 }]
