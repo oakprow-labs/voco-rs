@@ -12,3 +12,11 @@ AMI Meeting Corpus
   Source: https://groups.inf.ed.ac.uk/ami/corpus/ (licence page: https://groups.inf.ed.ac.uk/ami/corpus/license.shtml)
   Changes: crates/voco-testdata/data/manifest.toml holds speech and overlap time ranges derived from the AMI manual annotations 1.6.2 (clips IS1009a and TS3012a) by crates/voco-testdata/tools/ami_labels.py. The audio is not included in this repository; it is downloaded from the AMI mirror at test time.
   The AMI material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
+
+LibriTTS corpus
+  Heiga Zen, Viet Dang, Rob Clark, Yu Zhang, Ron J. Weiss, Ye Jia, Zhifeng Chen and Yonghui Wu.
+  Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/legalcode
+  Source: https://www.openslr.org/60/
+  Paper: Zen et al., "LibriTTS: A Corpus Derived from LibriSpeech for Text-to-Speech", arXiv, 2019, arXiv:1904.02882.
+  Changes: none. One WAV member of test-clean.tar.gz (clip libritts-260-123440-000014-000002 in crates/voco-testdata/data/manifest.toml) is fetched from OpenSLR at test time and extracted unchanged. The audio is not included in this repository and is not redistributed.
+  The LibriTTS material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
