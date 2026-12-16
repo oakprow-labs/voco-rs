@@ -9,6 +9,8 @@ mod license;
 mod manifest;
 mod store;
 mod synth;
+#[cfg(feature = "fetch")]
+mod tar_gz;
 
 pub use audio::{Audio, read_wav, write_wav};
 pub use cache::Cache;
@@ -18,6 +20,6 @@ pub use hash::sha256_hex;
 #[cfg(feature = "fetch")]
 pub use http::HttpFetcher;
 pub use license::LicenseAllowList;
-pub use manifest::{Clip, Dataset, Manifest, Segment, SegmentLabel};
+pub use manifest::{ArchiveMember, Clip, Dataset, Manifest, Segment, SegmentLabel};
 pub use store::{CacheOutcome, FetchEntry, FetchReport, Fetcher, LoadedClip, NoFetcher, Store};
 pub use synth::{Synth, SynthSpec, synthesize};

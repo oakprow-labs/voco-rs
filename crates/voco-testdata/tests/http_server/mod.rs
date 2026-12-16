@@ -31,6 +31,10 @@ pub enum Reply {
         length: usize,
         pieces: Vec<(Duration, Vec<u8>)>,
     },
+    Partial {
+        content_range: Option<String>,
+        body: Vec<u8>,
+    },
 }
 
 pub struct Server {
@@ -59,6 +63,19 @@ impl Server {
         Self::start(move |_| Reply::Body(body.clone()))
     }
 
+    pub fn serving_ranges(file: Vec<u8>) -> Self {
+        Self::start(move |r| match r.header("range").and_then(parse_range) {
+            Some((start, end)) if start < file.len() => {
+                let end = end.min(file.len() - 1);
+                Reply::Partial {
+                    content_range: Some(format!("bytes {start}-{end}/{}", file.len())),
+                    body: file[start..=end].to_vec(),
+                }
+            }
+            _ => Reply::Body(file.clone()),
+        })
+    }
+
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}", self.addr.port())
     }
@@ -78,6 +95,11 @@ impl Server {
     pub fn count(&self) -> usize {
         self.requests().len()
     }
+}
+
+fn parse_range(value: &str) -> Option<(usize, usize)> {
+    let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
+    Some((start.parse().ok()?, end.parse().ok()?))
 }
 
 fn serve(mut stream: TcpStream, handler: &dyn Fn(&Recorded) -> Reply, log: &Mutex<Vec<Recorded>>) {
@@ -161,6 +183,21 @@ fn write_reply(stream: &mut TcpStream, reply: Reply) -> std::io::Result<()> {
                 std::thread::sleep(Duration::from_secs(10));
             }
             Ok(())
+        }
+        Reply::Partial {
+            content_range,
+            body,
+        } => {
+            write!(stream, "HTTP/1.1 206 Partial Content\r\n")?;
+            if let Some(range) = content_range {
+                write!(stream, "Content-Range: {range}\r\n")?;
+            }
+            write!(
+                stream,
+                "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )?;
+            stream.write_all(&body)
         }
     }
 }

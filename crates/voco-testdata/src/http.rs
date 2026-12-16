@@ -1,10 +1,12 @@
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Body, Bytes};
-use hyper::header::{AUTHORIZATION, CONTENT_LENGTH, LOCATION, RETRY_AFTER, USER_AGENT};
+use hyper::header::{
+    AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, LOCATION, RANGE, RETRY_AFTER, USER_AGENT,
+};
 use hyper::{Method, Request, Uri};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client;
@@ -14,7 +16,7 @@ use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::{ClientConfig, RootCertStore};
 use tokio::time::{Instant, timeout};
 
-use crate::{Clip, Dataset, Error, Fetcher};
+use crate::{Clip, Dataset, Error, Fetcher, tar_gz};
 
 const DEFAULT_BASE_URL: &str = "https://huggingface.co";
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -27,6 +29,9 @@ const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const TRANSIENT: [u16; 5] = [429, 500, 502, 503, 504];
 const HONOURS_RETRY_AFTER: [u16; 2] = [429, 503];
+const ARCHIVE_REQUEST_GAP: Duration = Duration::from_secs(5);
+
+static LAST_ARCHIVE_REQUEST: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
 
 type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
@@ -164,13 +169,16 @@ impl HttpFetcher {
         )
     }
 
-    async fn get(&self, url: &str) -> Result<Vec<u8>, Failure> {
+    async fn get(&self, url: &str, prefix: Option<u64>) -> Result<Vec<u8>, Failure> {
         let token_origin = parse(&self.base_url).ok();
         let client = client()?;
         let mut current = parse(url)?;
         for hop in 0..=self.max_redirects {
+            if prefix.is_some() {
+                pace(&current).await;
+            }
             let response = client
-                .request(self.request(&current, token_origin.as_ref())?)
+                .request(self.request(&current, token_origin.as_ref(), prefix)?)
                 .await
                 .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
             let status = response.status().as_u16();
@@ -191,30 +199,63 @@ impl HttpFetcher {
                 current = resolve(&current, location)?;
                 continue;
             }
-            if status != 200 {
-                let message = format!("GET {current}: status {status}");
-                return Err(if TRANSIENT.contains(&status) {
-                    let retry_after = HONOURS_RETRY_AFTER
-                        .contains(&status)
-                        .then(|| response.headers().get(RETRY_AFTER))
-                        .flatten()
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| retry_after_wait(v, self.max_retry_after));
-                    Failure {
-                        retry_after,
-                        ..Failure::transient(message)
-                    }
-                } else {
-                    Failure::permanent(message)
-                });
+            let expected = match (prefix, status) {
+                (None, 200) => None,
+                (Some(prefix), 206) => {
+                    Some(partial_length(&response, prefix).ok_or_else(|| {
+                        Failure::permanent(format!(
+                            "GET {current}: bad Content-Range {:?} for bytes=0-{}",
+                            response.headers().get(CONTENT_RANGE),
+                            prefix - 1
+                        ))
+                    })?)
+                }
+                (Some(_), 200) => {
+                    return Err(Failure::permanent(format!(
+                        "GET {current}: status 200 to a Range request; the whole file is not read"
+                    )));
+                }
+                _ => return Err(self.status_failure(&current, status, &response)),
+            };
+            let max = expected.map_or(self.max_bytes, |len| len.min(self.max_bytes));
+            let bytes = self.read_body(response, max).await?;
+            if let Some(len) = expected
+                && bytes.len() as u64 != len
+            {
+                return Err(Failure::transient(format!(
+                    "GET {current}: body ended after {} of {len} bytes",
+                    bytes.len()
+                )));
             }
-            return self.read_body(response).await;
+            return Ok(bytes);
         }
         Err(Failure::permanent(format!("GET {url}: too many redirects")))
     }
 
-    async fn attempt(&self, url: &str) -> Result<Vec<u8>, Failure> {
-        tokio::time::timeout(self.timeout, self.get(url))
+    fn status_failure(
+        &self,
+        current: &Uri,
+        status: u16,
+        response: &hyper::Response<hyper::body::Incoming>,
+    ) -> Failure {
+        let message = format!("GET {current}: status {status}");
+        if !TRANSIENT.contains(&status) {
+            return Failure::permanent(message);
+        }
+        let retry_after = HONOURS_RETRY_AFTER
+            .contains(&status)
+            .then(|| response.headers().get(RETRY_AFTER))
+            .flatten()
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| retry_after_wait(v, self.max_retry_after));
+        Failure {
+            retry_after,
+            ..Failure::transient(message)
+        }
+    }
+
+    async fn attempt(&self, url: &str, prefix: Option<u64>) -> Result<Vec<u8>, Failure> {
+        tokio::time::timeout(self.timeout, self.get(url, prefix))
             .await
             .unwrap_or_else(|_| Err(Failure::transient(format!("GET {url}: timed out"))))
     }
@@ -223,6 +264,7 @@ impl HttpFetcher {
         &self,
         uri: &Uri,
         token_origin: Option<&Uri>,
+        prefix: Option<u64>,
     ) -> Result<Request<Empty<Bytes>>, Error> {
         let mut builder = Request::builder()
             .method(Method::GET)
@@ -238,6 +280,9 @@ impl HttpFetcher {
         {
             builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
         }
+        if let Some(prefix) = prefix {
+            builder = builder.header(RANGE, format!("bytes=0-{}", prefix - 1));
+        }
         builder
             .body(Empty::new())
             .map_err(|e| fetch_error(format!("building request: {e}")))
@@ -246,16 +291,17 @@ impl HttpFetcher {
     async fn read_body(
         &self,
         response: hyper::Response<hyper::body::Incoming>,
+        max_bytes: u64,
     ) -> Result<Vec<u8>, Failure> {
         let declared = response
             .headers()
             .get(CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
-        if declared.is_some_and(|n| n > self.max_bytes) {
-            return Err(limit_error(self.max_bytes));
+        if declared.is_some_and(|n| n > max_bytes) {
+            return Err(limit_error(max_bytes));
         }
-        read_frames(response.into_body(), self.max_bytes, self.idle_timeout).await
+        read_frames(response.into_body(), max_bytes, self.idle_timeout).await
     }
 }
 
@@ -294,13 +340,27 @@ where
 impl Fetcher for HttpFetcher {
     fn fetch(&self, dataset: &Dataset, clip: &Clip) -> Result<Vec<u8>, Error> {
         let url = self.clip_url(dataset, clip);
+        let prefix = clip.archive.as_ref().map(|archive| archive.prefix_bytes);
+        if prefix == Some(0) {
+            return Err(fetch_error(format!(
+                "clip {}: prefix_bytes is zero",
+                clip.id
+            )));
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         let mut delay = self.retry_delay;
         for attempt in 0..=self.retries {
-            match runtime.block_on(self.attempt(&url)) {
-                Ok(bytes) => return Ok(bytes),
+            match runtime.block_on(self.attempt(&url, prefix)) {
+                Ok(bytes) => {
+                    return match &clip.archive {
+                        Some(archive) => {
+                            tar_gz::extract_member(&bytes, &archive.path, self.max_bytes)
+                        }
+                        None => Ok(bytes),
+                    };
+                }
                 Err(failure) if failure.transient && attempt < self.retries => {
                     std::thread::sleep(failure.retry_after.unwrap_or(delay));
                     delay = delay.saturating_mul(2);
@@ -310,6 +370,53 @@ impl Fetcher for HttpFetcher {
         }
         Err(fetch_error(format!("GET {url}: no attempt made")))
     }
+}
+
+async fn pace(uri: &Uri) {
+    let host = uri
+        .authority()
+        .map(|a| a.as_str().to_ascii_lowercase())
+        .unwrap_or_default();
+    let wait = {
+        let mut last = LAST_ARCHIVE_REQUEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        let at = match last.iter_mut().find(|(h, _)| *h == host) {
+            Some((_, previous)) => {
+                *previous = (*previous + ARCHIVE_REQUEST_GAP).max(now);
+                *previous
+            }
+            None => {
+                last.push((host, now));
+                now
+            }
+        };
+        at - now
+    };
+    tokio::time::sleep(wait).await;
+}
+
+fn partial_length(response: &hyper::Response<hyper::body::Incoming>, prefix: u64) -> Option<u64> {
+    let value = response.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    let (range, total) = value.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let (start, end) = (decimal(start)?, decimal(end)?);
+    let total = match total {
+        "*" => None,
+        total => Some(decimal(total)?),
+    };
+    let length = end.checked_add(1)?;
+    let whole_file = total == Some(length);
+    let fits = start == 0 && end < prefix && (length == prefix || whole_file);
+    (fits && total.is_none_or(|total| total > end)).then_some(length)
+}
+
+fn decimal(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn limit_error(max_bytes: u64) -> Failure {

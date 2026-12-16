@@ -275,3 +275,86 @@ fn a_clip_url_must_be_absolute_and_not_blank() {
         assert!(invalid(&text), "{bad:?}");
     }
 }
+
+fn archive_manifest(member: &str, prefix_bytes: u64) -> String {
+    manifest_text(&url_dataset_toml(
+        "direct",
+        &archive_clip_toml(
+            "t",
+            "a/b.wav",
+            SHA,
+            "https://example.org/set.tar.gz",
+            member,
+            prefix_bytes,
+        ),
+    ))
+}
+
+#[test]
+fn an_archive_clip_names_its_member_and_prefix() {
+    let m = Manifest::parse(&archive_manifest("./set/a/b.wav", 4096)).expect("parses");
+    let (_, clip) = m.clip("t").expect("clip");
+    let archive = clip.archive.as_ref().expect("archive member");
+    assert_eq!(archive.path, "./set/a/b.wav");
+    assert_eq!(archive.prefix_bytes, 4096);
+    assert_eq!(clip.url.as_deref(), Some("https://example.org/set.tar.gz"));
+}
+
+#[test]
+fn clips_without_a_member_have_no_archive() {
+    assert_eq!(
+        good_manifest().clip("burst-a").expect("clip").1.archive,
+        None
+    );
+    let text = manifest_text(&url_dataset_toml(
+        "direct",
+        &url_clip_toml("u", "a/b.wav", SHA, "https://example.org/files/b.wav"),
+    ));
+    let m = Manifest::parse(&text).expect("parses");
+    assert_eq!(m.clip("u").expect("clip").1.archive, None);
+}
+
+#[test]
+fn member_and_prefix_bytes_come_together() {
+    let text = archive_manifest("set/b.wav", 4096);
+    assert!(invalid(&text.replace("prefix_bytes = 4096\n", "")));
+    assert!(invalid(&text.replace("member = \"set/b.wav\"\n", "")));
+}
+
+#[test]
+fn an_archive_member_needs_a_clip_url() {
+    let text = manifest_text(&dataset_toml(
+        "hub",
+        "CC0-1.0",
+        &clip_toml("c", "a.wav", SHA).replace(
+            "sample_rate = 16000",
+            "sample_rate = 16000\nmember = \"set/a.wav\"\nprefix_bytes = 4096",
+        ),
+    ));
+    assert!(invalid(&text));
+}
+
+#[test]
+fn prefix_bytes_must_be_at_least_one() {
+    assert!(invalid(&archive_manifest("set/b.wav", 0)));
+    let m = Manifest::parse(&archive_manifest("set/b.wav", 1)).expect("one byte parses");
+    assert_eq!(
+        m.clip("t")
+            .expect("clip")
+            .1
+            .archive
+            .as_ref()
+            .map(|a| a.prefix_bytes),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_member_name_must_fit_a_tar_header() {
+    assert!(invalid(&archive_manifest("", 4096)));
+    assert!(invalid(&archive_manifest("   ", 4096)));
+    assert!(invalid(&archive_manifest("set/\\u0000b.wav", 4096)));
+    let longest = "m".repeat(256);
+    assert!(Manifest::parse(&archive_manifest(&longest, 4096)).is_ok());
+    assert!(invalid(&archive_manifest(&"m".repeat(257), 4096)));
+}

@@ -17,14 +17,16 @@ http-body-util = { version = "0.1.5", optional = true }
 hyper = { version = "1.13.1", default-features = false, features = ["http1", "client"], optional = true }
 hyper-rustls = { version = "0.27.10", default-features = false, features = ["native-tokio", "http1", "tls12", "aws-lc-rs"], optional = true }
 hyper-util = { version = "0.1.22", default-features = false, features = ["client-legacy", "http1", "tokio"], optional = true }
+miniz_oxide = { version = "0.9.1", default-features = false, optional = true }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "net", "time"], optional = true }
 
 [dev-dependencies]
+miniz_oxide = "0.9.1"
 tokio = { version = "1.54.2", default-features = false, features = ["rt", "time", "test-util"] }
 
 [features]
-fetch = ["dep:http-body-util", "dep:hyper", "dep:hyper-rustls", "dep:hyper-util", "dep:rustls", "dep:tokio"]
+fetch = ["dep:http-body-util", "dep:hyper", "dep:hyper-rustls", "dep:hyper-util", "dep:miniz_oxide", "dep:rustls", "dep:tokio"]
 
 [[bin]]
 name = "voco-fetch"

@@ -83,3 +83,17 @@ fn noise_clips_carry_no_speech_label() {
         );
     }
 }
+
+#[test]
+fn archive_clips_come_only_from_openslr_over_https() {
+    for d in bundled().datasets() {
+        for c in d.clips.iter().filter(|c| c.archive.is_some()) {
+            let url = c.url.as_deref().unwrap_or_default();
+            assert!(
+                url.starts_with("https://www.openslr.org/resources/"),
+                "{}: {url}",
+                c.id
+            );
+        }
+    }
+}

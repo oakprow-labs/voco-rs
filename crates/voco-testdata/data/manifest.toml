@@ -458,6 +458,27 @@ path = "audio/8455/210777/8455-210777-0000.flac"
 sha256 = "7c018f36736c01becb5371dbcf0f41d3394d651a62c4121e60914a5312e04eb0"
 sample_rate = 16000
 
+# LibriTTS test-clean from OpenSLR's own host. The clip is the first WAV in
+# test-clean.tar.gz, so one Range request for the archive's first prefix_bytes
+# holds it; OpenSLR asks for one download at a time ("please don't use any fancy
+# software"), so the fetcher makes one request and spaces requests 5 s apart.
+[[dataset]]
+id = "libritts"
+name = "LibriTTS corpus, test-clean"
+license = "CC-BY-4.0"
+license_url = "https://www.openslr.org/60/"
+source_url = "https://www.openslr.org/60/"
+attribution = "LibriTTS corpus by Heiga Zen, Viet Dang, Rob Clark, Yu Zhang, Ron J. Weiss, Ye Jia, Zhifeng Chen and Yonghui Wu, CC BY 4.0 (https://www.openslr.org/60/). The clip is a member of test-clean.tar.gz from OpenSLR, extracted unchanged."
+
+[[dataset.clip]]
+id = "libritts-260-123440-000014-000002"
+path = "test-clean/260/123440/260_123440_000014_000002.wav"
+url = "https://www.openslr.org/resources/60/test-clean.tar.gz"
+member = "./LibriTTS/test-clean/260/123440/260_123440_000014_000002.wav"
+prefix_bytes = 368640
+sha256 = "fa6116da0977972de217ebb1bac93792ca700599301b2e838f467635b350ab93"
+sample_rate = 24000
+
 [[dataset]]
 id = "ljspeech"
 name = "The LJ Speech Dataset 1.1"
