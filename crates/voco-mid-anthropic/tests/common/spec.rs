@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use futures::channel::mpsc::UnboundedSender;
+use futures::{SinkExt, StreamExt};
 use voco_core::{
     CancelTarget, CancelToken, Event, EventStream, Mid, MidInput, MidOutput, SpecId,
     SpeculationAction, SpeculationConfig, Speculator, SttEvent, TextKind, TurnId,
@@ -9,7 +9,7 @@ use voco_core::{
 use voco_mid_anthropic::{AnthropicConfig, AnthropicMid};
 use voco_test_sse::{FakeServer, Script, Step};
 
-use super::{Out, input, reply};
+use super::{Out, input, mid, one_frame, reply, serve};
 
 pub const QUESTION: &str = "what time is it";
 
@@ -113,4 +113,39 @@ pub fn start_speculation(speculator: &mut Speculator, spec: SpecId) -> MidInput 
         "{actions:?}"
     );
     speculator.start(Duration::ZERO, spec).expect("start")
+}
+
+pub async fn one_frame_server(deltas: &[&str]) -> FakeServer {
+    serve(vec![one_frame(reply(deltas, 9, 3)), Step::WaitForClose]).await
+}
+
+pub fn delta(text: &str) -> MidOutput {
+    MidOutput::TextDelta { text: text.into() }
+}
+
+pub fn cancel_message(target: CancelTarget) -> Event<MidInput> {
+    Event::new(TurnId(7), 1, MidInput::Cancel(target))
+}
+
+pub async fn late_after_token_cancel(deltas: &[&str]) -> Vec<Out> {
+    let server = one_frame_server(deltas).await;
+    let mid = mid(&server);
+    let token = CancelToken::new();
+    let mut stream = mid.run(input(vec![final_text(7, QUESTION)]), token.clone());
+    let first = next(&mut stream).await.expect("first delta").expect("ok");
+    assert_eq!(first.kind, delta(deltas[0]));
+
+    token.cancel();
+    drain(stream).await
+}
+
+pub async fn late_after_cancel_message(deltas: &[&str], target: CancelTarget) -> Vec<Out> {
+    let server = one_frame_server(deltas).await;
+    let mid = mid(&server);
+    let (mut tx, mut stream) = open_run(&mid, final_text(7, QUESTION));
+    let first = next(&mut stream).await.expect("first delta").expect("ok");
+    assert_eq!(first.kind, delta(deltas[0]));
+
+    tx.send(cancel_message(target)).await.expect("send");
+    drain(stream).await
 }
