@@ -97,7 +97,12 @@ fn the_setter_stores_the_label_as_given() {
 
 #[test]
 fn the_label_reaches_the_run_unchanged_including_empty_and_non_ascii_text() -> Result<(), Error> {
-    for label in [LABEL, "", "  padded  ", "Raspberry Pi 5 \u{2013} 8 GB, \u{65e5}\u{672c}"] {
+    for label in [
+        LABEL,
+        "",
+        "  padded  ",
+        "Raspberry Pi 5 \u{2013} 8 GB, \u{65e5}\u{672c}",
+    ] {
         let options = BenchmarkOptions::default().hardware(label);
         let (labelled, _) = run(&turns(), &ScriptedMid::new(reply), &options)?;
         assert_eq!(labelled.hardware.as_deref(), Some(label), "{label:?}");
