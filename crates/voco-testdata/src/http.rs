@@ -406,9 +406,10 @@ fn partial_length(response: &hyper::Response<hyper::body::Incoming>, prefix: u64
         "*" => None,
         total => Some(decimal(total)?),
     };
-    let whole_file = total == Some(end + 1);
-    let fits = start == 0 && end < prefix && (end + 1 == prefix || whole_file);
-    (fits && total.is_none_or(|total| total > end)).then_some(end + 1)
+    let length = end.checked_add(1)?;
+    let whole_file = total == Some(length);
+    let fits = start == 0 && end < prefix && (length == prefix || whole_file);
+    (fits && total.is_none_or(|total| total > end)).then_some(length)
 }
 
 fn decimal(text: &str) -> Option<u64> {
