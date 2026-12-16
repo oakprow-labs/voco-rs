@@ -288,6 +288,26 @@ would be lost).
 
 **Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
 
+### `Reframer` refuses frames over 192000 samples
+
+**Limit.** `Reframer::new` refuses a `frame_len` over `Reframer::MAX_FRAME_LEN`
+(192000) with `AecError::InvalidConfig`, so that a huge length is an error
+rather than a capacity-overflow panic or an allocation abort. The documented
+frames are 10 ms (160 samples at 16 kHz, 480 at 48 kHz) and the largest
+documented device buffer is 1024 frames; 192000 is 400 times the largest frame
+(4 s at 48 kHz). The headroom is the author's own choice; no source names it.
+
+**When it matters.** Only for a backend that wants frames longer than 4 s at
+48 kHz, or 1 s at 192 kHz.
+
+**Options.** Keep the fixed bound and raise it when a backend needs more
+(recommended: a one-line change to the constant); derive the bound from the
+sample rate, which `Reframer` does not take; use `try_reserve_exact` with no
+bound, which still lets an overcommitted allocation fail later on the zero-fill.
+
+**Source.** 0.1.0 freeze stress test (aec shard); `crates/voco-aec/src/reframe.rs`;
+[api-m7.md](api-m7.md), "Follow-up: reframing into the backend's fixed frames".
+
 ## Speculative generation
 
 ### Speculative TTS is not built
@@ -560,3 +580,27 @@ separate cancel channel next to the input, which changes how `Tts::run` takes
 a cancel in the core trait and so needs GP's approval.
 
 **Source.** PR #49.
+
+## Mid crates
+
+### SSE lines and events are capped at a fixed 1 MiB
+
+**Limit.** The SSE parsers of `voco-mid-anthropic` and
+`voco-mid-openai-compat` end the run with `MidOutput::Error` when a line is over
+1 MiB (bytes before its `\n`, counting a `\r`) or an event's joined `data` is
+over 1 MiB. The caps are private constants in each crate's `src/sse.rs`; no
+config setter changes them. Provider events are single text deltas of a few
+hundred bytes, so 1 MiB is the author's own headroom, not a figure from a
+provider's documentation.
+
+**When it matters.** When a provider or proxy sends one event over 1 MiB, for
+example a large tool-call argument or a whole response in one event once the
+crates handle those: the run ends with an error though the stream is valid.
+
+**Options.** A `max_event_bytes` setter on `AnthropicConfig` and
+`OpenAiCompatConfig`, defaulting to 1 MiB (recommended when the crates take
+tool calls); raise the fixed constant; no cap, which brings back unbounded
+memory on a stream that never ends a line or an event.
+
+**Source.** 0.1.0 freeze stress test (mid shard); `src/sse.rs` in both crates;
+[api-m5.md](api-m5.md), "SSE".
