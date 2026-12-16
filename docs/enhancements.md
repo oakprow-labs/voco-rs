@@ -137,32 +137,32 @@ Not a milestone yet: it waits on the owner's decision.
 
 ## Test data
 
-### A VCTK or LibriTTS clip
+### No VCTK clip
 
-**Limit.** The bundled manifest has AMI, LibriSpeech, LJSpeech and MUSAN
-clips, but neither VCTK nor LibriTTS, so `lists_the_datasets_the_spec_names_for_use`
-(behind `VOCO_REAL_DATA`) still fails and M4b stays open. No source serves one
-of their files as a plain download that matches upstream: VCTK 0.92 is one
-11.7 GB zip on datashare.ed.ac.uk, LibriTTS is tar.gz archives on OpenSLR, and
-the Hugging Face copies found are parquet, resampled or cut.
+**Limit.** The bundled manifest has a LibriTTS clip (fetched as one member of
+OpenSLR's `test-clean.tar.gz` by a prefix range request) but no VCTK clip, so
+nothing in the test data covers VCTK's speakers. VCTK
+0.92 is one 11.7 GB zip on Edinburgh DataShare, and DataShare's data and
+metadata policy says "Full items must not be harvested by robots except
+transiently for full-text indexing or citation analysis."
+(https://library.ed.ac.uk/research-support/research-data-service/after/data-repository/service-policies/data-metadata-policy),
+so a test tool fetching a zip member from it, even by byte range, is not used.
+The Hugging Face copies found are parquet, resampled or cut.
 
-**When it matters.** For M4b's acceptance, and for TTS and multi-speaker tests
-later (M7, M9).
+**When it matters.** When a test needs VCTK's speakers or accents (TTS and
+multi-speaker tests, M7 and M9). LibriTTS covers multi-speaker 24 kHz
+speech meanwhile.
 
 **Options.**
 
-- Fetch one zip member by byte range from VCTK's own host (recommended): the
-  datashare server answers `Range` requests (206), and the central directory
-  (12.9 MB at the end of the zip) gives each member's offset; members are
-  deflate-compressed, so the client would need an inflater (`miniz_oxide`,
-  MIT OR Zlib OR Apache-2.0, a new dependency) and a manifest field for the
-  member's offset and compressed size.
-- Stream a LibriTTS tar.gz once to check a third-party copy, as for the other
-  sets; none with upstream files was found on the Hub on 2026-12-15.
-- Host our own cuts (needs GP's OK for a new repository or account).
+- Keep LibriTTS only (recommended until a test needs VCTK).
+- Host our own cuts of a few VCTK files, with the CC BY 4.0 attribution (needs
+  GP's OK for a new repository or account).
+- Ask DataShare whether a test tool fetching a few members by range is
+  acceptable, and use the zip's central directory then.
 
-**Source.** M4b pull requests #26, #27 and #29; VCTK zip probed 2026-12-15
-(https://datashare.ed.ac.uk/bitstream/handle/10283/3443/VCTK-Corpus-0.92.zip).
+**Source.** M4b pull requests #26, #27 and #29; the LibriTTS PR; VCTK zip probed
+2026-12-15 (https://datashare.ed.ac.uk/bitstream/handle/10283/3443/VCTK-Corpus-0.92.zip).
 
 ### Nightly real-data job
 
