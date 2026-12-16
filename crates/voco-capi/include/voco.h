@@ -46,13 +46,16 @@ int32_t voco_session_feed_audio(voco_session *session, const float *samples,
 /* Ends the input and runs the conversation; events are then ready. */
 int32_t voco_session_finish_input(voco_session *session);
 
-/* Drops queued events and stops the conversation. Idempotent. */
+/* Drops queued events and stops the conversation. Idempotent. Before
+ * voco_session_finish_input, later feed and finish calls still return VOCO_OK
+ * but the session yields no events; after it, they return VOCO_ERR_BAD_STATE
+ * as on a session that was not cancelled. */
 int32_t voco_session_cancel(voco_session *session);
 
 /* Pops the next event as a NUL-terminated JSON line. Returns VOCO_NO_EVENT when
  * none is queued. If cap is too small the event stays queued, *len is its
  * length without the NUL and the result is VOCO_ERR_BUFFER_TOO_SMALL. len may
- * be NULL. */
+ * be NULL. On VOCO_NO_EVENT *len is not written. */
 int32_t voco_session_next_event(voco_session *session, char *buf, size_t cap,
                                 size_t *len);
 
@@ -62,7 +65,9 @@ int32_t voco_session_read_audio(voco_session *session, uint64_t id, float *out,
                                 size_t cap, size_t *len);
 
 /* Last error message of the session, or of the calling thread when session is
- * NULL. Valid until the next failing call on it. */
+ * NULL. Valid until the next failing call on it. A call that fails with
+ * VOCO_ERR_PANIC sets the message of the session it was given, if not NULL,
+ * and of the calling thread. */
 const char *voco_last_error(const voco_session *session);
 
 #ifdef __cplusplus
