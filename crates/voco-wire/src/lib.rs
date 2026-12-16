@@ -10,6 +10,7 @@ mod log;
 pub use encode::{Encoded, Encoder, WireError, WireKind};
 pub use log::{WireLog, conversation_log};
 
+/// The version written to the `v` field of every line.
 pub const WIRE_VERSION: u32 = 1;
 
 /// The longest line, in bytes and without its newline, that a reader of the

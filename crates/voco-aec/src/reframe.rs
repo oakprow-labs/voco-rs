@@ -17,6 +17,8 @@ impl Reframer {
     /// The longest frame `new` accepts: one second at 192 kHz.
     pub const MAX_FRAME_LEN: usize = 192_000;
 
+    /// Makes a reframer for frames of `frame_len` samples.
+    ///
     /// Fails with [`AecError::InvalidConfig`] if `frame_len` is zero or more
     /// than [`Reframer::MAX_FRAME_LEN`].
     pub fn new(frame_len: usize) -> Result<Self, AecError> {
@@ -37,18 +39,22 @@ impl Reframer {
         })
     }
 
+    /// The number of samples in every frame this reframer hands out.
     pub fn frame_len(&self) -> usize {
         self.buf.len()
     }
 
+    /// The number of samples held back for the next frame, always less than
+    /// [`Reframer::frame_len`].
     pub fn pending(&self) -> usize {
         self.pending
     }
 
-    /// Calls `on_frame` once per complete frame, in order, and returns how
-    /// many frames it was called with. If `on_frame` fails, the push stops,
-    /// the rest of the chunk and any remainder are dropped as by
-    /// [`Reframer::reset`], and the error is returned.
+    /// Adds `chunk` to the stream and calls `on_frame` once per complete
+    /// frame, in order, and returns how many frames it was called with. If
+    /// `on_frame` fails, the push stops, the rest of the chunk and any
+    /// remainder are dropped as by [`Reframer::reset`], and the error is
+    /// returned.
     pub fn push<F>(&mut self, chunk: &[f32], mut on_frame: F) -> Result<usize, AecError>
     where
         F: FnMut(&[f32]) -> Result<(), AecError>,
@@ -79,6 +85,7 @@ impl Reframer {
         Ok(frames)
     }
 
+    /// Drops the samples held back for the next frame.
     pub fn reset(&mut self) {
         self.pending = 0;
     }

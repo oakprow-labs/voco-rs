@@ -7,22 +7,25 @@ first, and where it came from. Remove an entry when a milestone takes it up.
 
 ## Public API
 
-### About 120 public items have no rustdoc
+### No lint keeps the public API documented
 
-**Limit.** Most public items of `voco-audio` and `voco-testdata` have no `///`
-comment (about 48 and 76, so about 124 in all); `voco-vad` is now documented. Their behaviour is written down in
-the `docs/api-m*.md` notes instead, so `cargo doc` shows bare signatures. No
-`missing_docs` lint is set, so CI does not catch it.
+**Limit.** Every public item of the library crates now has rustdoc: on
+`gpullela/dev` at ec31c4e, `RUSTFLAGS="-W missing_docs" cargo check --workspace --lib --bins`
+reports only the crate doc of the `voco-mcp` binary (`main.rs`), which is not
+public API. The `cpal` feature was not part of that check. No `missing_docs`
+lint is set, so a new public item without a `///` comment passes CI.
 
-**When it matters.** For anyone reading the API in generated documentation or in an editor,
-and before any crate is published.
+**When it matters.** As soon as a PR adds public API, and before any crate is
+published.
 
-**Options.** Write rustdoc for the public items, starting with the traits and
-error types, then turn on `missing_docs` for those crates (recommended; the
-lint is a change to the protected `[workspace.lints]`, or a per-crate lint
-table); keep the API notes as the only reference.
+**Options.** Turn on `missing_docs = "warn"` under `[workspace.lints.rust]`,
+so `clippy -D warnings` in CI rejects undocumented public items (recommended;
+`[workspace.lints]` is protected, so it needs GP's OK); or a per-crate
+`#![warn(missing_docs)]` in each library crate's `lib.rs`; or keep checking by
+hand with the one-off command above.
 
-**Source.** 0.1.0 freeze stress test (docs against code shard).
+**Source.** 0.1.0 freeze stress test (docs against code shard). The rustdoc
+gaps were closed by #68 to #73 and #76 to #78.
 
 ## Turn handling
 

@@ -1,0 +1,416 @@
+name: Nightly
+
+# Scaled-up randomised tests and mutation checks on gpullela/dev.
+# - The result lives on the issue whose number is in the repository variable
+#   NIGHTLY_ISSUE: on a red night one status comment (the first line is the
+#   hidden marker <!-- nightly-status -->) is edited in place and the issue is
+#   reopened if it was closed; on a green night a "green at <sha>" comment is
+#   posted and the issue is closed (scheduled runs only; a manual run never
+#   closes it). If the issue was closed, a red night posts a fresh status
+#   comment so the failure is below the "green at" comment. No new comment is added for each red night.
+# - A scheduled run (never a manual one) that passes the tests and completes the
+#   mutation run tags the tested commit nightly-good-<date>. The main gate in
+#   ci.yml requires a nightly-good-* tag on exactly the head commit of a PR into
+#   main. Every scheduled run that completes the mutation run tags it
+#   nightly-mutants-scanned-<date>; the next run mutates only what changed since
+#   the newest such tag. Tags are created, never moved (the tag jobs call the
+#   REST API with the GITHUB_TOKEN: no checkout, no third-party action).
+#   Surviving mutants do not stop the nightly-good tag.
+# - Every action is pinned to a full commit SHA with its version in a comment.
+# Not a required check.
+#
+# SCHEDULE NOTE: a schedule trigger fires only from the workflow file on the
+# default branch (main). After this file merges into gpullela/dev, run it once
+# by hand to check it: Actions, Nightly, "Run workflow", branch gpullela/dev
+# (workflow_dispatch). A manual run never creates tags or moves a marker. The
+# schedule itself starts only once the file has reached main.
+
+on:
+  schedule:
+    - cron: '43 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Seed for the sweeps (empty: the run id)'
+        required: false
+        default: ''
+      cases:
+        description: 'Cases per property test and sweep'
+        required: false
+        default: '10000'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  DEV: gpullela/dev
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+      seed: ${{ steps.pin.outputs.seed }}
+      cases: ${{ steps.pin.outputs.cases }}
+      mutants_base: ${{ steps.pin.outputs.mutants_base }}
+      list_base: ${{ steps.pin.outputs.list_base }}
+      can_tag: ${{ steps.pin.outputs.can_tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: gpullela/dev
+          fetch-depth: 0
+      - id: pin
+        env:
+          SEED_INPUT: ${{ inputs.seed }}
+          CASES_INPUT: ${{ inputs.cases }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          seed=${SEED_INPUT:-$GITHUB_RUN_ID}
+          cases=${CASES_INPUT:-10000}
+          case $seed in ''|*[!0-9]*) echo "::error::seed must be a number"; exit 1;; esac
+          case $cases in ''|*[!0-9]*) echo "::error::cases must be a number"; exit 1;; esac
+          # proptest takes a u64 seed: at most 19 digits is always in range.
+          if [ ${#seed} -gt 19 ] || [ ${#cases} -gt 9 ]; then
+            echo "::error::seed has at most 19 digits and cases at most 9"; exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          # No marker yet (the first night): the first-parent commit of dev as of 24 hours ago.
+          first_night=$(git rev-list -1 --first-parent --before='24 hours ago' "$sha")
+          [ -n "$first_night" ] || first_night=$(git rev-list --max-parents=0 "$sha" | tail -n 1)
+          scanned=$(git tag -l 'nightly-mutants-scanned-*' --sort=-refname | head -n 1)
+          good=$(git tag -l 'nightly-good-*' --sort=-refname | head -n 1)
+          mutants_base=$first_night
+          [ -z "$scanned" ] || mutants_base=$(git rev-parse "$scanned^{commit}")
+          list_base=$first_night
+          [ -z "$good" ] || list_base=$(git rev-parse "$good^{commit}")
+          can_tag=false
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+            can_tag=true
+          fi
+          {
+            echo "sha=$sha"; echo "seed=$seed"; echo "cases=$cases"
+            echo "mutants_base=$mutants_base"; echo "list_base=$list_base"; echo "can_tag=$can_tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "sha=$sha mutants_base=$mutants_base (${scanned:-first night}) list_base=$list_base (${good:-first night}) can_tag=$can_tag"
+
+  sweep:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      failed: ${{ steps.failures.outputs.failed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: |
+          # apt-get update exits 0 when some index files fail to download, so
+          # its W: and E: lines count as a failed attempt too (on the last
+          # attempt only E: does; what matters then is that the install works).
+          set -o pipefail
+          log=$RUNNER_TEMP/apt-update.log
+          for attempt in 1 2 3; do
+            if sudo apt-get update 2>&1 | tee "$log"; then
+              if [ "$attempt" -lt 3 ]; then pat='^(W|E):'; else pat='^E:'; fi
+              if ! grep -qE "$pat" "$log" && sudo apt-get install -y libasound2-dev; then
+                exit 0
+              fi
+            fi
+            echo "::warning::apt attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::libasound2-dev could not be installed after 3 attempts"
+          exit 1
+      # PROPTEST_* scales every proptest that uses the default config.
+      # VOCO_SWEEP_* is read by the hand-written sweeps once they take it up
+      # (see notes.md); until then they run their fixed cases.
+      - name: Seeded sweeps, release
+        env:
+          PROPTEST_CASES: ${{ needs.prepare.outputs.cases }}
+          PROPTEST_RNG_SEED: ${{ needs.prepare.outputs.seed }}
+          PROPTEST_DISABLE_FAILURE_PERSISTENCE: '1'
+          VOCO_SWEEP_CASES: ${{ needs.prepare.outputs.cases }}
+          VOCO_SWEEP_SEED: ${{ needs.prepare.outputs.seed }}
+        run: |
+          set -o pipefail
+          cargo test --workspace --all-features --release --no-fail-fast 2>&1 | tee test.log
+      - id: failures
+        if: failure()
+        run: |
+          failed=$(awk '/^ +Running |^ +Doc-tests /{suite=$0; sub(/^ +/,"",suite); sub(/ \(.*/,"",suite)}
+                        /^test .* FAILED$/{print suite ": " $2}' test.log | head -n 60)
+          d=EOF_$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          {
+            echo "failed<<$d"
+            echo "${failed:-no failing test found in the log; see the run}"
+            echo "$d"
+          } >> "$GITHUB_OUTPUT"
+
+  # cargo-mutants (MIT, 27.1.0) on the code changed since the last completed
+  # mutation run, in three shards. A survivor is printed as a SURVIVED line for
+  # the report and does not fail the job; a failed baseline, a usage error or a
+  # timeout of the job does.
+  mutants:
+    needs: prepare
+    name: mutants (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: |
+          # apt-get update exits 0 when some index files fail to download, so
+          # its W: and E: lines count as a failed attempt too (on the last
+          # attempt only E: does; what matters then is that the install works).
+          set -o pipefail
+          log=$RUNNER_TEMP/apt-update.log
+          for attempt in 1 2 3; do
+            if sudo apt-get update 2>&1 | tee "$log"; then
+              if [ "$attempt" -lt 3 ]; then pat='^(W|E):'; else pat='^E:'; fi
+              if ! grep -qE "$pat" "$log" && sudo apt-get install -y libasound2-dev; then
+                exit 0
+              fi
+            fi
+            echo "::warning::apt attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::libasound2-dev could not be installed after 3 attempts"
+          exit 1
+      # cargo-mutants 27.1.0, MIT licence (crates.io), needs Rust 1.88 or later.
+      - run: cargo install --locked --version 27.1.0 cargo-mutants
+      - name: Mutation checks
+        env:
+          BASE: ${{ needs.prepare.outputs.mutants_base }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          echo "Mutating the changes in $BASE...$SHA, shard $SHARD of 3"
+          git diff "$BASE...$SHA" -- 'crates/*/src/**' > changes.diff
+          if [ ! -s changes.diff ]; then
+            echo "No source changes; nothing to mutate."
+            exit 0
+          fi
+          status=0
+          cargo mutants --in-diff changes.diff --all-features --jobs 2 --shard "$SHARD/3" \
+            --timeout-multiplier 3 --minimum-test-timeout 60 || status=$?
+          for f in missed timeout; do
+            if [ -f "mutants.out/$f.txt" ]; then sed "s/^/SURVIVED $f /" "mutants.out/$f.txt"; fi
+          done
+          # 0 all caught, 2 missed mutants, 3 timeouts: the run completed.
+          # Anything else (1 usage, 4 the unmutated tests fail, 5, 6) did not.
+          case $status in
+            0|2|3) exit 0;;
+          esac
+          echo "::error::cargo-mutants exited $status"
+          exit $status
+
+  report:
+    needs: [prepare, sweep, mutants, mark-scanned, tag-good]
+    if: always() && needs.prepare.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.prepare.outputs.sha || 'gpullela/dev' }}
+          fetch-depth: 0
+      - name: Comment on the Nightly CI issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_ISSUE: ${{ vars.NIGHTLY_ISSUE }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          SEED: ${{ needs.prepare.outputs.seed }}
+          CASES: ${{ needs.prepare.outputs.cases }}
+          LIST_BASE: ${{ needs.prepare.outputs.list_base }}
+          R_PREPARE: ${{ needs.prepare.result }}
+          R_SWEEP: ${{ needs.sweep.result }}
+          R_MUTANTS: ${{ needs.mutants.result }}
+          R_MARK: ${{ needs.mark-scanned.result }}
+          R_TAG: ${{ needs.tag-good.result }}
+          FAILED_TESTS: ${{ needs.sweep.outputs.failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          zw=$(printf '\342\200\213')
+          esc() { sed -e "s/@/@$zw/g" -e "s/\`/'/g"; }
+          case ${NIGHTLY_ISSUE:-} in
+            ''|*[!0-9]*)
+              echo "::error::the repository variable NIGHTLY_ISSUE is not set to the Nightly CI issue number"
+              exit 1;;
+          esac
+          repo=$GITHUB_REPOSITORY
+          SHA=${SHA:-$(git rev-parse HEAD)}
+          LIST_BASE=${LIST_BASE:-$SHA}
+          out=$RUNNER_TEMP/comment.md
+          gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+
+          failing=$(jq -r '.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped")
+                           | [.name, .conclusion, .html_url] | @tsv' "$RUNNER_TEMP/jobs.json")
+          survivors=""
+          for id in $(jq -r '.jobs[] | select(.name | startswith("mutants")) | .id' "$RUNNER_TEMP/jobs.json"); do
+            if log=$(gh api "repos/$repo/actions/jobs/$id/logs"); then
+              survivors="$survivors$(printf '%s\n' "$log" | sed -E 's/^[0-9T:.Z-]+ //' \
+                | grep -E '^SURVIVED (missed|timeout) ' | sed 's/^SURVIVED //' || true)"$'\n'
+            else
+              survivors="${survivors}could not read the log of job $id"$'\n'
+            fi
+          done
+          survivors=$(printf '%s' "$survivors" | sed '/^$/d' | sort -u)
+          state=$(gh issue view "$NIGHTLY_ISSUE" --repo "$repo" --json state --jq .state)
+          if [ -z "$failing" ] && [ -z "$survivors" ]; then
+            if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+              echo "Green at $SHA on a manual run; the issue is left as it is."
+            elif [ "$state" = OPEN ]; then
+              gh issue comment "$NIGHTLY_ISSUE" --repo "$repo" --body "green at \`$SHA\`. [Run]($RUN_URL)"
+              gh issue close "$NIGHTLY_ISSUE" --repo "$repo" --reason completed
+            else
+              echo "Green at $SHA; the issue is already closed."
+            fi
+            exit 0
+          fi
+
+          if printf '%s\n' "$failing" | grep -q "$(printf '\t')failure$(printf '\t')"; then
+            headline="Nightly failed on"
+          elif [ -n "$failing" ]; then
+            headline="Nightly was cancelled on"
+          else
+            headline="Nightly tests passed, but mutants survived on"
+          fi
+          {
+            echo "<!-- nightly-status -->"
+            echo "$headline \`$SHA\`."
+            echo
+            echo "- Updated: $(date -u '+%Y-%m-%d %H:%M UTC') (this comment is edited in place each night)"
+            echo "- Run: $RUN_URL"
+            echo "- Seed: \`$SEED\`, cases: \`$CASES\`"
+            echo "- Results: prepare $R_PREPARE, sweep $R_SWEEP, mutants $R_MUTANTS, tag $R_TAG, mutants marker $R_MARK"
+            echo
+            if [ -n "$failing" ]; then
+              echo "Failing jobs:"
+              printf '%s\n' "$failing" | while IFS="$(printf '\t')" read -r name conclusion url; do
+                printf -- '- [%s](%s): %s\n' "$(printf '%s' "$name" | esc)" "$url" "$conclusion"
+              done
+              echo
+            fi
+            if [ "$R_SWEEP" != success ] && [ "$R_SWEEP" != skipped ]; then
+              echo "Failing tests (suite: test):"
+              echo '```'
+              printf '%s\n' "${FAILED_TESTS:-none recorded}" | esc
+              echo '```'
+              echo "Reproduce: \`PROPTEST_CASES=$CASES PROPTEST_RNG_SEED=$SEED cargo test --workspace --all-features --release\`"
+              echo
+            fi
+            if [ -n "$survivors" ]; then
+              echo "Surviving or timed-out mutants (they do not block the nightly-good tag):"
+              echo '```'
+              printf '%s\n' "$survivors" | head -n 60 | esc
+              echo '```'
+              echo
+            fi
+            echo "Merged into $DEV since $LIST_BASE, with the CI run of each PR's last commit:"
+            nums=$(git log --first-parent --format=%s "$LIST_BASE..$SHA" \
+                     | sed -nE 's/^Merge pull request #([0-9]+) .*/\1/p; s/.*\(#([0-9]+)\)$/\1/p' | awk '!seen[$0]++')
+            [ -n "$nums" ] || echo "- none found"
+            count=0
+            for n in $nums; do
+              count=$((count + 1))
+              if [ "$count" -gt 50 ]; then continue; fi
+              if ! line=$(gh pr view "$n" --repo "$repo" --json title,headRefOid --jq '[.headRefOid, .title] | @tsv'); then
+                echo "- #$n (could not read the PR)"; continue
+              fi
+              oid=${line%%$'\t'*}
+              title=$(printf '%s' "${line#*$'\t'}" | esc)
+              if ! ci=$(gh api -X GET "repos/$repo/actions/runs" -f head_sha="$oid" -f event=pull_request \
+                          --jq '[.workflow_runs[] | select(.name == "CI")] | first | .html_url // "no run"'); then
+                ci="lookup failed"
+              fi
+              case $ci in http*) ci="[CI run]($ci)";; esac
+              echo "- #$n $title: $ci"
+            done
+            if [ "$count" -gt 50 ]; then echo "- and $((count - 50)) more"; fi
+          } > "$out"
+          head -c 60000 "$out" > "$out.cut"
+          status_id=$(gh api --paginate "repos/$repo/issues/$NIGHTLY_ISSUE/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- nightly-status -->"))) | .id' \
+            | sed -n '$p')
+          if [ -n "$status_id" ] && [ "$state" = OPEN ]; then
+            gh api -X PATCH "repos/$repo/issues/comments/$status_id" -F body=@"$out.cut" >/dev/null
+          else
+            gh issue comment "$NIGHTLY_ISSUE" --repo "$repo" --body-file "$out.cut"
+          fi
+          if [ "$state" != OPEN ]; then
+            gh issue reopen "$NIGHTLY_ISSUE" --repo "$repo"
+          fi
+
+  # Only a scheduled run creates the markers: a manual run (any seed or case
+  # count) never does. The default-branch check is in prepare's can_tag. These
+  # two jobs hold contents: write and run no third-party action and no checkout:
+  # plain gh api (GitHub CLI preinstalled on the runner) with the GITHUB_TOKEN.
+  # Creating a ref that exists fails (HTTP 422), so a tag is never moved.
+  mark-scanned:
+    needs: [prepare, mutants]
+    if: needs.prepare.outputs.can_tag == 'true' && needs.mutants.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Tag nightly-mutants-scanned-<date>
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          PREFIX: nightly-mutants-scanned
+        run: |
+          set -euo pipefail
+          tag=$PREFIX-$(date -u +%Y-%m-%d)
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            tag=$tag-$(date -u +%H%M%S)
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA"
+          echo "created $tag at $SHA"
+
+  tag-good:
+    needs: [prepare, sweep, mutants]
+    if: needs.prepare.outputs.can_tag == 'true' && needs.sweep.result == 'success' && needs.mutants.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Tag nightly-good-<date>
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          PREFIX: nightly-good
+        run: |
+          set -euo pipefail
+          tag=$PREFIX-$(date -u +%Y-%m-%d)
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            tag=$tag-$(date -u +%H%M%S)
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA"
+          echo "created $tag at $SHA"

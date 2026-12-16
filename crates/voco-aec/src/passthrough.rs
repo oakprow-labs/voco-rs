@@ -1,5 +1,12 @@
 use crate::{Aec, AecError};
 
+/// An [`Aec`] that cancels nothing: [`process`](Aec::process) copies the
+/// capture frame to the output unchanged.
+///
+/// It still checks frame lengths, so it catches wiring mistakes in tests and
+/// stands in for a real backend. [`push_far_end`](Aec::push_far_end) only
+/// checks the length, and [`reset`](Aec::reset) does nothing. The `Default` is
+/// 16 kHz with 160-sample (10 ms) frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PassthroughAec {
     sample_rate: u32,
@@ -7,6 +14,10 @@ pub struct PassthroughAec {
 }
 
 impl PassthroughAec {
+    /// Makes a passthrough canceller for frames of `frame_len` samples at
+    /// `sample_rate` hertz.
+    ///
+    /// Fails with [`AecError::InvalidConfig`] if either is zero.
     pub fn new(sample_rate: u32, frame_len: usize) -> Result<Self, AecError> {
         if sample_rate == 0 || frame_len == 0 {
             return Err(AecError::InvalidConfig(
