@@ -1676,9 +1676,8 @@ dependencies = [
 name = "voco-capi"
 version = "0.1.0"
 dependencies = [
- "futures",
  "voco-core",
- "voco-wire",
+ "voco-ffi",
 ]
 
 [[package]]
@@ -1688,6 +1687,15 @@ dependencies = [
  "futures",
  "proptest",
  "voco-audio",
+]
+
+[[package]]
+name = "voco-ffi"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "voco-core",
+ "voco-wire",
 ]
 
 [[package]]

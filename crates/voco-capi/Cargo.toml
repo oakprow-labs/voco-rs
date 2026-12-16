@@ -19,5 +19,4 @@ undocumented_unsafe_blocks = "deny"
 
 [dependencies]
 voco-core = { version = "0.1.0", path = "../voco-core" }
-voco-wire = { version = "0.1.0", path = "../voco-wire" }
-futures = "0.3.34"
+voco-ffi = { version = "0.1.0", path = "../voco-ffi" }

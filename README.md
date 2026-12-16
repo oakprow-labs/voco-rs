@@ -83,6 +83,7 @@ the next release.
 | [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake and the reframer |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |
 | [`voco-wire`](crates/voco-wire) | The provisional versioned JSON wire format for events |
+| [`voco-ffi`](crates/voco-ffi) | The safe session facade under the C ABI, over a scripted conversation; meant to be shared by the later bindings |
 | [`voco-capi`](crates/voco-capi) | A C ABI over a scripted conversation |
 | [`voco-mcp`](crates/voco-mcp), [`voco-agui`](crates/voco-agui) | An MCP server for voice sessions, and AG-UI events mapped from the event bus |
 | [`voco-adapter`](crates/voco-adapter) | The out-of-process adapter that runs an STT or TTS backend as a child process over stdio |
@@ -145,7 +146,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
 [docs/STATUS.md](docs/STATUS.md) is the source of truth for progress, and the
 API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
 [M3](docs/api-m3.md), [M3b wire format](docs/api-m3b-wire.md),
-[M4](docs/api-m4.md), [M4a](docs/api-m4a.md), [M5](docs/api-m5.md),
-[M5a](docs/api-m5a.md), [M7](docs/api-m7.md), [M8](docs/api-m8.md),
-[M8a](docs/api-m8a.md), [M8b](docs/api-m8b.md), [M9](docs/api-m9.md) and
-[M9a](docs/api-m9a.md).
+[M3b session facade](docs/api-m3b-ffi.md), [M4](docs/api-m4.md),
+[M4a](docs/api-m4a.md), [M5](docs/api-m5.md), [M5a](docs/api-m5a.md),
+[M7](docs/api-m7.md), [M8](docs/api-m8.md), [M8a](docs/api-m8a.md),
+[M8b](docs/api-m8b.md), [M9](docs/api-m9.md) and [M9a](docs/api-m9a.md).
