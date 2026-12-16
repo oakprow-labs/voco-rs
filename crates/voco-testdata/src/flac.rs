@@ -2,6 +2,15 @@ use claxon::FlacReader;
 
 use crate::{Audio, Error, read_wav};
 
+/// Decodes a 16-bit mono FLAC stream.
+///
+/// Samples are divided by 32768, so the result lies in `-1.0..=1.0`.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidFlac`] if the stream is malformed, is not 16-bit
+/// mono, or its frames hold a different number of samples than the stream info
+/// promises.
 pub fn read_flac(bytes: &[u8]) -> Result<Audio, Error> {
     let mut reader = FlacReader::new(bytes).map_err(invalid)?;
     let info = reader.streaminfo();
@@ -29,6 +38,9 @@ pub fn read_flac(bytes: &[u8]) -> Result<Audio, Error> {
     })
 }
 
+/// Decodes a clip as FLAC if it starts with the `fLaC` marker, otherwise as WAV.
+///
+/// See [`read_flac`] and [`read_wav`] for the supported formats and errors.
 pub fn read_audio(bytes: &[u8]) -> Result<Audio, Error> {
     if bytes.starts_with(b"fLaC") {
         read_flac(bytes)

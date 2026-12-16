@@ -36,6 +36,18 @@ static ARCHIVE_HOSTS: Pacer = Pacer::new(ARCHIVE_REQUEST_GAP);
 
 type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
+/// A [`Fetcher`] that downloads clips over HTTPS (feature `fetch`).
+///
+/// A clip with a `url` is fetched from it; otherwise from the Hugging Face
+/// Hub path `<base>/datasets/<repo>/resolve/<revision>/<path>`. Only HTTPS is
+/// used, except plain HTTP to a loopback host. The `Authorization: Bearer`
+/// token, if any, goes only to the origin of the base URL, never to a clip URL
+/// on another host. A body larger than the cap is refused. Each call to
+/// [`fetch`](Fetcher::fetch) blocks the calling thread.
+///
+/// A clip with an archive member is fetched by requesting only the archive's
+/// first bytes and extracting the member; requests to one archive host are
+/// spaced at least 5 s apart within a process.
 #[derive(Debug, Clone)]
 pub struct HttpFetcher {
     base_url: String,
@@ -100,10 +112,17 @@ impl Default for HttpFetcher {
 }
 
 impl HttpFetcher {
+    /// A fetcher with the Hub at `https://huggingface.co`, no token, one attempt
+    /// (no retries), a 64 MiB cap, 5 redirects, a 60 s timeout per attempt, a 15 s
+    /// idle timeout, a 3 s retry delay and a 30 s cap on `Retry-After`. Same as
+    /// [`Default`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Like [`HttpFetcher::new`] with 5 retries, and the token from the `HF_TOKEN`
+    /// environment variable when it is set and not blank (it is trimmed). This is
+    /// what the `voco-fetch` tool uses.
     pub fn from_env() -> Self {
         let fetcher = Self::new().with_retries(ENV_RETRIES);
         match std::env::var("HF_TOKEN") {
@@ -112,46 +131,66 @@ impl HttpFetcher {
         }
     }
 
+    /// Sets the Hub's base URL, without a trailing `/` (any are removed). Used for
+    /// clips with no `url`, and as the only origin that receives the token.
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into().trim_end_matches('/').to_string();
         self
     }
 
+    /// Sets the bearer token sent to the base URL's origin.
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
         self
     }
 
+    /// Sets the most bytes a download, or an extracted archive member, may have.
+    /// A larger one is refused, from its declared length or as it arrives. The
+    /// default is 64 MiB.
     pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
         self.max_bytes = max_bytes;
         self
     }
 
+    /// Sets how many redirects are followed before the fetch fails (default 5).
     pub fn with_max_redirects(mut self, max_redirects: usize) -> Self {
         self.max_redirects = max_redirects;
         self
     }
 
+    /// Sets the time allowed for one attempt, from request to the end of the body
+    /// (default 60 s). Each retry gets a fresh timeout.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
     }
 
+    /// Sets how long a body may send no data before the attempt fails as stalled
+    /// (default 15 s). The wait restarts on every received frame, and a gap of
+    /// exactly `idle_timeout` counts as a stall.
     pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
         self.idle_timeout = idle_timeout;
         self
     }
 
+    /// Sets how many more attempts follow a transient failure: a 429, 500, 502,
+    /// 503 or 504, a dropped connection, a cut-off or stalled body, or a timeout.
+    /// Other failures are never retried. The default is 0.
     pub fn with_retries(mut self, retries: u32) -> Self {
         self.retries = retries;
         self
     }
 
+    /// Sets the wait before the first retry (default 3 s); it doubles after each
+    /// retry.
     pub fn with_retry_delay(mut self, delay: Duration) -> Self {
         self.retry_delay = delay;
         self
     }
 
+    /// Sets the longest wait honoured from a `Retry-After` of a whole number of
+    /// seconds on a 429 or 503 (default 30 s); a longer one waits `max`. Without a
+    /// usable `Retry-After` the doubling retry delay applies.
     pub fn with_max_retry_after(mut self, max: Duration) -> Self {
         self.max_retry_after = max;
         self
