@@ -5,15 +5,27 @@ use crate::types::{
     Capabilities, Error, MidInput, MidOutput, SpecId, SttEvent, TextKind, TtsInput,
 };
 
+/// Settings for speculative generation: starting the mid (LLM) on a stable partial transcript before the user has finished, then promoting the result if the final transcript matches.
+///
+/// Speculation runs only when `enabled` is true and the mid reports `can_speculate`. A turn may run several speculations: each time the stable text changes, the running one is discarded and a new one may start, up to `max_retries` per turn. Durations are measured on the caller's clock, the same one it passes as `at` to [`Speculator::observe`].
+///
+/// [`Default`] gives speculation off with the thresholds of spec section 3.4. Each field has a setter of the same name that takes and returns `self`, so a config is built by chaining.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SpeculationConfig {
+    /// Master switch. Default `false`. Even when `true`, nothing starts unless the mid supports speculation (see [`Speculator::is_active`]).
     pub enabled: bool,
+    /// Fewest white-space separated words the stable part of the transcript must hold before a speculation may start. Default 2. The check is `>=`.
     pub min_stable_words: usize,
+    /// Pause after `SpeechStopped` that counts as the user having paused. Default 200 ms. The silence is measured up to the time given to `tick` or `observe`, and the check is `>=`, so a pause of exactly this length qualifies.
     pub min_silence: Duration,
+    /// End-of-turn probability from an `EndOfTurnHint` that counts as the user having paused, as an alternative to `min_silence`. Default 0.5. The check is `>=`.
     pub min_end_of_turn_p: f32,
+    /// Longest time since the first event of the turn in which a speculation may still start. Default 10 s. The check is `<=`, so a speculation at exactly this age still starts; a running one is not cut off.
     pub max_speech_duration: Duration,
+    /// Most speculations that may start in one turn, counting the first. Default 3, so after three discards the turn waits for its final transcript. Despite the name, it caps starts, not only restarts.
     pub max_retries: u32,
+    /// Largest normalised edit distance at which the final transcript still matches the speculated text, so the speculation is promoted. The distance is the Levenshtein distance over the normalised characters divided by the length of the longer text, so 0.0 means identical and 1.0 means anything matches. Default 0.0 (exact match after normalisation); the check is `<=`.
     pub max_edit_distance: f32,
 }
 
@@ -32,44 +44,58 @@ impl Default for SpeculationConfig {
 }
 
 impl SpeculationConfig {
+    /// Sets [`enabled`](Self::enabled).
     pub fn enabled(mut self, value: bool) -> Self {
         self.enabled = value;
         self
     }
+    /// Sets [`min_stable_words`](Self::min_stable_words).
     pub fn min_stable_words(mut self, value: usize) -> Self {
         self.min_stable_words = value;
         self
     }
+    /// Sets [`min_silence`](Self::min_silence).
     pub fn min_silence(mut self, value: Duration) -> Self {
         self.min_silence = value;
         self
     }
+    /// Sets [`min_end_of_turn_p`](Self::min_end_of_turn_p).
     pub fn min_end_of_turn_p(mut self, value: f32) -> Self {
         self.min_end_of_turn_p = value;
         self
     }
+    /// Sets [`max_speech_duration`](Self::max_speech_duration).
     pub fn max_speech_duration(mut self, value: Duration) -> Self {
         self.max_speech_duration = value;
         self
     }
+    /// Sets [`max_retries`](Self::max_retries).
     pub fn max_retries(mut self, value: u32) -> Self {
         self.max_retries = value;
         self
     }
+    /// Sets [`max_edit_distance`](Self::max_edit_distance).
     pub fn max_edit_distance(mut self, value: f32) -> Self {
         self.max_edit_distance = value;
         self
     }
 }
 
+/// Counters for the speculations of a [`Speculator`], summed over all turns it has seen. Read them with [`Speculator::stats`]; the cost of speculation is `wasted_tokens`, its benefit is `saved`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SpeculationStats {
+    /// Speculations started.
     pub started: u64,
+    /// Speculations started after the first one in the same turn, so a subset of `started`.
     pub retries: u64,
+    /// Speculations promoted because the final transcript matched.
     pub hits: u64,
+    /// Speculations thrown away: the user resumed, the stable text changed or was revised, the final transcript did not match, or the speculation was unusable.
     pub discards: u64,
+    /// Output tokens spent on discarded speculations. Per speculation it is the larger of the text deltas received and the output tokens the mid reported when it finished.
     pub wasted_tokens: u64,
+    /// Time between the start of each promoted speculation and the end of the turn, summed over hits. It is the head start that speculation gave, not a measured latency gain.
     pub saved: Duration,
 }
 
@@ -84,22 +110,32 @@ impl SpeculationStats {
     }
 }
 
+/// A step that a [`Speculator`] asks its caller to take. Returned by [`Speculator::observe`] and [`Speculator::tick`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SpeculationAction {
+    /// Start a speculation on `text`, the stable part of the transcript. The caller picks a fresh [`SpecId`] and calls [`Speculator::start`] with it, which returns the request for the mid.
     Start { text: String },
+    /// The speculation with this id is stale: cancel its mid request and ignore its output. The speculator has already dropped it and counted the discard.
     Discard(SpecId),
 }
 
+/// How a turn's speculation ended, returned by [`Speculator::end_of_turn`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum SpeculationOutcome {
+    /// The final transcript matched the speculation, which is now the turn's answer.
     Promote {
+        /// The promoted speculation.
         spec_id: SpecId,
+        /// Text to send to TTS now: every delta buffered so far, then a `Flush` if the mid had already finished. If it had not, the rest comes through [`Speculator::mid_output`] as it arrives.
         tts: Vec<TtsInput>,
     },
+    /// No usable speculation matched: send `input` to the mid as the turn's request.
     Restart {
+        /// The speculation to cancel, if one was in flight but did not match or was unusable. `None` when there was none.
         cancel: Option<SpecId>,
+        /// The final transcript as a non-speculative `UserText`.
         input: MidInput,
     },
 }
@@ -132,6 +168,9 @@ struct TurnProgress {
     pending: Option<String>,
 }
 
+/// Decides when to speculate and whether to promote, for one conversation.
+///
+/// It does no I/O and has no clock: the caller passes timestamps and events in and acts on what comes back. The sequence for a turn is: feed STT events to [`observe`](Self::observe) (and call [`tick`](Self::tick) as time passes), answer a [`SpeculationAction::Start`] with [`start`](Self::start), route the mid's output to [`mid_output`](Self::mid_output), and finish with [`end_of_turn`](Self::end_of_turn). At most one speculation is in flight at a time, and a new one starts only after the previous one was discarded (last wins). [`Conversation`](crate::Conversation) wraps this sequence together with the turn state machine.
 #[derive(Debug)]
 pub struct Speculator {
     config: SpeculationConfig,
@@ -143,6 +182,7 @@ pub struct Speculator {
 }
 
 impl Speculator {
+    /// Creates a speculator for a mid with the given capabilities. Only `mid.can_speculate` is read.
     pub fn new(config: SpeculationConfig, mid: &Capabilities) -> Self {
         Self {
             config,
@@ -154,22 +194,37 @@ impl Speculator {
         }
     }
 
+    /// The configuration given to [`new`](Self::new).
     pub fn config(&self) -> &SpeculationConfig {
         &self.config
     }
 
+    /// Whether speculation can start: `config.enabled` is set and the mid can speculate. When `false`, `observe` and `tick` never return a `Start`, and `end_of_turn` always restarts.
     pub fn is_active(&self) -> bool {
         self.config.enabled && self.can_speculate
     }
 
+    /// The speculation now running and not yet promoted or discarded, if any.
     pub fn in_flight(&self) -> Option<SpecId> {
         self.flight.as_ref().map(|flight| flight.id)
     }
 
+    /// The counters so far, across all turns.
     pub fn stats(&self) -> SpeculationStats {
         self.stats
     }
 
+    /// Feeds one STT event seen at `at`, and returns what to do about it. `at` must not go backwards.
+    ///
+    /// The first event of a turn fixes its start time for `max_speech_duration`. Then, by event:
+    ///
+    /// - `SpeechStarted`: the user is talking again, so the pause and end-of-turn hint are cleared and any speculation is discarded.
+    /// - `SpeechStopped`: starts the silence clock if it is not running.
+    /// - `Partial`: the stable text is the text up to `stable_prefix_len` (a byte offset), cut back to a whole word. If it changed, the end-of-turn hint and any pending start are cleared. A running speculation whose text no longer matches it (ignoring case and sentence punctuation) is discarded.
+    /// - `Revision`: the stable text is cleared, and a speculation is discarded if `replaces_from` (a byte offset) falls inside the text it ran on.
+    /// - `EndOfTurnHint`: records the probability.
+    ///
+    /// Any other event changes nothing. The call ends with a [`tick`](Self::tick) at `at`, so a `Start` may follow a `Discard` in the result.
     pub fn observe(&mut self, at: Duration, event: &SttEvent) -> Vec<SpeculationAction> {
         let mut actions = Vec::new();
         if self.turn.started_at.is_none() {
@@ -221,6 +276,14 @@ impl Speculator {
         actions
     }
 
+    /// Checks at time `at` whether a speculation should start, without a new event, so that a silence can ripen. Returns one [`SpeculationAction::Start`] when all of these hold, and nothing otherwise:
+    ///
+    /// - speculation is active, none is in flight and none is waiting for [`start`](Self::start);
+    /// - fewer than `max_retries` have started this turn, and the turn is at most `max_speech_duration` old;
+    /// - the stable text has at least `min_stable_words` words;
+    /// - the user has paused: silence of at least `min_silence`, or an end-of-turn hint of at least `min_end_of_turn_p`.
+    ///
+    /// The same text is offered once: a second call returns nothing until the stable text changes or the speculation is started and discarded.
     pub fn tick(&mut self, at: Duration) -> Vec<SpeculationAction> {
         if !self.eligible(at) {
             return Vec::new();
@@ -230,6 +293,9 @@ impl Speculator {
         vec![SpeculationAction::Start { text }]
     }
 
+    /// Starts the speculation announced by the last `Start` action, under `spec_id`, and returns the request to send to the mid: a partial, speculative `UserText` with the stable text. `at` is when it started, for the `saved` statistic.
+    ///
+    /// Returns `Error::InvalidTransition` if no start is pending, for example if the text changed since the action was returned.
     pub fn start(&mut self, at: Duration, spec_id: SpecId) -> Result<MidInput, Error> {
         let text = self.turn.pending.take().ok_or_else(|| {
             Error::InvalidTransition(format!(
@@ -259,6 +325,11 @@ impl Speculator {
         })
     }
 
+    /// Takes one output of the mid for speculation `spec_id` and returns the TTS input it yields.
+    ///
+    /// Before promotion, text deltas are buffered and nothing is returned; `Done` marks the speculation finished and records its reported token count. Any other output makes the speculation unusable, so [`end_of_turn`](Self::end_of_turn) restarts it. Output for a speculation that is not in flight, or after it finished, is ignored and returns an empty list.
+    ///
+    /// After promotion, deltas pass straight to TTS as `Text`, and `Done` returns a `Flush` and ends the promotion. A `MidOutput::Error` returns `Error::Backend` with its message, and any non-text output returns `Error::Unsupported`; both end the promotion.
     pub fn mid_output(
         &mut self,
         spec_id: SpecId,
@@ -306,6 +377,9 @@ impl Speculator {
         Ok(Vec::new())
     }
 
+    /// Ends the turn at time `at` with the final transcript, and decides the outcome. The turn's progress is reset in every case.
+    ///
+    /// A speculation is promoted when it is usable and its text matches `final_text`: both are normalised (split on white space, sentence punctuation and quotes trimmed from each word's edges, lower-cased, joined with one space), then compared by edit distance against `max_edit_distance`. Otherwise it is discarded, its tokens counted as wasted, and the result asks for a restart that cancels it. With no speculation in flight the result is a restart with nothing to cancel.
     pub fn end_of_turn(
         &mut self,
         at: Duration,
@@ -366,6 +440,7 @@ impl Speculator {
             && paused
     }
 
+    /// Drops any speculation and the turn's progress without a final transcript. The discard is counted.
     pub(crate) fn abandon(&mut self) {
         self.discard(&mut Vec::new());
         self.turn = TurnProgress::default();
