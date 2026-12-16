@@ -107,3 +107,64 @@ fn a_tone_below_nyquist_keeps_its_level() -> Result<(), AudioError> {
     );
     Ok(())
 }
+
+const COMMON_RATES: [u32; 12] = [
+    8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
+];
+
+#[test]
+fn every_common_rate_converts_to_and_from_sixteen_and_forty_eight_khz() -> Result<(), AudioError> {
+    for rate in COMMON_RATES {
+        for hub in [16_000, 48_000] {
+            Resampler::new(rate, hub)?;
+            Resampler::new(hub, rate)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_largest_kernel_table_among_common_rates_is_accepted() -> Result<(), AudioError> {
+    Resampler::new(192_000, 11_025)?;
+    Resampler::new(32_000, 11_025)?;
+    Ok(())
+}
+
+#[test]
+fn a_kernel_table_up_to_the_cap_is_accepted() -> Result<(), AudioError> {
+    Resampler::new(4_095, 1)?;
+    Resampler::new(4_096, 1)?;
+    Ok(())
+}
+
+#[test]
+fn a_kernel_table_just_over_the_cap_is_invalid() {
+    assert!(matches!(
+        Resampler::new(4_097, 1),
+        Err(AudioError::InvalidConfig(_))
+    ));
+}
+
+#[test]
+fn a_table_of_many_phases_up_to_the_cap_is_accepted() -> Result<(), AudioError> {
+    Resampler::new(4_095, 1_024)?;
+    Ok(())
+}
+
+#[test]
+fn a_table_of_many_phases_just_over_the_cap_is_invalid() {
+    assert!(matches!(
+        Resampler::new(4_097, 1_024),
+        Err(AudioError::InvalidConfig(_))
+    ));
+}
+
+#[test]
+fn huge_downsampling_ratios_are_invalid_without_building_the_filter() {
+    for from in [1_000_000, u32::MAX] {
+        assert!(matches!(
+            Resampler::new(from, 1),
+            Err(AudioError::InvalidConfig(_))
+        ));
+    }
+}

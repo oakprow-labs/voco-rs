@@ -24,7 +24,7 @@ pub(crate) fn upmix(mono: &[f32], channels: usize, interleaved: &mut [f32]) {
 
 pub(crate) fn fixed_buffer(requested: usize, supported: Option<(u32, u32)>) -> Option<u32> {
     let (min, max) = supported?;
-    if requested == 0 {
+    if requested == 0 || min > max {
         return None;
     }
     let requested = u32::try_from(requested).unwrap_or(u32::MAX);
@@ -147,6 +147,18 @@ mod tests {
     fn fixed_buffer_leaves_the_default_when_the_range_is_unknown_or_the_request_empty() {
         assert_eq!(fixed_buffer(480, None), None);
         assert_eq!(fixed_buffer(0, Some((64, 4096))), None);
+    }
+
+    #[test]
+    fn fixed_buffer_accepts_a_range_of_one_size() {
+        assert_eq!(fixed_buffer(480, Some((64, 64))), Some(64));
+    }
+
+    #[test]
+    fn fixed_buffer_treats_an_inverted_range_as_unknown() {
+        assert_eq!(fixed_buffer(480, Some((65, 64))), None);
+        assert_eq!(fixed_buffer(480, Some((4096, 64))), None);
+        assert_eq!(fixed_buffer(480, Some((u32::MAX, 0))), None);
     }
 
     #[test]
