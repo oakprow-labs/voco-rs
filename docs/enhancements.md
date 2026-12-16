@@ -15,7 +15,7 @@ undocumented items across the three crates. Their behaviour is written down in
 the `docs/api-m*.md` notes instead, so `cargo doc` shows bare signatures. No
 `missing_docs` lint is set, so CI does not catch it.
 
-**When it matters.** For anyone reading the API on docs.rs or in an editor,
+**When it matters.** For anyone reading the API in generated documentation or in an editor,
 and before any crate is published.
 
 **Options.** Write rustdoc for the public items, starting with the traits and
@@ -236,8 +236,8 @@ note now says "up to one device buffer"); leave the name.
 more than 1024 filter phases (see [api-m3.md](api-m3.md), "Resampler").
 Four pairs of common rates are refused: 11025 to 32000 Hz (441:1280),
 11025 to 96000 Hz (147:1280), 11025 to 192000 Hz (147:2560) and 22050 to
-192000 Hz (147:1280). Every pair that involves 16 kHz, the engine's capture
-rate, is accepted.
+192000 Hz (147:1280). Among the common rates from 8 kHz to 192 kHz these are
+the only four; every pair with 16 kHz, the engine's capture rate, is accepted.
 
 **When it matters.** For a caller that resamples old 11.025 or 22.05 kHz
 material up to 32, 96 or 192 kHz, for example to play it on a device at one

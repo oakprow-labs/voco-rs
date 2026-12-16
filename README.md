@@ -98,7 +98,7 @@ flowchart LR
     m1["M1<br/>traits, fakes ✅"] --> m2["M2<br/>turns, cancel ✅"]
     m1 --> m3["M3<br/>audio engine ✅"]
     m1 --> m4["M4<br/>VAD ✅"]
-    m1 --> m4a["M4a, M4b<br/>test data ✅"]
+    m4a["M4a, M4b<br/>test data ✅"] --> m4
     m1 --> m5["M5<br/>Mid crates ✅"]
     m1 --> m3b["M3b<br/>bindings 🚧"]
     m3 --> m6["M6<br/>first backends 🔜"]
@@ -109,7 +109,7 @@ flowchart LR
     m8 --> m9["M9<br/>latency 🚧"]
 ```
 
-M1 to M5 and M8 are done (✅); M3's hardware run is deferred. The bindings
+M1, M2, M3, M4, M4a, M4b, M5 and M8 are done (✅); M3's hardware run is deferred. The bindings
 (M3b), full duplex (M7) and latency (M9) are in progress (🚧), with their first
 parts merged on the fake backends. The first STT and TTS backends (M6) are
 planned (🔜).
