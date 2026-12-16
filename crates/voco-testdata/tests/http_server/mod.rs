@@ -3,12 +3,13 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct Recorded {
     pub path: String,
     pub headers: Vec<(String, String)>,
+    pub at: Instant,
 }
 
 impl Recorded {
@@ -127,7 +128,11 @@ fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .collect();
-    Some(Recorded { path, headers })
+    Some(Recorded {
+        path,
+        headers,
+        at: Instant::now(),
+    })
 }
 
 fn write_reply(stream: &mut TcpStream, reply: Reply) -> std::io::Result<()> {
