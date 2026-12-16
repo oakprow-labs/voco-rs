@@ -195,6 +195,25 @@ fn a_wrong_content_range_is_refused() {
 }
 
 #[test]
+fn a_whole_file_one_byte_longer_than_the_prefix_is_refused() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let content_range = format!("bytes 0-{prefix}/{}", prefix + 1);
+    let body = archive[..=prefix as usize].to_vec();
+    let header = Some(content_range.clone());
+    let server = Server::start(move |_| Reply::Partial {
+        content_range: header.clone(),
+        body: body.clone(),
+    });
+    let message = fetch_error(fetch(&server, prefix));
+    assert!(
+        message.contains("Content-Range"),
+        "{content_range}: {message}"
+    );
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
 fn a_content_range_ending_at_the_largest_u64_is_refused() {
     let archive = archive();
     let prefix = cut(&archive);
@@ -326,6 +345,89 @@ fn requests_to_one_archive_host_are_at_least_five_seconds_apart() {
         started.elapsed()
     );
     assert_eq!(server.count(), 2);
+}
+
+const GAP: Duration = Duration::from_secs(5);
+
+fn first_refused_then_served(archive: Vec<u8>, prefix: u64) -> Server {
+    let replies = std::sync::Mutex::new(0u32);
+    Server::start(move |_| {
+        let mut n = replies.lock().expect("lock");
+        *n += 1;
+        if *n == 1 {
+            return Reply::Status(503);
+        }
+        let end = prefix as usize - 1;
+        Reply::Partial {
+            content_range: Some(format!("bytes 0-{end}/{}", archive.len())),
+            body: archive[..=end].to_vec(),
+        }
+    })
+}
+
+fn arrival_gaps(server: &Server) -> Vec<Duration> {
+    server
+        .requests()
+        .windows(2)
+        .map(|w| w[1].at.duration_since(w[0].at))
+        .collect()
+}
+
+#[test]
+fn an_attempt_cancelled_while_waiting_its_turn_does_not_delay_the_next_request() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = first_refused_then_served(archive, prefix);
+    let impatient = HttpFetcher::new()
+        .with_timeout(Duration::from_secs(2))
+        .with_retries(2)
+        .with_retry_delay(Duration::from_millis(10));
+    assert!(fetch_from(&server, &impatient, prefix).is_err());
+    assert_eq!(server.count(), 1);
+    assert_eq!(
+        fetch_from(&server, &HttpFetcher::new(), prefix).expect("fetch"),
+        member()
+    );
+    let gaps = arrival_gaps(&server);
+    assert_eq!(gaps.len(), 1);
+    assert!(gaps[0] >= GAP, "{gaps:?}");
+    assert!(gaps[0] < GAP + Duration::from_secs(1), "{gaps:?}");
+}
+
+#[test]
+fn concurrent_fetches_from_one_archive_host_arrive_at_least_five_seconds_apart() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = Server::serving_ranges(archive);
+    let barrier = std::sync::Barrier::new(3);
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                barrier.wait();
+                assert_eq!(fetch(&server, prefix).expect("fetch"), member());
+            });
+        }
+    });
+    let gaps = arrival_gaps(&server);
+    assert_eq!(gaps.len(), 2);
+    assert!(gaps.iter().all(|gap| *gap >= GAP), "{gaps:?}");
+}
+
+#[test]
+fn a_retry_arrives_at_least_five_seconds_after_the_refused_request() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = first_refused_then_served(archive, prefix);
+    let fetcher = HttpFetcher::new()
+        .with_retries(1)
+        .with_retry_delay(Duration::from_millis(10));
+    assert_eq!(
+        fetch_from(&server, &fetcher, prefix).expect("fetch"),
+        member()
+    );
+    let gaps = arrival_gaps(&server);
+    assert_eq!(gaps.len(), 1);
+    assert!(gaps[0] >= GAP, "{gaps:?}");
 }
 
 #[test]
