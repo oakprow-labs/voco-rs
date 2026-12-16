@@ -114,7 +114,7 @@ pub struct Transcript {
 
 impl Transcript {
     /// Builds a transcript of `text` for turn `turn_id`; `is_final` says
-    /// whether the text will be revised.
+    /// whether the text is final (will not be revised).
     pub fn new(text: impl Into<String>, is_final: bool, turn_id: u64) -> Self {
         Self {
             text: text.into(),
