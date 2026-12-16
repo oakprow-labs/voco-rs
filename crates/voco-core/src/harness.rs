@@ -6,20 +6,29 @@ use crate::types::{
     TtsInput, TtsOutput, TurnId,
 };
 
+/// A stage of the pipeline that ran during a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Stage {
+    /// Speech to text.
     Stt,
+    /// The mid stage, which decides what the agent says.
     Mid,
+    /// Text to speech.
     Tts,
 }
 
+/// What a conversation produced, returned by [`run_conversation`].
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ConversationReport {
+    /// The stages that ran, in order.
     pub stages: Vec<Stage>,
+    /// The final transcripts of what the user said.
     pub user_text: Vec<String>,
+    /// The text the agent answered with.
     pub agent_text: String,
+    /// The audio the conversation produced: the spoken answer, or the mid stage's audio output.
     pub audio: Vec<AudioFrame>,
 }
 
@@ -37,6 +46,13 @@ async fn collect<T: Send + 'static>(
     events.collect::<Vec<_>>().await.into_iter().collect()
 }
 
+/// Runs `input` through one whole conversation turn and reports the result.
+///
+/// A text mid runs speech to text, then the mid stage, then text to speech. An audio mid receives the input audio directly and the other stages are skipped.
+///
+/// # Errors
+///
+/// Returns [`Error::Unsupported`] unless `mid` is text in and text out, or audio in and audio out, [`Error::Backend`] if the mid stage reports an error, and any error a stage returns.
 pub async fn run_conversation(
     stt: &dyn Stt,
     mid: &dyn Mid,
