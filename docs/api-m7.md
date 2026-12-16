@@ -46,11 +46,11 @@ Tests: `crates/voco-core/tests/played_rate.rs` (equal rates, 48 kHz to 24 kHz, 4
 
 ## Not in part 1
 
-The real AEC backend and its dependency; aligning the tap and the capture (delay estimation, backend-dependent, spec question 22); wiring `Conversation` to the engine (the host passes the turn id it read the position for); the timeout resume of section 3.6 step 5. Reframing into fixed frames is done: see the follow-up below.
+The real AEC backend and its dependency; aligning the tap and the capture (delay estimation: open and backend-dependent, with no numbered spec question; see spec section 3.3); wiring `Conversation` to the engine (the host passes the turn id it read the position for). The timeout resume of section 3.6 step 5 is done in M8: see [api-m8.md](api-m8.md) (the Confirmation and Timeout start rows). Reframing into fixed frames is done: see the follow-up below.
 
 ## Follow-up: reframing into the backend's fixed frames
 
-`AudioEngine::read_capture` and `read_far_end` hand out as many samples as are queued, while `Aec::push_far_end` and `Aec::process` take exactly `frame_len()` samples. `Reframer` in `voco-aec` sits between them, one per stream. It is backend-neutral and does no alignment: the far end and the capture each go through their own `Reframer`, and lining them up in time stays with the backend (spec question 22).
+`AudioEngine::read_capture` and `read_far_end` hand out as many samples as are queued, while `Aec::push_far_end` and `Aec::process` take exactly `frame_len()` samples. `Reframer` in `voco-aec` sits between them, one per stream. It is backend-neutral and does no alignment: the far end and the capture each go through their own `Reframer`, and lining them up in time stays with the backend (open and backend-dependent, with no numbered spec question).
 
 | Item | Choice | Rejected alternative, and why |
 |---|---|---|
