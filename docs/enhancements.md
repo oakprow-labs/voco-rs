@@ -25,24 +25,6 @@ table); keep the API notes as the only reference.
 
 **Source.** 0.1.0 freeze stress test (docs against code shard).
 
-### `voco_core::Error` has no `Display` or `std::error::Error`
-
-**Limit.** `voco_core::Error`, the error type of the core traits, derives
-only `Clone`, `Debug`, `PartialEq` and `Eq`. It cannot be printed with `{}`
-or boxed as `Box<dyn std::error::Error>`, so `?` into such a box does not
-compile.
-
-**When it matters.** For any caller that reports or propagates core errors
-with standard error handling.
-
-**Options.** Implement `Display` and `std::error::Error` by hand
-(recommended; additive, the enum is `#[non_exhaustive]`, no new
-dependency); derive them with a crate such as `thiserror`, which adds a
-dependency.
-
-**Source.** 0.1.0 freeze stress test (core shard);
-`crates/voco-core/src/types.rs`.
-
 ## Turn handling
 
 ### Gain ducking instead of pausing
