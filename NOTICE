@@ -3,3 +3,12 @@ Copyright 2026 Gourav Pullela
 
 This product is licensed under the Apache License, Version 2.0.
 See the LICENSE file for the full license text.
+
+Third-party material
+
+AMI Meeting Corpus
+  Copyright 2006 the AMI Consortium, administered by the University of Edinburgh.
+  Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+  Source: https://groups.inf.ed.ac.uk/ami/corpus/ (licence page: https://groups.inf.ed.ac.uk/ami/corpus/license.shtml)
+  Changes: crates/voco-testdata/data/manifest.toml holds speech and overlap time ranges derived from the AMI manual annotations 1.6.2 (clips IS1009a and TS3012a) by crates/voco-testdata/tools/ami_labels.py. The audio is not included in this repository; it is downloaded from the AMI mirror at test time.
+  The AMI material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
