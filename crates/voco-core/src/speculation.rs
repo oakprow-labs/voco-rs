@@ -5,13 +5,13 @@ use crate::types::{
     Capabilities, Error, MidInput, MidOutput, SpecId, SttEvent, TextKind, TtsInput,
 };
 
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 /// Settings for speculative generation: starting the mid (LLM) on a stable partial transcript before the user has finished, then promoting the result if the final transcript matches.
 ///
 /// Speculation runs only when `enabled` is true and the mid reports `can_speculate`. A turn may run several speculations: each time the stable text changes, the running one is discarded and a new one may start, up to `max_retries` per turn. Durations are measured on the caller's clock, the same one it passes as `at` to [`Speculator::observe`].
 ///
 /// [`Default`] gives speculation off with the thresholds of spec section 3.4. Each field has a setter of the same name that takes and returns `self`, so a config is built by chaining.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SpeculationConfig {
     /// Master switch. Default `false`. Even when `true`, nothing starts unless the mid supports speculation (see [`Speculator::is_active`]).
     pub enabled: bool,
@@ -81,9 +81,9 @@ impl SpeculationConfig {
     }
 }
 
+/// Counters for the speculations of a [`Speculator`], summed over all turns it has seen. Read them with [`Speculator::stats`]; the cost of speculation is `wasted_tokens`, its benefit is `saved`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-/// Counters for the speculations of a [`Speculator`], summed over all turns it has seen. Read them with [`Speculator::stats`]; the cost of speculation is `wasted_tokens`, its benefit is `saved`.
 pub struct SpeculationStats {
     /// Speculations started.
     pub started: u64,
@@ -110,9 +110,9 @@ impl SpeculationStats {
     }
 }
 
+/// A step that a [`Speculator`] asks its caller to take. Returned by [`Speculator::observe`] and [`Speculator::tick`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-/// A step that a [`Speculator`] asks its caller to take. Returned by [`Speculator::observe`] and [`Speculator::tick`].
 pub enum SpeculationAction {
     /// Start a speculation on `text`, the stable part of the transcript. The caller picks a fresh [`SpecId`] and calls [`Speculator::start`] with it, which returns the request for the mid.
     Start { text: String },
@@ -120,9 +120,9 @@ pub enum SpeculationAction {
     Discard(SpecId),
 }
 
+/// How a turn's speculation ended, returned by [`Speculator::end_of_turn`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
-/// How a turn's speculation ended, returned by [`Speculator::end_of_turn`].
 pub enum SpeculationOutcome {
     /// The final transcript matched the speculation, which is now the turn's answer.
     Promote {
@@ -168,10 +168,10 @@ struct TurnProgress {
     pending: Option<String>,
 }
 
-#[derive(Debug)]
 /// Decides when to speculate and whether to promote, for one conversation.
 ///
 /// It does no I/O and has no clock: the caller passes timestamps and events in and acts on what comes back. The sequence for a turn is: feed STT events to [`observe`](Self::observe) (and call [`tick`](Self::tick) as time passes), answer a [`SpeculationAction::Start`] with [`start`](Self::start), route the mid's output to [`mid_output`](Self::mid_output), and finish with [`end_of_turn`](Self::end_of_turn). At most one speculation is in flight at a time, and a new one starts only after the previous one was discarded (last wins). [`Conversation`](crate::Conversation) wraps this sequence together with the turn state machine.
+#[derive(Debug)]
 pub struct Speculator {
     config: SpeculationConfig,
     can_speculate: bool,

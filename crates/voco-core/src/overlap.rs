@@ -3,9 +3,9 @@ const DEFAULT_BACKCHANNELS: [&str; 15] = [
     "right", "sure", "aha",
 ];
 
+/// What a sound made while the agent was speaking turned out to be. The classifier returns one of these once it can tell; see [`OverlapClassifier::classify`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-/// What a sound made while the agent was speaking turned out to be. The classifier returns one of these once it can tell; see [`OverlapClassifier::classify`].
 pub enum OverlapClass {
     /// Not speech the agent should yield to: a cough, a click, or a sound with no words. Playback resumes.
     Noise,
@@ -15,9 +15,9 @@ pub enum OverlapClass {
     Interruption,
 }
 
+/// One observation of the user's sound while the agent's playback is paused, passed to [`Conversation::overlap`](crate::Conversation::overlap) together with its time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-/// One observation of the user's sound while the agent's playback is paused, passed to [`Conversation::overlap`](crate::Conversation::overlap) together with its time.
 pub enum OverlapInput {
     /// The voice activity detector heard speech start.
     SpeechStarted,
@@ -29,9 +29,9 @@ pub enum OverlapInput {
     Tick,
 }
 
+/// How many overlaps of each class a [`Conversation`](crate::Conversation) has decided. Read with [`Conversation::overlap_counts`](crate::Conversation::overlap_counts).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-/// How many overlaps of each class a [`Conversation`](crate::Conversation) has decided. Read with [`Conversation::overlap_counts`](crate::Conversation::overlap_counts).
 pub struct OverlapCounts {
     /// Overlaps classed as [`OverlapClass::Noise`].
     pub noise: u64,
@@ -41,10 +41,10 @@ pub struct OverlapCounts {
     pub interruption: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 /// Thresholds for the overlap classifier. All times are in milliseconds as `u64`, unlike [`SpeculationConfig`](crate::SpeculationConfig), which uses `Duration`.
 ///
 /// The defaults are 3 words, 500 ms of speech, a 2000 ms resume timeout and a list of 15 common acknowledgements. Build one by chaining the `with_*` methods on [`Default`]; read values back with the getters of the same name without the prefix.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlapConfig {
     min_words: usize,
     min_speech_ms: u64,
@@ -116,8 +116,8 @@ impl OverlapConfig {
     }
 }
 
-#[derive(Clone, Debug)]
 /// Rules that classify an overlap as noise, a backchannel or an interruption. It holds only a configuration and keeps no state: the caller supplies the measurements to [`classify`](Self::classify) (a [`Conversation`](crate::Conversation) does this from its [`OverlapInput`]s). The default uses [`OverlapConfig::default`].
+#[derive(Clone, Debug)]
 pub struct OverlapClassifier {
     config: OverlapConfig,
     backchannel_keys: Vec<String>,

@@ -13,9 +13,9 @@ use crate::types::{
     TextKind, TtsInput, TtsOutput, TurnId,
 };
 
+/// What the caller must do after a [`Conversation`] call. Every field is empty or `None` when there is nothing to do, and a step is the sum of everything the call decided, so check all of them. It is the only output of the conversation: the caller carries out the actions, sends the inputs and plays the audio.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
-/// What the caller must do after a [`Conversation`] call. Every field is empty or `None` when there is nothing to do, and a step is the sum of everything the call decided, so check all of them. It is the only output of the conversation: the caller carries out the actions, sends the inputs and plays the audio.
 pub struct ConversationStep {
     /// Actions from the turn state machine to carry out in order: start a turn, start or cancel a speculation, pause, resume or flush playback.
     pub actions: Vec<TurnAction>,
@@ -31,10 +31,10 @@ pub struct ConversationStep {
     pub tts_input: Vec<TtsInput>,
 }
 
-#[derive(Debug, Default)]
 /// The state of one conversation between a user and an agent, and the single entry point for running it: turn taking ([`TurnManager`]), which agent audio may play, what the user heard, the history, overlap handling and optional speculation.
 ///
 /// The caller feeds in events (speech-to-text events, mid and TTS output, playback position) and gets a [`ConversationStep`] back saying what to do. It does no I/O and has no clock: times are passed in, as a `Duration` for speculation methods and as milliseconds since the pause for [`overlap`](Self::overlap). Methods that do not fit the current state return `Error::InvalidTransition`, except where noted that they ignore the call. `Conversation::default()` equals [`new`](Self::new).
+#[derive(Debug, Default)]
 pub struct Conversation {
     manager: TurnManager,
     tts_gate: TurnGate,
