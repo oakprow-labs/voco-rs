@@ -28,7 +28,7 @@ Status: M3, implemented. Spec sections 3.1, 3.2, 6.1 and 7 give the data flow (d
 
 ## Feature and dependencies
 
-- Features: `cpal` (off by default) will hold the real backend, `CpalDevice`. It is not declared in this commit: the tests do not need it, and declaring an optional dependency adds `cpal` and its ALSA crates to `Cargo.lock`. The implementer adds the feature with the backend.
+- Features: `cpal` (off by default) holds the real backend, `CpalDevice`. `crates/voco-audio/Cargo.toml` declares it as `cpal = ["dep:cpal"]` with `cpal` 0.18.2 as an optional dependency; it was added with the backend in #13. The fake-device tests do not need it.
 - `CpalDevice` (feature `cpal`, `crates/voco-audio/src/cpal_device.rs`): `CpalDevice::new() -> Result<Self, AudioError>` opens the default output and input devices, `with_buffer_frames(usize)`, `stream_errors() -> u64`, and the `AudioDevice` trait. See "Real-device backend" below.
 - On the authoring box `pkg-config --exists alsa` fails and `/usr/include/alsa` is absent (only the runtime `libasound.so.2` is installed), so `alsa-sys` cannot build and `cpal` stays off here. CI needs the ALSA development package (`libasound2-dev` on Debian and Ubuntu) to build with the feature.
 - Implemented with no new dependencies; this departs from spec 3.2 and 6.1, which name `rubato` and `ringbuf`:
@@ -36,7 +36,7 @@ Status: M3, implemented. Spec sections 3.1, 3.2, 6.1 and 7 give the data flow (d
     Revisit: if the filter's quality or its 1024-phase limit falls short on real rates, or `rubato` turns out to meet the length rule with a thin wrapper; swap the backend inside `Resampler` (`resample.rs`), and the public API and tests stay as they are. Cheap to reverse.
   - Playback buffer and capture queue: a `Mutex` around a ring, held only for a copy. Rejected for now: lock-free `ringbuf`. The implementer's own reading, from memory and not checked against its docs: its split producer and consumer halves do not fit one cloneable handle whose `flush` empties the buffer from the producer side. Risk: a `Mutex` in the real-time callback can block if the other side is preempted while holding it. Revisit with the `cpal` backend: replace the lock with an SPSC ring plus atomics inside `PlaybackBuffer` and the engine; the public API does not change.
   - `[profile.dev.package.voco-audio] opt-level = 3` in the root `Cargo.toml`, so the 10-minute virtual loopback test takes about 2 s in debug instead of about 51 s.
-- Candidates checked on crates.io, 2026-12-15, for later: `rubato` 5.1.1, MIT OR Apache-2.0, https://crates.io/crates/rubato (rust-version 1.87); `ringbuf` 0.6.0, MIT OR Apache-2.0, https://crates.io/crates/ringbuf; `cpal` 0.18.2, Apache-2.0, https://crates.io/crates/cpal (rust-version 1.85, behind the feature). None is added in M3.
+- Candidates checked on crates.io, 2026-12-15, for later: `rubato` 5.1.1, MIT OR Apache-2.0, https://crates.io/crates/rubato (rust-version 1.87); `ringbuf` 0.6.0, MIT OR Apache-2.0, https://crates.io/crates/ringbuf; `cpal` 0.18.2, Apache-2.0, https://crates.io/crates/cpal (rust-version 1.85, behind the feature). `rubato` and `ringbuf` are not added; `cpal` was added with the backend in #13, behind the feature.
 
 ## Real-device backend
 
