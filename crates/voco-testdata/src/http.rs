@@ -14,6 +14,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::{ClientConfig, RootCertStore};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use tokio::time::{Instant, timeout};
 
 use crate::{Clip, Dataset, Error, Fetcher, tar_gz};
@@ -31,7 +32,7 @@ const TRANSIENT: [u16; 5] = [429, 500, 502, 503, 504];
 const HONOURS_RETRY_AFTER: [u16; 2] = [429, 503];
 const ARCHIVE_REQUEST_GAP: Duration = Duration::from_secs(5);
 
-static LAST_ARCHIVE_REQUEST: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
+static ARCHIVE_HOSTS: Pacer = Pacer::new(ARCHIVE_REQUEST_GAP);
 
 type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
@@ -174,13 +175,15 @@ impl HttpFetcher {
         let client = client()?;
         let mut current = parse(url)?;
         for hop in 0..=self.max_redirects {
-            if prefix.is_some() {
-                pace(&current).await;
-            }
+            let turn = match prefix {
+                Some(_) => Some(ARCHIVE_HOSTS.turn(&host_key(&current)).await),
+                None => None,
+            };
             let response = client
                 .request(self.request(&current, token_origin.as_ref(), prefix)?)
                 .await
                 .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
+            drop(turn);
             let status = response.status().as_u16();
             if REDIRECTS.contains(&status) {
                 if hop == self.max_redirects {
@@ -372,29 +375,54 @@ impl Fetcher for HttpFetcher {
     }
 }
 
-async fn pace(uri: &Uri) {
-    let host = uri
-        .authority()
+fn host_key(uri: &Uri) -> String {
+    uri.authority()
         .map(|a| a.as_str().to_ascii_lowercase())
-        .unwrap_or_default();
-    let wait = {
-        let mut last = LAST_ARCHIVE_REQUEST
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let now = std::time::Instant::now();
-        let at = match last.iter_mut().find(|(h, _)| *h == host) {
-            Some((_, previous)) => {
-                *previous = (*previous + ARCHIVE_REQUEST_GAP).max(now);
-                *previous
-            }
-            None => {
-                last.push((host, now));
-                now
-            }
-        };
-        at - now
-    };
-    tokio::time::sleep(wait).await;
+        .unwrap_or_default()
+}
+
+type Gate = Arc<AsyncMutex<Option<Instant>>>;
+
+struct Pacer {
+    gap: Duration,
+    hosts: Mutex<Vec<(String, Gate)>>,
+}
+
+struct Turn {
+    last_sent: OwnedMutexGuard<Option<Instant>>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *self.last_sent = Some(Instant::now());
+    }
+}
+
+impl Pacer {
+    const fn new(gap: Duration) -> Self {
+        Self {
+            gap,
+            hosts: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn gate(&self, host: &str) -> Gate {
+        let mut hosts = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, gate)) = hosts.iter().find(|(h, _)| h == host) {
+            return Arc::clone(gate);
+        }
+        let gate = Gate::default();
+        hosts.push((host.to_string(), Arc::clone(&gate)));
+        gate
+    }
+
+    async fn turn(&self, host: &str) -> Turn {
+        let last_sent = self.gate(host).lock_owned().await;
+        if let Some(last) = *last_sent {
+            tokio::time::sleep_until(last + self.gap).await;
+        }
+        Turn { last_sent }
+    }
 }
 
 fn partial_length(response: &hyper::Response<hyper::body::Incoming>, prefix: u64) -> Option<u64> {
@@ -710,5 +738,84 @@ mod tests {
             HttpFetcher::default().max_retry_after,
             Duration::from_secs(30)
         );
+    }
+
+    const GAP: Duration = Duration::from_secs(5);
+
+    fn paused<T>(test: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime")
+            .block_on(test)
+    }
+
+    #[test]
+    fn the_first_request_to_a_host_goes_at_once() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let started = Instant::now();
+            drop(pacer.turn("h").await);
+            assert_eq!(started.elapsed(), Duration::ZERO);
+        });
+    }
+
+    #[test]
+    fn the_next_request_goes_exactly_one_gap_after_the_last_was_sent() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let turn = pacer.turn("h").await;
+            tokio::time::sleep(2 * SECOND).await;
+            drop(turn);
+            let sent = Instant::now();
+            assert!(
+                timeout(GAP - MS, pacer.turn("h")).await.is_err(),
+                "went before the gap"
+            );
+            drop(pacer.turn("h").await);
+            assert_eq!(sent.elapsed(), GAP);
+        });
+    }
+
+    #[test]
+    fn a_request_waits_while_the_one_before_is_still_being_sent() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let started = Instant::now();
+            let first = pacer.turn("h").await;
+            tokio::spawn(async move {
+                tokio::time::sleep(10 * SECOND).await;
+                drop(first);
+            });
+            let second = pacer.turn("h").await;
+            drop(second);
+            assert_eq!(started.elapsed(), 10 * SECOND + GAP);
+        });
+    }
+
+    #[test]
+    fn a_wait_cancelled_before_sending_keeps_no_slot() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn("h").await);
+            let sent = Instant::now();
+            for _ in 0..3 {
+                assert!(timeout(SECOND, pacer.turn("h")).await.is_err());
+            }
+            drop(pacer.turn("h").await);
+            assert_eq!(sent.elapsed(), GAP);
+        });
+    }
+
+    #[test]
+    fn hosts_are_paced_apart_from_each_other() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn("a").await);
+            let started = Instant::now();
+            drop(pacer.turn("b").await);
+            assert_eq!(started.elapsed(), Duration::ZERO);
+        });
     }
 }
