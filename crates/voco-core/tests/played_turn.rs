@@ -132,3 +132,12 @@ fn a_resume_after_an_overlap_pause_keeps_the_turn_id_valid() {
     conversation.played_up_to(TurnId(0), PlayedUpTo(200));
     assert_eq!(conversation.heard_text(), "hello world");
 }
+
+#[test]
+fn a_stale_report_during_the_new_turns_pause_is_ignored() {
+    let mut conversation = second_turn_after_interruption().unwrap();
+    conversation.handle(TurnSignal::SpeechStarted).unwrap();
+    assert_eq!(conversation.state(), TurnState::AgentPaused);
+    conversation.played_up_to(TurnId(0), PlayedUpTo(1_000));
+    assert_eq!(conversation.heard_text(), "");
+}
