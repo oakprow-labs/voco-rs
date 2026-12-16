@@ -118,6 +118,7 @@ jobs:
           # its W: and E: lines count as a failed attempt too (on the last
           # attempt only E: does; what matters then is that the install works).
           set -o pipefail
+          { sudo grep -rlsZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
           log=$RUNNER_TEMP/apt-update.log
           for attempt in 1 2 3; do
             if sudo apt-get update 2>&1 | tee "$log"; then
@@ -182,6 +183,7 @@ jobs:
           # its W: and E: lines count as a failed attempt too (on the last
           # attempt only E: does; what matters then is that the install works).
           set -o pipefail
+          { sudo grep -rlsZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
           log=$RUNNER_TEMP/apt-update.log
           for attempt in 1 2 3; do
             if sudo apt-get update 2>&1 | tee "$log"; then
