@@ -6,7 +6,7 @@ name = "AMI Meeting Corpus"
 license = "CC-BY-4.0"
 license_url = "https://groups.inf.ed.ac.uk/ami/corpus/license.shtml"
 source_url = "https://groups.inf.ed.ac.uk/ami/download/"
-attribution = "AMI Meeting Corpus, copyright 2006 the AMI Consortium, administered by the University of Edinburgh, CC BY 4.0 (https://groups.inf.ed.ac.uk/ami/corpus/license.shtml). Speech and overlap segments derived by crates/voco-testdata/tools/ami_labels.py from the AMI manual annotations 1.6.2 (CC BY 4.0)."
+attribution = "AMI Meeting Corpus, copyright 2006 the AMI Consortium, administered by the University of Edinburgh, CC BY 4.0 (https://groups.inf.ed.ac.uk/ami/corpus/license.shtml). Speech and overlap segments derived by crates/voco-testdata/tools/ami_labels.py from the AMI manual annotations 1.6.2 (CC BY 4.0). Provided as is, without warranties; see CC BY 4.0 section 5. Changes: segment ranges only; audio unmodified and not redistributed."
 
 [[dataset.clip]]
 id = "ami-is1009a-mix-headset"
