@@ -1,29 +1,105 @@
+/// The longest line accepted, in bytes before its `\n`, counting any `\r`.
+pub(crate) const LINE_LIMIT: usize = 1 << 20;
+/// The longest event accepted: its `data` values joined with `\n`, in bytes.
+pub(crate) const EVENT_LIMIT: usize = 1 << 20;
+
 #[derive(Default)]
 pub(crate) struct SseParser {
     buf: Vec<u8>,
+    scanned: usize,
     data: Vec<String>,
+    data_len: usize,
+    failed: bool,
+    #[cfg(test)]
+    work: usize,
 }
 
 impl SseParser {
-    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.buf.extend_from_slice(bytes);
+    /// Returns the events completed by `bytes`, in order. A line or an event
+    /// over its limit ends the list with an error, and every later push
+    /// returns nothing.
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<Result<String, String>> {
         let mut events = Vec::new();
-        while let Some(end) = self.buf.iter().position(|&b| b == b'\n') {
-            let raw: Vec<u8> = self.buf.drain(..=end).collect();
-            let line = String::from_utf8_lossy(&raw[..end]);
-            let line = line.strip_suffix('\r').unwrap_or(&line);
-            if line.is_empty() {
-                if !self.data.is_empty() {
-                    events.push(self.data.join("\n"));
-                    self.data.clear();
-                }
-            } else if let Some(value) = line.strip_prefix("data:") {
-                self.data
-                    .push(value.strip_prefix(' ').unwrap_or(value).to_owned());
+        if self.failed {
+            return events;
+        }
+        self.buf.extend_from_slice(bytes);
+        let mut start = 0;
+        while let Some(found) = self.buf[self.scanned..].iter().position(|&b| b == b'\n') {
+            let end = self.scanned + found;
+            #[cfg(test)]
+            {
+                self.work += found + 1;
             }
+            self.scanned = end + 1;
+            let line = start..end;
+            start = end + 1;
+            if let Err(message) = self.line(line, &mut events) {
+                return self.fail(events, message);
+            }
+        }
+        #[cfg(test)]
+        {
+            self.work += self.buf.len() - self.scanned;
+        }
+        self.scanned = self.buf.len();
+        if start > 0 {
+            #[cfg(test)]
+            {
+                self.work += self.buf.len() - start;
+            }
+            self.buf.drain(..start);
+            self.scanned -= start;
+        }
+        if self.buf.len() > LINE_LIMIT {
+            return self.fail(events, line_too_long());
         }
         events
     }
+
+    fn line(
+        &mut self,
+        range: std::ops::Range<usize>,
+        events: &mut Vec<Result<String, String>>,
+    ) -> Result<(), String> {
+        if range.len() > LINE_LIMIT {
+            return Err(line_too_long());
+        }
+        let line = String::from_utf8_lossy(&self.buf[range]);
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        if line.is_empty() {
+            if !self.data.is_empty() {
+                events.push(Ok(self.data.join("\n")));
+                self.data.clear();
+                self.data_len = 0;
+            }
+        } else if let Some(value) = line.strip_prefix("data:") {
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            let joiner = usize::from(!self.data.is_empty());
+            self.data_len += joiner + value.len();
+            if self.data_len > EVENT_LIMIT {
+                return Err(format!("SSE event over {EVENT_LIMIT} bytes"));
+            }
+            self.data.push(value.to_owned());
+        }
+        Ok(())
+    }
+
+    fn fail(
+        &mut self,
+        mut events: Vec<Result<String, String>>,
+        message: String,
+    ) -> Vec<Result<String, String>> {
+        self.failed = true;
+        self.buf = Vec::new();
+        self.data = Vec::new();
+        events.push(Err(message));
+        events
+    }
+}
+
+fn line_too_long() -> String {
+    format!("SSE line over {LINE_LIMIT} bytes")
 }
 
 #[cfg(test)]
@@ -142,7 +218,10 @@ mod tests {
         let out = SseParser::default().push(&stream);
         assert_eq!(out.len(), 3, "{out:?}");
         assert_eq!(out[..2], [Ok("one".to_owned()), Ok("two".to_owned())]);
-        assert!(matches!(&out[2], Err(m) if m.contains("SSE line")), "{out:?}");
+        assert!(
+            matches!(&out[2], Err(m) if m.contains("SSE line")),
+            "{out:?}"
+        );
     }
 
     fn event_of(len: usize) -> (Vec<u8>, String) {
