@@ -226,8 +226,7 @@ lines with a `Mutex` per path); a lock file next to the clip, which also
 covers several processes but needs cleanup after a crash; keep both
 downloads (current).
 
-**Source.** The 0.1.0 freeze stress test (store shard), fix PR on
-`work/freeze-fix-testdata`.
+**Source.** The 0.1.0 freeze stress test (store shard), PR #56.
 
 ### A host that never answers holds up its queue
 
@@ -246,8 +245,7 @@ from a host that hangs before its headers.
 response headers"); start the attempt timeout only once the turn is held;
 keep it (current).
 
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), fix PR on
-`work/freeze-fix-testdata`.
+**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
 
 ### The archive pacing key is the URL authority as written
 
@@ -266,8 +264,7 @@ default port filled in and userinfo dropped (recommended, a few lines in
 different ports of one machine together; keep the authority string
 (current).
 
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), fix PR on
-`work/freeze-fix-testdata`.
+**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
 
 ## Latency benchmark: text Mids only
 
