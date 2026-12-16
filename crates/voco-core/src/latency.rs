@@ -194,6 +194,12 @@ impl TurnTrace {
     }
 
     fn set_once(&mut self, mark: Mark, at: Duration) {
+        let resumed = mark == Mark::SpeechEnd
+            && self.mark(Mark::EndpointDecision).is_none()
+            && self.mark(Mark::SpeechEnd).is_some_and(|first| first != at);
+        if resumed {
+            self.marks = [None; MARK_COUNT];
+        }
         self.marks[mark.index()].get_or_insert(at);
     }
 }
