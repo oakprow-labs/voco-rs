@@ -2,11 +2,19 @@ use crate::{Vad, VadError};
 
 const SAMPLE_RATE: u32 = 16_000;
 
+/// A [`Vad`] backed by the pure-Rust `earshot` detector.
+///
+/// It works on 16 kHz mono audio, in frames of `earshot::FRAME_SIZE` samples.
 pub struct EarshotVad {
     detector: Box<earshot::Detector>,
 }
 
 impl EarshotVad {
+    /// Creates a detector for the given sample rate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VadError::UnsupportedSampleRate`] for any rate other than 16 000 Hz.
     pub fn new(sample_rate: u32) -> Result<Self, VadError> {
         if sample_rate != SAMPLE_RATE {
             return Err(VadError::UnsupportedSampleRate(sample_rate));
