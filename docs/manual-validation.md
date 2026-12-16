@@ -6,6 +6,10 @@ validation day. GP deferred M3's hardware check to such a day on 2026-12-15:
 stuff, plan for a set day to validate stuff, maybe hold feature from dev or
 main". The proposed day is **2026-12-22**; GP sets the final date.
 
+The hardware loopback test itself is still tentative: on 2026-12-15 GP noted
+on #25 that the real test and this plan are still to be decided, so the date
+and the steps below may change. 0.1.0 ships with the hardware check deferred.
+
 Until the day, the automated fake-device tests stand in for the hardware
 check, and the `cpal` feature stays off by default and marked experimental
 ([known-limits.md](known-limits.md)).

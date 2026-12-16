@@ -16,7 +16,8 @@
 > [!WARNING]
 > voco-rs is a pre-alpha project and a work in progress. Its API changes
 > without notice, nothing is published, and it is not ready for use. There is
-> no audio, no real speech or language model backend and no command-line tool yet.
+> no speech-to-text or text-to-speech backend and no command-line tool yet, and
+> the real audio device backend has not been validated on hardware.
 
 voco-rs is meant to let a program listen, think and speak at once: the user can
 interrupt the agent, and the agent hears and answers while it is still talking.
@@ -28,9 +29,18 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 - **Turn handling.** An event bus numbers events with a turn id and a sequence
   number, a turn manager runs the turn state machine, and cancelling a turn
   stops its late events.
+- **Audio engine.** A playback buffer whose counter tracks the frames handed
+  to the speaker, resampling to 16 kHz, a fake device on a virtual clock, and
+  an experimental `cpal` backend behind an off-by-default feature. The
+  10-minute loopback check passes on the fake device; the hardware run is
+  deferred to a [validation day](docs/manual-validation.md).
 - **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
   The current `earshot` backend's training data is undocumented; 0.1.0 uses it
   until our own VAD replaces it.
+- **Test data.** A manifest of pinned real clips (LibriSpeech, LibriTTS,
+  LJ Speech, MUSAN and AMI) with SHA-256 checksums, fetched at test time by our
+  own download client and cached outside the repository. Only small generated
+  clips are committed; AMI clips are used in tests only. Credits are in [NOTICE](NOTICE).
 - **Tested with fakes.** Scripted STT and TTS and echo middles run whole
   conversations in the tests, with no network or audio device.
 - **Few dependencies.** Licences are limited to MIT, Apache-2.0, BSD, ISC, Zlib
@@ -43,11 +53,17 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 | ✅ | Licence, `deny.toml` allow-list, CI | M0 |
 | ✅ | Workspace, `Stt`/`Mid`/`Tts` traits, `Capabilities`, fake backends | M1 |
 | ✅ | Event bus, turn manager, cancellation | M2 |
-| 🚧 | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz and fake device merged, and the `cpal` device backend behind the off-by-default `cpal` feature. The backend is experimental, not yet validated on hardware: that check waits for a [validation day](docs/manual-validation.md) | M3 |
-| 🚧 | VAD and silence endpointing. The `Vad` trait and the endpointer are merged; the `earshot` backend's training data is undocumented. 0.1.0 uses it until our own VAD replaces it | M4 |
-| ✅ | Anthropic and OpenAI-compatible streaming middle crates, merged in #9 | M5 |
-| 🔜 | Bindings (C, Python, Node, WASM), test data, agent integrations, first STT and TTS backends | M3b, M4a, M5a, M6 |
-| 💤 | Full-duplex barge-in, overlap handling, turn-end prediction, speculative generation, latency tracer, adapters, WebSocket, fallback STT | M6a to M11 |
+| ✅ | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz, fake device, and the experimental `cpal` backend behind the off-by-default `cpal` feature. The loopback check passes on the fake device; the hardware run waits for a [validation day](docs/manual-validation.md) | M3 |
+| ✅ | VAD and silence endpointing on the `earshot` backend, whose training data is undocumented; 0.1.0 uses it until our own VAD replaces it | M4 |
+| ✅ | Test data: manifest, checksums, cache and our own download client; pinned real clips for the nightly real-data job | M4a, M4b |
+| ✅ | Anthropic and OpenAI-compatible streaming middle crates | M5 |
+| ✅ | Overlap handling: pause on speech over the agent, then resume or interrupt | M8 |
+| 🚧 | Bindings: the versioned JSON wire format and a C ABI merged; Python, Node, WASM, Swift and Kotlin to come | M3b |
+| 🚧 | Agent integrations: an MCP server and AG-UI event mapping merged | M5a |
+| 🚧 | Full duplex: barge-in, history truncation and the far-end tap merged on the fake backends; no echo canceller backend yet | M7 |
+| 🚧 | Turn-end prediction (hold logic merged), speculative generation, latency tracer and benchmark, out-of-process adapter over stdio | M8a, M8b, M9, M9a |
+| 🔜 | First STT and TTS backends, demo app | M6, M6a |
+| 💤 | WebSocket client transport, fallback STT | M10, M11 |
 
 [docs/STATUS.md](docs/STATUS.md) has the details as of this branch. Work in
 progress lands on `gpullela/dev` first; its
@@ -62,7 +78,15 @@ the next release.
 |---|---|
 | [`voco-core`](crates/voco-core) | The traits, `Capabilities`, events, the event bus, the turn manager, and the scripted fakes and conversation harness used in tests |
 | [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
-| [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad` and the silence `Endpointer` |
+| [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad`, the silence `Endpointer` and the end-of-turn hold logic |
+| [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
+| [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake and the reframer |
+| [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |
+| [`voco-wire`](crates/voco-wire) | The provisional versioned JSON wire format for events |
+| [`voco-capi`](crates/voco-capi) | A C ABI over a scripted conversation |
+| [`voco-mcp`](crates/voco-mcp), [`voco-agui`](crates/voco-agui) | An MCP server for voice sessions, and AG-UI events mapped from the event bus |
+| [`voco-adapter`](crates/voco-adapter) | The out-of-process adapter that runs an STT or TTS backend as a child process over stdio |
+| [`voco-test-sse`](crates/voco-test-sse) | A scripted fake SSE server for tests |
 
 Every crate sets `publish = false`; none is released. The planned crates and
 their layout are in section 7 of the [spec](docs/spec.md).
@@ -72,20 +96,23 @@ their layout are in section 7 of the [spec](docs/spec.md).
 ```mermaid
 flowchart LR
     m1["M1<br/>traits, fakes ✅"] --> m2["M2<br/>turns, cancel ✅"]
-    m1 --> m3["M3<br/>audio engine 🚧"]
-    m1 --> m4["M4<br/>VAD 🚧"]
+    m1 --> m3["M3<br/>audio engine ✅"]
+    m1 --> m4["M4<br/>VAD ✅"]
+    m4a["M4a, M4b<br/>test data ✅"] --> m4
     m1 --> m5["M5<br/>Mid crates ✅"]
-    m1 --> m3b["M3b<br/>bindings 🔜"]
+    m1 --> m3b["M3b<br/>bindings 🚧"]
     m3 --> m6["M6<br/>first backends 🔜"]
     m4 --> m7
     m2 --> m7
-    m6 --> m7["M7<br/>full duplex 💤"]
-    m7 --> m8["M8<br/>overlap 💤"]
-    m8 --> m9["M9<br/>latency 💤"]
+    m6 --> m7["M7<br/>full duplex 🚧"]
+    m7 --> m8["M8<br/>overlap ✅"]
+    m8 --> m9["M9<br/>latency 🚧"]
 ```
 
-M1, M2 and M5 are done (✅). M3 and M4 are in progress (🚧). The bindings
-(M3b) are planned (🔜). Full duplex and everything after it come later (💤).
+M1, M2, M3, M4, M4a, M4b, M5 and M8 are done (✅); M3's hardware run is deferred. The bindings
+(M3b), full duplex (M7) and latency (M9) are in progress (🚧), with their first
+parts merged on the fake backends. The first STT and TTS backends (M6) are
+planned (🔜).
 The arrows are a simplified reading of the order, not a checked dependency list; every milestone's acceptance check is in
 section 8 of the [spec](docs/spec.md), and [docs/plan.md](docs/plan.md) lists
 them all.
@@ -116,5 +143,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
 [SECURITY.md](SECURITY.md). voco-rs is licensed under [Apache-2.0](LICENSE).
 
 [docs/STATUS.md](docs/STATUS.md) is the source of truth for progress, and the
-API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md) and
-[M4](docs/api-m4.md).
+API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
+[M3](docs/api-m3.md), [M3b wire format](docs/api-m3b-wire.md),
+[M4](docs/api-m4.md), [M4a](docs/api-m4a.md), [M5](docs/api-m5.md),
+[M5a](docs/api-m5a.md), [M7](docs/api-m7.md), [M8](docs/api-m8.md),
+[M8a](docs/api-m8a.md), [M8b](docs/api-m8b.md), [M9](docs/api-m9.md) and
+[M9a](docs/api-m9a.md).
