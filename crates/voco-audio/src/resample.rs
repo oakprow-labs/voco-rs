@@ -4,6 +4,7 @@ use crate::AudioError;
 
 const ZERO_CROSSINGS: f64 = 8.0;
 const MAX_PHASES: u64 = 1024;
+const MAX_TABLE: u64 = 65_536;
 
 #[derive(Debug)]
 enum Mode {
@@ -45,10 +46,18 @@ fn blackman(t: f64) -> f64 {
     0.42 + 0.5 * (PI * t).cos() + 0.08 * (2.0 * PI * t).cos()
 }
 
+fn scale(from: u64, to: u64) -> f64 {
+    (to as f64 / from as f64).min(1.0)
+}
+
+fn half_taps(from: u64, to: u64) -> u64 {
+    (ZERO_CROSSINGS / scale(from, to)).ceil() as u64
+}
+
 impl Filter {
     fn new(from: u64, to: u64) -> Self {
-        let scale = (to as f64 / from as f64).min(1.0);
-        let half = (ZERO_CROSSINGS / scale).ceil() as usize;
+        let scale = scale(from, to);
+        let half = half_taps(from, to) as usize;
         let taps = 2 * half;
         let left = half - 1;
         let mut kernels = Vec::with_capacity(to as usize * taps);
@@ -119,6 +128,10 @@ impl Resampler {
         } else if to > MAX_PHASES {
             return Err(AudioError::InvalidConfig(format!(
                 "resampling {from_hz} Hz to {to_hz} Hz needs more than {MAX_PHASES} filter phases"
+            )));
+        } else if to.saturating_mul(2 * half_taps(from, to)) > MAX_TABLE {
+            return Err(AudioError::InvalidConfig(format!(
+                "resampling {from_hz} Hz to {to_hz} Hz needs a filter table of more than {MAX_TABLE} coefficients"
             )));
         } else {
             Mode::Filter(Box::new(Filter::new(from, to)))

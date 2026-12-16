@@ -24,7 +24,7 @@ pub(crate) fn upmix(mono: &[f32], channels: usize, interleaved: &mut [f32]) {
 
 pub(crate) fn fixed_buffer(requested: usize, supported: Option<(u32, u32)>) -> Option<u32> {
     let (min, max) = supported?;
-    if requested == 0 {
+    if requested == 0 || min > max {
         return None;
     }
     let requested = u32::try_from(requested).unwrap_or(u32::MAX);
