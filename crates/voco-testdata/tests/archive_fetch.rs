@@ -347,6 +347,89 @@ fn requests_to_one_archive_host_are_at_least_five_seconds_apart() {
     assert_eq!(server.count(), 2);
 }
 
+const GAP: Duration = Duration::from_secs(5);
+
+fn first_refused_then_served(archive: Vec<u8>, prefix: u64) -> Server {
+    let replies = std::sync::Mutex::new(0u32);
+    Server::start(move |_| {
+        let mut n = replies.lock().expect("lock");
+        *n += 1;
+        if *n == 1 {
+            return Reply::Status(503);
+        }
+        let end = prefix as usize - 1;
+        Reply::Partial {
+            content_range: Some(format!("bytes 0-{end}/{}", archive.len())),
+            body: archive[..=end].to_vec(),
+        }
+    })
+}
+
+fn arrival_gaps(server: &Server) -> Vec<Duration> {
+    server
+        .requests()
+        .windows(2)
+        .map(|w| w[1].at.duration_since(w[0].at))
+        .collect()
+}
+
+#[test]
+fn an_attempt_cancelled_while_waiting_its_turn_does_not_delay_the_next_request() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = first_refused_then_served(archive, prefix);
+    let impatient = HttpFetcher::new()
+        .with_timeout(Duration::from_secs(2))
+        .with_retries(2)
+        .with_retry_delay(Duration::from_millis(10));
+    assert!(fetch_from(&server, &impatient, prefix).is_err());
+    assert_eq!(server.count(), 1);
+    assert_eq!(
+        fetch_from(&server, &HttpFetcher::new(), prefix).expect("fetch"),
+        member()
+    );
+    let gaps = arrival_gaps(&server);
+    assert_eq!(gaps.len(), 1);
+    assert!(gaps[0] >= GAP, "{gaps:?}");
+    assert!(gaps[0] < GAP + Duration::from_secs(1), "{gaps:?}");
+}
+
+#[test]
+fn concurrent_fetches_from_one_archive_host_arrive_at_least_five_seconds_apart() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = Server::serving_ranges(archive);
+    let barrier = std::sync::Barrier::new(3);
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                barrier.wait();
+                assert_eq!(fetch(&server, prefix).expect("fetch"), member());
+            });
+        }
+    });
+    let gaps = arrival_gaps(&server);
+    assert_eq!(gaps.len(), 2);
+    assert!(gaps.iter().all(|gap| *gap >= GAP), "{gaps:?}");
+}
+
+#[test]
+fn a_retry_arrives_at_least_five_seconds_after_the_refused_request() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = first_refused_then_served(archive, prefix);
+    let fetcher = HttpFetcher::new()
+        .with_retries(1)
+        .with_retry_delay(Duration::from_millis(10));
+    assert_eq!(
+        fetch_from(&server, &fetcher, prefix).expect("fetch"),
+        member()
+    );
+    let gaps = arrival_gaps(&server);
+    assert_eq!(gaps.len(), 1);
+    assert!(gaps[0] >= GAP, "{gaps:?}");
+}
+
 #[test]
 fn a_prefix_too_short_for_the_member_fails_and_caches_nothing() {
     let archive = archive();
