@@ -1,10 +1,10 @@
 # M4 API note: VAD and silence endpointing
 
-Status: M4, test-author draft. Spec sections 3.3, 6.2 and 7 name the roles (`SpeechStarted`, `SpeechStopped`, "VAD trait + Silero (ort) and earshot backends", "synchronous frame processors", silence endpointing as strategy 1) and the crate name `voco-vad` (provisional). Exact names and signatures are M4 work. Everything below is chosen in M4 unless marked "spec". voco-rs is unpublished, so each is cheap to rename. Enums and option structs are `#[non_exhaustive]`; option structs get `Default` plus `with_*` setters.
+Status: M4, implemented; ships in 0.1.0 on the `earshot` backend. Spec sections 3.3, 6.2 and 7 name the roles (`SpeechStarted`, `SpeechStopped`, "VAD trait + Silero (ort) and earshot backends", "synchronous frame processors", silence endpointing as strategy 1) and the crate name `voco-vad` (provisional). Exact names and signatures are M4 work. Everything below is chosen in M4 unless marked "spec". voco-rs is unpublished, so each is cheap to rename. Enums and option structs are `#[non_exhaustive]`; option structs get `Default` plus `with_*` setters.
 
 ## Scope of this PR
 
-The `Vad` trait, the silence endpointer and one pure-Rust backend, `earshot`. Silero through `ort` is not in this PR: spec 6.2 flags its licence (repository LICENSE and the GitHub API say MIT, the README badge says CC BY-NC 4.0) and 6.2 marks `ort` as a pre-release. That is the part of the M4 acceptance ("Silero licence question closed") that stays open; the M4 milestone as a whole is therefore not done until it is closed. Rejected: shipping Silero behind a feature flag now, because a feature flag does not settle whether the weights may be used commercially.
+The `Vad` trait, the silence endpointer and one pure-Rust backend, `earshot`. Silero through `ort` is not in this PR: spec 6.2 flags its licence (repository LICENSE and the GitHub API say MIT, the README badge says CC BY-NC 4.0) and 6.2 marks `ort` as a pre-release. That is the part of the M4 acceptance ("Silero licence question closed") that this PR left open. GP decided on 2026-12-15 to ship 0.1.0 on earshot and to bring Silero in only later, behind a feature, once `ort` 2.0 is stable; the earshot training-data caveat is in [known-limits.md](known-limits.md). Rejected: shipping Silero behind a feature flag now, because a feature flag does not settle whether the weights may be used commercially.
 
 ## Named by the spec
 
@@ -27,6 +27,10 @@ The `Vad` trait, the silence endpointer and one pure-Rust backend, `earshot`. Si
 | Stop rule | After a start, `SpeechStopped` is emitted on the frame that completes `min_silence` consecutive unvoiced frames. A shorter silent run is bridged: speech continues and no event comes out | Emitting the stop on the first unvoiced frame and a start again after the gap: it would chop every pause between words. |
 | Stream end | `finish` emits `SpeechStopped` if speech is open, with `at` the end of the last voiced frame (the end of the stream when speech ran to the last frame, the start of an unfinished silent run otherwise), and nothing otherwise (a pending start run is dropped). It leaves the endpointer reset | Dropping the open speech at the end: a clip that ends mid-speech would never report its stop. |
 | Reset | `reset` clears the run counters, the stream clock and the backend (`Vad::reset`) | Keeping the clock: stream time would not match the new audio. |
+
+## Known limitation: non-finite samples
+
+`EarshotVad::process` does not check that samples are finite. A frame that contains NaN or ±infinity is still scored and `process` returns `Ok` with a score in 0.0 to 1.0: earshot converts each sample to 16-bit, which reads NaN as a zero sample and clamps ±infinity to full scale. The score of a frame with a corrupt sample can be close to that of the clean frame, so nothing tells the caller the frame was corrupt. Callers should pass finite samples. We are looking into a fix.
 
 ## Dependencies
 
