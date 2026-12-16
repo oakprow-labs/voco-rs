@@ -24,7 +24,10 @@ pub enum OverlapInput {
     /// The voice activity detector heard speech stop.
     SpeechStopped,
     /// The latest transcript of the overlapping speech. It replaces the previous one; it is not appended.
-    Transcript { text: String },
+    Transcript {
+        /// The full transcript so far.
+        text: String,
+    },
     /// Time has passed with nothing new. Lets a classification that depends on elapsed time, such as the resume timeout, take effect.
     Tick,
 }

@@ -11,17 +11,24 @@ use voco_core::{
 
 use run::{Client, Item, Protocol, Request};
 
+/// Settings for an [`OpenAiCompatMid`]. Start from [`OpenAiCompatConfig::new`] and chain the setters.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct OpenAiCompatConfig {
+    /// The server address without the `/chat/completions` path, such as `https://api.openai.com/v1`. An `http://` address skips TLS.
     pub base_url: String,
+    /// The model name sent in the request body.
     pub model: String,
+    /// The API key, sent as a bearer token in the `authorization` header. No header is sent when it is `None`.
     pub api_key: Option<String>,
+    /// The system prompt, sent as a `system` message before the user text. None is sent when it is `None`.
     pub system: Option<String>,
+    /// Whether the [`Mid`] reports that it can handle speculative input, in its [`Capabilities`].
     pub can_speculate: bool,
 }
 
 impl OpenAiCompatConfig {
+    /// Settings for `model` at `base_url`, with no key or system prompt and no speculation.
     pub fn new(base_url: impl Into<String>, model: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into(),
@@ -32,33 +39,39 @@ impl OpenAiCompatConfig {
         }
     }
 
+    /// Sets the API key sent as a bearer token.
     pub fn api_key(mut self, key: impl Into<String>) -> Self {
         self.api_key = Some(key.into());
         self
     }
 
+    /// Sets the system prompt sent before the user text.
     pub fn system(mut self, system: impl Into<String>) -> Self {
         self.system = Some(system.into());
         self
     }
 
+    /// Sets whether the [`Mid`] reports that it can handle speculative input.
     pub fn can_speculate(mut self, value: bool) -> Self {
         self.can_speculate = value;
         self
     }
 }
 
+/// A [`Mid`] that sends each user text to an OpenAI-compatible chat completions endpoint as a streaming request and yields the reply as text deltas and a final usage count.
 pub struct OpenAiCompatMid {
     config: OpenAiCompatConfig,
     client: Client,
 }
 
 impl OpenAiCompatMid {
+    /// Builds a mid for `config`. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, Error> {
         let client = run::client(&config.base_url)?;
         Ok(Self { config, client })
     }
 
+    /// The settings this mid was built with.
     pub fn config(&self) -> &OpenAiCompatConfig {
         &self.config
     }

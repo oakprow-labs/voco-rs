@@ -8,14 +8,18 @@ use voco_core::{
 
 use crate::encode::{Encoder, WireError, WireKind};
 
+/// The lines and audio of a whole conversation, as [`conversation_log`] returns them.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct WireLog {
+    /// The encoded lines in order, without newlines.
     pub lines: Vec<String>,
+    /// The audio frames in order; the frame with id `n` in a line is `audio[n]`.
     pub audio: Vec<AudioFrame>,
 }
 
 impl WireLog {
+    /// The lines joined with a newline after each, ready to write as a JSON Lines file.
     pub fn to_jsonl(&self) -> String {
         self.lines.iter().map(|line| format!("{line}\n")).collect()
     }
@@ -42,6 +46,9 @@ async fn collect<T: Send + 'static>(events: EventStream<T>) -> Result<Vec<Event<
     events.collect::<Vec<_>>().await.into_iter().collect()
 }
 
+/// Runs `input` through the stages and returns the wire log of every event they produce.
+///
+/// A text mid (text in, text out) is run behind `stt` and in front of `tts`. An audio mid (audio in, audio out) is run on its own, and `stt` and `tts` are not used. Any other mid fails with [`Error::Unsupported`]. A mid that reports [`MidOutput::Error`] fails the call with [`Error::Backend`].
 pub async fn conversation_log(
     stt: &dyn Stt,
     mid: &dyn Mid,

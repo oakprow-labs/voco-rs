@@ -7,12 +7,16 @@ first, and where it came from. Remove an entry when a milestone takes it up.
 
 ## Public API
 
-### About 120 public items have no rustdoc
+### 91 public items have no rustdoc
 
-**Limit.** Most public items of `voco-audio` and `voco-testdata` have no `///`
-comment (about 48 and 76, so about 124 in all); `voco-vad` is now documented. Their behaviour is written down in
-the `docs/api-m*.md` notes instead, so `cargo doc` shows bare signatures. No
-`missing_docs` lint is set, so CI does not catch it.
+**Limit.** A check with `RUSTFLAGS="-W missing_docs" cargo check --workspace --lib --bins`
+finds 91 public items without a `///` comment, counting struct fields and enum
+variants: `voco-agui` `event.rs` 47, `voco-aec` 17 (`aec.rs`, `error.rs`,
+`passthrough.rs`, `reframe.rs`), `voco-adapter` 14 (`launch.rs`, `options.rs`)
+and `voco-mcp` 13 (`options.rs`, `server.rs`, and the `main.rs` binary). The
+other crates are documented. Their behaviour is written down in the
+`docs/api-m*.md` notes instead, so `cargo doc` shows bare signatures for these.
+No `missing_docs` lint is set, so CI does not catch it.
 
 **When it matters.** For anyone reading the API in generated documentation or in an editor,
 and before any crate is published.
@@ -22,7 +26,7 @@ error types, then turn on `missing_docs` for those crates (recommended; the
 lint is a change to the protected `[workspace.lints]`, or a per-crate lint
 table); keep the API notes as the only reference.
 
-**Source.** 0.1.0 freeze stress test (docs against code shard).
+**Source.** 0.1.0 freeze stress test (docs against code shard). Remeasured on the commit of the rustdoc PR for the other crates.
 
 ## Turn handling
 
