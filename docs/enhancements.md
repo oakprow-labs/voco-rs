@@ -229,6 +229,26 @@ downloads (current).
 **Source.** The 0.1.0 freeze stress test (store shard), fix PR on
 `work/freeze-fix-testdata`.
 
+### A host that never answers holds up its queue
+
+**Limit.** An archive request keeps its host's turn until the response
+headers arrive or the attempt fails, so the next request's 5 s run from a
+time the server has certainly seen. A host that accepts the connection and
+never sends headers holds the turn for the whole attempt timeout (60 s), and
+other requests to that host wait behind it, their own attempt timeouts
+running while they queue.
+
+**When it matters.** Several archive clips from one host fetched at once,
+from a host that hangs before its headers.
+
+**Options.** Give up the turn after a short header wait and stamp that time
+(recommended, with the header timeout of "No idle limit on the wait for
+response headers"); start the attempt timeout only once the turn is held;
+keep it (current).
+
+**Source.** The 0.1.0 freeze stress test (range and HTTP shard), fix PR on
+`work/freeze-fix-testdata`.
+
 ### The archive pacing key is the URL authority as written
 
 **Limit.** Requests are paced per lowercased URL authority, which includes
