@@ -302,3 +302,60 @@ pub unsafe extern "C" fn voco_last_error(session: *const voco_session) -> *const
         None => THREAD_ERROR.with(|e| e.borrow().as_ptr()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CStr;
+
+    use super::*;
+
+    fn last_error(session: *const voco_session) -> String {
+        // SAFETY: `session` is null or live, and the string is read at once.
+        unsafe { CStr::from_ptr(voco_last_error(session)) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn new_session() -> *mut voco_session {
+        let mut session = ptr::null_mut();
+        // SAFETY: `session` is a valid out-pointer; null options select the defaults.
+        assert_eq!(
+            unsafe { voco_session_new_scripted(ptr::null(), &mut session) },
+            VOCO_OK
+        );
+        session
+    }
+
+    #[test]
+    fn a_panic_with_a_session_sets_the_session_and_thread_errors() {
+        let session = new_session();
+        THREAD_ERROR.with(|e| *e.borrow_mut() = CString::default());
+        let code = guard_session(session, || panic!("boom"));
+        assert_eq!(code, VOCO_ERR_PANIC);
+        assert_eq!(last_error(session), "internal panic");
+        assert_eq!(last_error(ptr::null()), "internal panic");
+        // SAFETY: `session` is live and not used again.
+        unsafe { voco_session_free(session) };
+    }
+
+    #[test]
+    fn a_panic_without_a_session_sets_the_thread_error() {
+        THREAD_ERROR.with(|e| *e.borrow_mut() = CString::default());
+        let code = guard_session(ptr::null_mut(), || panic!("boom"));
+        assert_eq!(code, VOCO_ERR_PANIC);
+        assert_eq!(last_error(ptr::null()), "internal panic");
+    }
+
+    #[test]
+    fn a_call_that_does_not_panic_keeps_the_session_error() {
+        let session = new_session();
+        // SAFETY: `session` is live and `samples` is null with length 0.
+        let code = unsafe { voco_session_feed_audio(session, ptr::null(), 0, 0) };
+        assert_eq!(code, VOCO_ERR_INVALID_ARG);
+        let before = last_error(session);
+        assert_eq!(guard_session(session, || VOCO_OK), VOCO_OK);
+        assert_eq!(last_error(session), before);
+        // SAFETY: `session` is live and not used again.
+        unsafe { voco_session_free(session) };
+    }
+}
