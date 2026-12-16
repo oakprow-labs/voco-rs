@@ -1,3 +1,4 @@
+use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +53,27 @@ pub enum Error {
     Backend(String),
     InvalidTransition(String),
     Trace(TraceError),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Cancelled => f.write_str("cancelled"),
+            Error::Unsupported(text) => write!(f, "unsupported: {text}"),
+            Error::Backend(text) => write!(f, "backend error: {text}"),
+            Error::InvalidTransition(text) => write!(f, "invalid transition: {text}"),
+            Error::Trace(error) => write!(f, "trace error: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Trace(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 impl From<TraceError> for Error {
