@@ -8,57 +8,106 @@ use crate::{Error, LicenseAllowList};
 const SCHEMA: u32 = 1;
 const MAX_MEMBER_NAME: usize = 256;
 
+/// What a stretch of a clip contains. In a manifest the label is written in
+/// lowercase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum SegmentLabel {
+    /// Someone speaking, with nothing else prominent.
     Speech,
+    /// Background noise with no speech.
     Noise,
+    /// Music.
     Music,
+    /// More than one person speaking at once.
     Overlap,
 }
 
+/// A labelled stretch of a clip, the ground truth for tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Segment {
+    /// What the stretch contains.
     pub label: SegmentLabel,
+    /// Start, as an offset from the start of the clip. Always before `end`.
     pub start: Duration,
+    /// End, as an offset from the start of the clip, exclusive.
     pub end: Duration,
 }
 
+/// Where a clip sits inside a gzip-compressed tar archive that is fetched by
+/// its first bytes only.
+///
+/// The clip's `url` names the `.tar.gz`; only the first
+/// [`prefix_bytes`](Self::prefix_bytes) of it are requested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ArchiveMember {
+    /// The member's name exactly as the tar header gives it, 1 to 256 bytes with no
+    /// NUL.
     pub path: String,
+    /// How many bytes from the start of the archive to request. At least 1, and
+    /// long enough to contain the whole member once compressed.
     pub prefix_bytes: u64,
 }
 
+/// One audio file of a dataset, with its checksum and ground truth.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Clip {
+    /// Identifier, unique across the whole manifest.
     pub id: String,
+    /// Location inside the dataset, `/`-separated, also used under the cache
+    /// directory. It has no empty, `.` or `..` component and no backslash, colon
+    /// or NUL.
     pub path: String,
+    /// An absolute URL to fetch the file from. When `None` the fetcher builds the
+    /// URL from the dataset's `repo`, `revision` and this clip's `path`.
     pub url: Option<String>,
+    /// Set when the file is a member of a tar.gz at `url` rather than the
+    /// download itself. The checksum is of the extracted member.
     pub archive: Option<ArchiveMember>,
+    /// SHA-256 of the file, as 64 lowercase hex digits. A cached or fetched file
+    /// that does not match is not used.
     pub sha256: String,
+    /// Sample rate the file is expected to have, in hertz. Not zero.
     pub sample_rate: u32,
+    /// Labelled stretches of the clip, in manifest order. May be empty.
     pub segments: Vec<Segment>,
 }
 
+/// A source of clips with the licence they are used under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dataset {
+    /// Short identifier, unique in the manifest. It is a plain name of ASCII
+    /// letters, digits, `.`, `-` and `_`, and names the cache directory.
     pub id: String,
+    /// Human-readable name. Not blank.
     pub name: String,
+    /// Licence identifier, checked against a [`LicenseAllowList`]. Not blank.
     pub license: String,
+    /// Where the licence text can be read. Not blank.
     pub license_url: String,
+    /// Where the dataset comes from. Not blank.
     pub source_url: String,
+    /// The Hugging Face dataset repository that clips without a `url` are fetched
+    /// from, or empty when every clip has a `url`.
     pub repo: String,
+    /// The commit of `repo`, as 40 lowercase hex digits, that the clips are pinned
+    /// to. Empty exactly when `repo` is.
     pub revision: String,
+    /// The credit line to show with the data. Not blank.
     pub attribution: String,
+    /// The clips, in manifest order.
     pub clips: Vec<Clip>,
 }
 
+/// The checked list of datasets and clips that tests may use.
+///
+/// A manifest is valid by construction: [`Manifest::parse`] enforces the schema
+/// and every rule documented on [`Dataset`], [`Clip`] and [`Segment`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     datasets: Vec<Dataset>,
@@ -110,6 +159,15 @@ struct RawSegment {
 }
 
 impl Manifest {
+    /// Parses manifest TOML (schema 1).
+    ///
+    /// Unknown keys are refused. Segment times are written in milliseconds as
+    /// `start_ms` and `end_ms`, with `start_ms < end_ms`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidManifest`], or [`Error::InvalidPath`] for a bad clip
+    /// path, naming the first rule broken.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let raw: RawManifest = toml::from_str(text).map_err(|err| invalid(err.to_string()))?;
         if raw.schema != SCHEMA {
@@ -127,14 +185,21 @@ impl Manifest {
         Ok(Self { datasets })
     }
 
+    /// The manifest that ships with the crate, `data/manifest.toml`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Manifest::parse`]; a failure here is a bug in the checked-in file.
     pub fn bundled() -> Result<Self, Error> {
         Self::parse(include_str!("../data/manifest.toml"))
     }
 
+    /// The datasets, in manifest order.
     pub fn datasets(&self) -> &[Dataset] {
         &self.datasets
     }
 
+    /// The clip with identifier `id` and the dataset it belongs to, or `None`.
     pub fn clip(&self, id: &str) -> Option<(&Dataset, &Clip)> {
         self.datasets.iter().find_map(|dataset| {
             dataset
@@ -145,6 +210,11 @@ impl Manifest {
         })
     }
 
+    /// Checks every dataset's licence against `allowed`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LicenseNotAllowed`] for the first dataset not allowed.
     pub fn check_licenses(&self, allowed: &LicenseAllowList) -> Result<(), Error> {
         self.datasets
             .iter()

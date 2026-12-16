@@ -8,12 +8,22 @@ const FUNDAMENTAL_HZ: f32 = 150.0;
 const HARMONIC_WEIGHTS: [f32; 3] = [1.0, 0.5, 0.33];
 const FADE_SECONDS: f32 = 0.01;
 
+/// Describes a synthetic clip: white noise with tone bursts standing in for speech.
+///
+/// Build one with [`SynthSpec::new`] and the `with_*` setters. The struct is
+/// `#[non_exhaustive]`.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SynthSpec {
+    /// Samples per second, in hertz. Must not be zero.
     pub sample_rate: u32,
+    /// Length of the clip. The clip holds `total * sample_rate` samples, rounded.
     pub total: Duration,
+    /// Where the bursts go, as `(start, end)` offsets from the start of the clip.
+    /// Each range must satisfy `start < end <= total`; ranges may overlap, in
+    /// which case their bursts add.
     pub speech: Vec<(Duration, Duration)>,
+    /// Seed of the noise generator. The same spec and seed give the same samples.
     pub seed: u64,
     /// Peak of the uniform white noise under the whole clip, as a linear
     /// fraction of full scale (1.0), not decibels. Must lie in `0.0..=1.0`;
@@ -22,6 +32,8 @@ pub struct SynthSpec {
 }
 
 impl SynthSpec {
+    /// A spec of `total` length with no speech, seed 0 and the default noise
+    /// amplitude of 0.002.
     pub fn new(sample_rate: u32, total: Duration) -> Self {
         Self {
             sample_rate,
@@ -32,11 +44,13 @@ impl SynthSpec {
         }
     }
 
+    /// Adds a burst from `start` to `end`, as offsets from the start of the clip.
     pub fn with_speech(mut self, start: Duration, end: Duration) -> Self {
         self.speech.push((start, end));
         self
     }
 
+    /// Sets [`SynthSpec::seed`].
     pub fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
@@ -49,12 +63,29 @@ impl SynthSpec {
     }
 }
 
+/// A synthesized clip and its ground truth.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Synth {
+    /// The samples, clamped to `-1.0..=1.0`.
     pub audio: Audio,
+    /// One [`SegmentLabel::Speech`] segment per range in the spec, in the same
+    /// order, with the range's own start and end.
     pub segments: Vec<Segment>,
 }
 
+/// Generates the clip `spec` describes.
+///
+/// The noise is uniform white noise of peak `noise_amplitude` from a seeded
+/// xorshift generator. Each speech range adds a burst of the harmonics of
+/// 150 Hz (weights 1, 0.5 and 0.33, peak about 0.25 of full scale before the
+/// noise) with 10 ms fades at both ends. The output is identical on every
+/// platform for a given spec.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidSynth`] for a zero sample rate, a noise amplitude
+/// outside `0.0..=1.0` (including NaN), or a speech range that does not satisfy
+/// `start < end <= total`.
 pub fn synthesize(spec: &SynthSpec) -> Result<Synth, Error> {
     if spec.sample_rate == 0 {
         return Err(invalid("sample rate is zero"));
