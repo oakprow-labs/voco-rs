@@ -2,18 +2,26 @@ use std::fmt::{self, Write};
 
 use voco_core::{AudioFrame, Event, MidOutput, Stage, SttEvent, TtsOutput};
 
-use crate::WIRE_VERSION;
+use crate::{MAX_LINE_BYTES, WIRE_VERSION};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WireError {
     UnknownVariant(&'static str),
+    #[non_exhaustive]
+    LineTooLong {
+        bytes: usize,
+    },
 }
 
 impl fmt::Display for WireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownVariant(stage) => write!(f, "{stage} event variant has no wire form"),
+            Self::LineTooLong { bytes } => write!(
+                f,
+                "a wire line of {bytes} bytes is over the limit of {MAX_LINE_BYTES} bytes"
+            ),
         }
     }
 }
@@ -57,6 +65,9 @@ impl Encoder {
         };
         event.kind.write(&mut body)?;
         json.push('}');
+        if json.len() > MAX_LINE_BYTES {
+            return Err(WireError::LineTooLong { bytes: json.len() });
+        }
         if audio.is_some() {
             self.audio_count += 1;
         }
