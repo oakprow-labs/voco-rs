@@ -375,19 +375,26 @@ bound, which still lets an overcommitted allocation fail later on the zero-fill.
 
 ## Speculative generation
 
-### Speculative TTS is not built
+### Speculative TTS is not routed by `Conversation`
 
-**Limit.** `speculative_tts` (spec section 3.4 item 3) is not implemented: a
-promoted speculation starts TTS only at the end of the turn.
+**Limit.** `Speculator` supports `speculative_tts` (private audio buffer,
+released on promotion, dropped on discard), but `Conversation::with_speculation`
+switches it off: the conversation does not route a private TTS request, and its
+heard-text and history bookkeeping assume promoted text is first spoken at the end
+of the turn. The buffer's overflow path regenerates the audio from text instead of
+resuming from the buffered part.
 
-**When it matters.** When TTS first audio dominates the latency after a hit.
+**When it matters.** When a caller wants speculative TTS through `Conversation`,
+or when a TTS request is so slow that a full buffer is common.
 
-**Options.** Add `speculative_tts` to `SpeculationConfig` (off by default)
-with a private audio buffer released on promotion and dropped on discard, and
-count its wasted audio (recommended, once a real TTS backend exists); leave
-speculation text-only.
+**Options.** Route the private TTS request and its audio through `Conversation`
+and record the text sent to the private request as agent text at promotion
+(recommended, once a real TTS backend exists); on a full buffer, keep the
+buffered start and resume the new request from the text range it covers; leave
+speculative TTS to direct `Speculator` users.
 
-**Source.** [api-m8b.md](api-m8b.md), "Not in M8b"; M8b pull request.
+**Source.** [api-m8b.md](api-m8b.md), "Part 3: speculative TTS"; M8b speculative
+TTS pull request.
 
 ### The Mid crates do not order history and tools for the prefix cache
 
