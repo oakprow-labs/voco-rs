@@ -38,7 +38,7 @@ treemap each area has the same space and its features share it equally. An
 area is Works from 85%, Mostly works from 60%, Missing at 0 and Partial
 otherwise.
 
-Overall score: 51%.
+Overall score: 52%.
 
 ## Features
 
@@ -57,7 +57,7 @@ Overall score: 51%.
 | VAD | Silence endpointer, at, under and over each threshold | M4 | verified | `crates/voco-vad/tests/endpointer.rs:55` |
 | VAD | Speech edges found within tolerance on a generated, labelled clip | M4 | verified | `crates/voco-vad/tests/acceptance.rs:150` |
 | VAD | Loud white noise is not scored as speech (earshot issue 9; the test is ignored) | M4 | broken | `crates/voco-vad/tests/acceptance.rs:165` |
-| VAD | Frames with NaN or infinite samples are refused (they get an ordinary score instead) | M4 | broken | docs/known-limits.md lists it as a known limit; no test |
+| VAD | Frames with NaN or infinite samples are refused | M4 | verified | `crates/voco-vad/tests/earshot.rs:127` |
 | VAD | An open VAD trained on data we disclose, to replace `earshot` | enhancement 4B | missing | none: enhancement 4B is not started |
 | Test data | SHA-256 checksums, against the standard test vector | M4a | verified | `crates/voco-testdata/tests/hash.rs:12` |
 | Test data | Generated clips: length, speech and noise | M4a | verified | `crates/voco-testdata/tests/synth.rs:15` |

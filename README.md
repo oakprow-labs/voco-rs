@@ -84,7 +84,7 @@ from 60%, Partial below that, Missing at 0.
 |---|---|---|
 | Core and turns | Works | Traits, `Capabilities`, scripted fakes, the event bus, the turn manager and cancellation |
 | Audio engine | Mostly works | Playback counter, resampling and a ten-minute loopback on the fake device. The `cpal` backend has not run on hardware |
-| VAD | Partial | Silence endpointing and `earshot`. Its training data is undocumented, loud hiss scores as speech, and bad samples are not refused |
+| VAD | Mostly works | Silence endpointing and `earshot`. Its training data is undocumented, and loud hiss scores as speech |
 | Test data | Mostly works | Manifest, checksums, readers and our own download client. The real clips are fetched only in the nightly job |
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against scripted servers, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |

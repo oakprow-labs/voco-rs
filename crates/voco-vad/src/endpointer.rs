@@ -134,7 +134,7 @@ impl<V: Vad> Endpointer<V> {
     ///
     /// # Errors
     ///
-    /// Returns the backend's error, such as [`VadError::InvalidFrameLength`], and
+    /// Returns the backend's error, such as [`VadError::InvalidFrameLength`] or [`VadError::NonFiniteSample`], and
     /// the frame is not counted.
     pub fn push(&mut self, frame: &[f32]) -> Result<Option<VadEvent>, VadError> {
         let voiced = self.vad.process(frame)? >= self.config.threshold;

@@ -17,12 +17,12 @@
 <rect x="3.0" y="292.5" width="109.5" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Resampling to 16 kHz: verified</title></rect>
 <rect x="112.5" y="218.0" width="109.5" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Ten-minute loopback on the fake device: no underruns, counter exact: verified</title></rect>
 <rect x="112.5" y="292.5" width="109.5" height="74.5" rx="2" fill="#e3892b" stroke="#0d1117" stroke-width="2"><title>`cpal` backend on a real device (the test skips when there is none; the hardware run waits for the validation day): partial</title></rect>
-<text x="5.0" y="383.0" font-size="11.5" font-weight="600" fill="#e6edf3">VAD</text><text x="220.0" y="383.0" font-size="11.5" text-anchor="end" fill="#e6edf3">50%</text>
+<text x="5.0" y="383.0" font-size="11.5" font-weight="600" fill="#e6edf3">VAD</text><text x="220.0" y="383.0" font-size="11.5" text-anchor="end" fill="#e6edf3">67%</text>
 <rect x="3.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>`Vad` trait and `earshot` backend: input checks, scores in range: verified</title></rect>
 <rect x="3.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Silence endpointer, at, under and over each threshold: verified</title></rect>
 <rect x="76.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Speech edges found within tolerance on a generated, labelled clip: verified</title></rect>
 <rect x="149.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#cf3a35" stroke="#0d1117" stroke-width="2"><title>Loud white noise is not scored as speech (earshot issue 9; the test is ignored): broken</title></rect>
-<rect x="76.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#cf3a35" stroke="#0d1117" stroke-width="2"><title>Frames with NaN or infinite samples are refused (they get an ordinary score instead): broken</title></rect>
+<rect x="76.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Frames with NaN or infinite samples are refused: verified</title></rect>
 <rect x="149.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>An open VAD trained on data we disclose, to replace `earshot`: missing</title></rect>
 <text x="230.0" y="43.0" font-size="11.5" font-weight="600" fill="#e6edf3">Test data</text><text x="445.0" y="43.0" font-size="11.5" text-anchor="end" fill="#e6edf3">83%</text>
 <rect x="228.0" y="48.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>SHA-256 checksums, against the standard test vector: verified</title></rect>

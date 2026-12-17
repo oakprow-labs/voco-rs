@@ -41,6 +41,9 @@ impl Vad for EarshotVad {
                 got: frame.len(),
             });
         }
+        if let Some(index) = frame.iter().position(|sample| !sample.is_finite()) {
+            return Err(VadError::NonFiniteSample { index });
+        }
         Ok(self.detector.predict(frame).as_f32().clamp(0.0, 1.0))
     }
 
