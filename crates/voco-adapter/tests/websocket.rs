@@ -471,6 +471,73 @@ async fn the_transport_is_closed_after_a_cancel() {
 }
 
 #[tokio::test]
+async fn the_socket_stays_open_after_a_cancel_until_the_peer_closes_it() {
+    guarded(async {
+        let (tx, rx) = oneshot::channel();
+        let tx = Arc::new(Mutex::new(Some(tx)));
+        let peer = WsPeer::spawn(move |n, mut io| {
+            let tx = tx.clone();
+            async move {
+                io.hello("tts", tts_caps()).await;
+                if n == 0 || io.until("text").await.is_none() {
+                    return;
+                }
+                let mut seq = 0;
+                let cancelled = loop {
+                    io.tts_audio(seq, &[0.1; 160]).await;
+                    seq += 1;
+                    tokio::select! {
+                        message = io.until("cancel") => break message.is_some(),
+                        () = sleep(Duration::from_millis(10)) => {}
+                    }
+                };
+                let mut sent = true;
+                for _ in 0..8 {
+                    sent &= io
+                        .ws
+                        .send(Message::text(
+                            json!({"v": 1, "stage": "tts", "turn_id": 7, "seq": seq,
+                                "kind": {"type": "audio", "audio":
+                                    {"id": seq, "sample_rate": 16000, "samples": 0},
+                                    "covers_text_range": [0, 1]}})
+                            .to_string(),
+                        ))
+                        .await
+                        .is_ok();
+                    seq += 1;
+                    sleep(Duration::from_millis(10)).await;
+                }
+                sent &= io.ws.close(None).await.is_ok();
+                let mut clean = true;
+                while let Some(message) = io.ws.next().await {
+                    clean &= message.is_ok();
+                }
+                if let Some(tx) = tx.lock().unwrap().take() {
+                    let _ = tx.send(cancelled && sent && clean);
+                }
+            }
+        })
+        .await;
+        let tts = AdapterTts::start(peer.launch(), options()).await.unwrap();
+        let input = stream::iter(vec![text_input(0)])
+            .chain(stream::pending())
+            .boxed();
+        let cancel = CancelToken::new();
+        let mut events = tts.run(input, cancel.clone());
+        assert!(events.next().await.is_some());
+        let cancelled = Instant::now();
+        cancel.cancel();
+        while events.next().await.is_some() {}
+        assert!(cancelled.elapsed() < HUNDRED_MS);
+        assert!(
+            rx.await.unwrap(),
+            "the peer saw a reset instead of a clean close"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_peer_that_drops_the_connection_mid_turn_ends_the_run_with_an_error() {
     guarded(async {
         let peer = WsPeer::spawn(|n, mut io| async move {
