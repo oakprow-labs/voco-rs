@@ -95,3 +95,12 @@ tests use unreadable date forms instead (the RFC 850 form
 `Wednesday, 21-Oct-15 07:28:00 GMT`, an asctime form and an IMF-fixdate with no
 `GMT`). Their assertions are otherwise unchanged. The date itself is now tested
 in `http::tests`.
+
+## PR 92: resampler phase limits
+
+`the_phase_limit_and_one_over_both_match_a_direct_windowed_sinc`
+(`crates/voco-audio/tests/resampler.rs`, added in #88) used the pair 3 to 3000
+as its far case. Upsampling now stops at 2560 phases, so that case is 3 to
+2560. The assertion is unchanged. A new test,
+`upsampling_of_up_to_2560_phases_is_accepted_and_one_over_is_invalid`, covers
+the new limit at, and one over, its edge.

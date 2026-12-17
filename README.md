@@ -93,7 +93,7 @@ from 60%, Partial below that, Missing at 0.
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling and speculation on fakes. No real echo canceller; speculative TTS is not built |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
-| Adapter and transport | Mostly works | Python sample STT and TTS run as child processes with cancel. No WebSocket transport yet |
+| Adapter and transport | Partial | Python sample STT and TTS run as child processes with cancel, and a WebSocket transport works against a scripted peer. No client-facing WebSocket, Opus or speech-to-speech crate yet |
 
 [docs/PROGRESS.md](docs/PROGRESS.md) gives the evidence for every tile and how
 the score is weighted.
