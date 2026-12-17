@@ -46,24 +46,57 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 - **Few dependencies.** Licences are limited to MIT, Apache-2.0, BSD, ISC, Zlib
   and Unicode-3.0, and `cargo deny` checks them.
 
-## At a glance
+## Status
 
-| | Feature | Where |
-|:-:|---|---|
-| ✅ | Licence, `deny.toml` allow-list, CI | M0 |
-| ✅ | Workspace, `Stt`/`Mid`/`Tts` traits, `Capabilities`, fake backends | M1 |
-| ✅ | Event bus, turn manager, cancellation | M2 |
-| ✅ | Audio engine: playback buffer with played-frame counter, resampling to 16 kHz, fake device, and the experimental `cpal` backend behind the off-by-default `cpal` feature. The loopback check passes on the fake device; the hardware run waits for a [validation day](docs/manual-validation.md) | M3 |
-| ✅ | VAD and silence endpointing on the `earshot` backend, whose training data is undocumented; 0.1.0 uses it until our own VAD replaces it | M4 |
-| ✅ | Test data: manifest, checksums, cache and our own download client; pinned real clips for the nightly real-data job | M4a, M4b |
-| ✅ | Anthropic and OpenAI-compatible streaming middle crates | M5 |
-| ✅ | Overlap handling: pause on speech over the agent, then resume or interrupt | M8 |
-| 🚧 | Bindings: the versioned JSON wire format and a C ABI merged; Python, Node, WASM, Swift and Kotlin to come | M3b |
-| 🚧 | Agent integrations: an MCP server and AG-UI event mapping merged | M5a |
-| 🚧 | Full duplex: barge-in, history truncation and the far-end tap merged on the fake backends; no echo canceller backend yet | M7 |
-| 🚧 | Turn-end prediction (hold logic merged), speculative generation, latency tracer and benchmark, out-of-process adapter over stdio | M8a, M8b, M9, M9a |
-| 🔜 | First STT and TTS backends, demo app | M6, M6a |
-| 💤 | WebSocket client transport, fallback STT | M10, M11 |
+voco-rs is pre-alpha. What works today, on fake backends and a fake audio
+device: turns, the event bus and cancellation, the audio engine, voice activity
+detection, barge-in with exact heard text, overlap handling, speculative
+generation, a latency benchmark and an out-of-process adapter. Coded but
+checked only against fakes and scripted servers: the Anthropic and
+OpenAI-compatible middles, the wire format and C ABI, and the MCP and AG-UI
+integrations. Not yet: any speech-to-text or text-to-speech backend, an echo
+canceller, language bindings, the demo app and a WebSocket transport.
+
+Current focus: the first speech backends (M6), alongside the remaining
+bindings and agent-framework adapters.
+
+<p align="center">
+  <a href="docs/PROGRESS.md"><img src="docs/progress/score.svg" alt="Progress score, from docs/PROGRESS.md"></a>
+</p>
+
+<p align="center">
+  <a href="docs/PROGRESS.md">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/progress/map-light.svg">
+      <img src="docs/progress/map-dark.svg" alt="Progress map: one tile per feature of docs/PROGRESS.md, coloured by state" width="900">
+    </picture>
+  </a>
+</p>
+
+Each tile is one feature of [docs/PROGRESS.md](docs/PROGRESS.md), and each
+area gets the same space, as it does in the score. Dark green is verified
+against an independent reference, pale green coded but checked only against
+voco-rs itself or a fake of the outside system it talks to, orange partial, red known wrong answers, grey
+missing. An area's state comes from its score: Works from 85%, Mostly works
+from 60%, Partial below that, Missing at 0.
+
+| Area | State | Notes |
+|---|---|---|
+| Core and turns | Works | Traits, `Capabilities`, scripted fakes, the event bus, the turn manager and cancellation |
+| Audio engine | Mostly works | Playback counter, resampling and a ten-minute loopback on the fake device. The `cpal` backend has not run on hardware |
+| VAD | Partial | Silence endpointing and `earshot`. Its training data is undocumented, loud hiss scores as speech, and bad samples are not refused |
+| Test data | Mostly works | Manifest, checksums, readers and our own download client. The real clips are fetched only in the nightly job |
+| Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against scripted servers, never a real API |
+| Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
+| Agent integrations | Partial | An MCP server and AG-UI mapping, on fake backends. No framework adapter yet |
+| Speech backends | Missing | No speech-to-text or text-to-speech backend: M6 is not started |
+| Demo app | Missing | M6a waits on the first backends |
+| Full duplex | Mostly works | Barge-in, far-end tap, overlap handling and speculation on fakes. No real echo canceller; speculative TTS is not built |
+| Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
+| Adapter and transport | Mostly works | Python sample STT and TTS run as child processes with cancel. No WebSocket transport yet |
+
+[docs/PROGRESS.md](docs/PROGRESS.md) gives the evidence for every tile and how
+the score is weighted.
 
 [docs/STATUS.md](docs/STATUS.md) has the details as of this branch. Work in
 progress lands on `gpullela/dev` first; its
