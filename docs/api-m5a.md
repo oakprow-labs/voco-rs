@@ -61,7 +61,7 @@ AG-UI; the event bus as the source; one turn with an interruption as the accepta
 | Text-only turns | `finish_turn` ends the run as `success`, closing an open message first | A "speech" option on the mapper: one call covers it, and the driver knows when its turn ends |
 | Usage | Mid `done` usage goes on `RUN_FINISHED` (`success` or `cancelled`) as one entry `{inputTokens, outputTokens, totalTokens}`; all-zero usage is left out, since voco's `Usage::default()` means "not reported" and AG-UI forbids a zero for a count with no data; `totalTokens` is left out if the sum overflows | Always sending usage: the fakes would report zeros as data |
 | Cancel | `cancel_turn` (the MCP `cancel`, or `TurnAction::Cancel(CancelTarget::Turn)`) closes an open message, then `RUN_FINISHED` with outcome `{"type":"cancelled"}`; AG-UI 1.0 lifecycle: a run stopped on purpose MUST close with the cancelled outcome | `RUN_ERROR`: the spec reserves it for failures, and a consumer must show it as one. `success`: forbidden for a stopped run |
-| Interleaved turns | An event of a new turn while another run is open cancels that run first (AG-UI forbids `RUN_STARTED` while a run is active); later events of a closed turn are dropped | Buffering the new turn until the old run ends: voco starts a new turn only after the old one is interrupted, and AG-UI forbids events after a run closes |
+| Interleaved turns | An event of a new turn while another run is open cancels that run first (AG-UI forbids `RUN_STARTED` while a run is active); later events of a closed turn are dropped, for the 1024 most recently closed turns (older ones are forgotten so memory stays bounded; see enhancements) | Buffering the new turn until the old run ends: voco starts a new turn only after the old one is interrupted, and AG-UI forbids events after a run closes |
 | Mid error | `RUN_ERROR { message, code: "mid_error" }`, open message left unclosed (AG-UI 1.0 lifecycle: `RUN_ERROR` ends whatever was still open along with the run); this includes voco-mcp's "the turn stopped unexpectedly" | Closing the message first: `TEXT_MESSAGE_END` would mark cut-off text complete, and unlike cancel the spec does not ask for it |
 | Tool calls | Mid `tool_call` maps to `TOOL_CALL_START` (`toolCallId`, `toolCallName`, `parentMessageId` when the turn has a text message), `TOOL_CALL_ARGS` with the whole argument string (left out when empty), `TOOL_CALL_END` | Leaving tool calls unmapped: AG-UI has events for exactly this |
 | Not mapped | Mid `audio`, Tts `audio` (AG-UI has no audio event; samples go separately, as on the M3b wire); Stt events other than a non-empty final (see the follow-up rows below; AG-UI user input arrives with the run request, and partials are revised rather than appended); `TurnSignal` and `TurnAction` other than cancel | `CUSTOM` events for audio and partial transcripts: a later, additive choice (see enhancements) |
@@ -86,7 +86,7 @@ AG-UI; the event bus as the source; one turn with an interruption as the accepta
 | `cancel_turn` | `TEXT_MESSAGE_END` if open, `RUN_FINISHED` cancelled |
 | Stt `final`, non-empty (follow-up) | `CUSTOM` `voco.transcript`, after `RUN_STARTED` if the turn is new |
 | Stt `final` empty, other Stt events | none |
-| any event of a closed turn | none |
+| any event of a closed turn (one of the 1024 most recent) | none |
 
 ### Dependencies
 

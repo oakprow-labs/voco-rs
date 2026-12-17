@@ -623,16 +623,18 @@ let such consumers parse `CUSTOM` themselves.
 
 **Source.** PR #47.
 
-### AG-UI mapper remembers every closed turn
+### AG-UI mapper forgets turns closed more than 1024 turns ago
 
-**Limit.** `AguiMapper` keeps the id of every closed turn so late events of a
-turn are dropped; the set grows by one id per turn.
+**Limit.** `AguiMapper` remembers the 1024 most recently closed turns (oldest
+evicted first), so its memory is bounded. A late event of a turn that closed
+more than 1024 turns earlier is no longer dropped: it starts a run again.
 
-**When it matters.** A session with very many turns (8 bytes per turn).
+**When it matters.** A caller that delivers an event more than 1024 turns late,
+which the engine's ordering does not produce.
 
-**Options.** Keep only the highest closed id, if turn ids become strictly
-increasing per session (recommended once the engine guarantees it); cap the
-set, oldest first.
+**Options.** Keep only the highest closed id, once every way of feeding the
+mapper guarantees strictly increasing turn ids (`TurnId` has a public
+constructor, so today any id can be passed); raise the bound.
 
 **Source.** M5a part 2.
 
