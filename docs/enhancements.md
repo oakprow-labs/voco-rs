@@ -555,6 +555,16 @@ after a timeout (recommended); a cap on retained sessions, oldest first.
 
 **Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
 
+### No abandon error after a Mid event at the last seq
+
+**Limit.** Once a turn has recorded a Mid event at seq `u64::MAX`, `abandon_turn` cannot add its error event, because the Mid gate refuses a second event at that seq (`crates/voco-mcp/src/session.rs`).
+
+**When it matters.** Practically never: a producer would have to emit 2^64 - 1 events in one turn, and then the turn would have to be abandoned.
+
+**Options.** Let the abandon error bypass the gate when the gate is already at `u64::MAX` (recommended; the same path the overlong replacement uses); leave it, since the turn already ended with an error event.
+
+**Source.** PR #83, which removed the entry for the overlong event at the last seq.
+
 ### TTS errors are not recorded in MCP sessions
 
 **Limit.** An `Err` from the TTS stream ends the turn without an event: the
