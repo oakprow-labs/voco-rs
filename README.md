@@ -93,7 +93,7 @@ from 60%, Partial below that, Missing at 0.
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling and speculation on fakes. No real echo canceller; speculative TTS is not built |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
-| Adapter and transport | Mostly works | Python sample STT and TTS run as child processes with cancel. No WebSocket transport yet |
+| Adapter and transport | Partial | Python sample STT and TTS run as child processes with cancel, and a WebSocket transport works against a scripted peer. No client-facing WebSocket, Opus or speech-to-speech crate yet |
 
 [docs/PROGRESS.md](docs/PROGRESS.md) gives the evidence for every tile and how
 the score is weighted.
@@ -113,7 +113,7 @@ the next release.
 | [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad`, the silence `Endpointer` and the end-of-turn hold logic |
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
-| [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake and the reframer |
+| [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |
 | [`voco-wire`](crates/voco-wire) | The provisional versioned JSON wire format for events |
 | [`voco-ffi`](crates/voco-ffi) | The safe session facade under the C ABI, over a scripted conversation; meant to be shared by the later bindings |

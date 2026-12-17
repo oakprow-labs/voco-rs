@@ -160,26 +160,6 @@ note now says "up to one device buffer"); leave the name.
 **Source.** 0.1.0 freeze stress test (audio engine shard);
 [api-m3.md](api-m3.md), "Counter"; `crates/voco-audio/tests/engine.rs`.
 
-### The resampler refuses four common upsampling pairs
-
-**Limit.** `Resampler::new` refuses a pair whose reduced target rate needs
-more than 1024 filter phases (see [api-m3.md](api-m3.md), "Resampler").
-Four pairs of common rates are refused: 11025 to 32000 Hz (441:1280),
-11025 to 96000 Hz (147:1280), 11025 to 192000 Hz (147:2560) and 22050 to
-192000 Hz (147:1280). Among the common rates from 8 kHz to 192 kHz these are
-the only four; every pair with 16 kHz, the engine's capture rate, is accepted.
-
-**When it matters.** For a caller that resamples old 11.025 or 22.05 kHz
-material up to 32, 96 or 192 kHz, for example to play it on a device at one
-of those rates.
-
-**Options.** Compute a phase on the fly for large phase counts instead of
-holding a table (recommended, inside `resample.rs`, no API change); raise the
-phase limit, which grows the table; resample in two stages.
-
-**Source.** [PR #7](https://github.com/oakprow-labs/voco-rs/pull/7) and its
-Revisit line; named by the 0.1.0 freeze stress test (resampler shard).
-
 ### 4B: an open VAD model trained on data we disclose
 
 **Limit.** The `earshot` backend's weights don't say what data they were trained on. The research found no ready-made detector that passes the licence rule with permissive code, permissive weights, and training data that is both documented and permissively licensed. Silero, MarbleNet, pyannote and SpeechBrain each use, or may use, non-commercial, share-alike, research-only or paid data, or name none. FireRedVAD and earshot don't name theirs.
@@ -194,6 +174,18 @@ Revisit line; named by the 0.1.0 freeze stress test (resampler shard).
 Not a milestone yet: it waits on the owner's decision.
 
 **Source.** Licence checks of 2026-12-15: https://huggingface.co/FireRedTeam/FireRedVAD, https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0, https://github.com/snakers4/silero-vad/wiki/FAQ, https://raw.githubusercontent.com/NVIDIA/NeMo/main/LICENSE, https://raw.githubusercontent.com/MontrealCorpusTools/Montreal-Forced-Aligner/main/LICENSE, https://mfa-models.readthedocs.io/en/latest/acoustic/English/English%20MFA%20acoustic%20model%20v3_0_0.html, https://github.com/sonos/tract.
+
+## Echo cancellation
+
+### Double talk with the sonora backend is unmeasured
+
+**Limit.** `SonoraAec` is tested on echo-only input and on near-end-only input. With a synthetic near-end voice (a 1 kHz tone, or low-passed noise with a 4 Hz envelope) over the echo, the output was 4 to 7 dB quieter than the voice and did not follow it closely, so barge-in speech that overlaps the agent's voice may be attenuated. Synthetic signals may not represent speech, so this is a measurement gap, not a verdict.
+
+**When it matters.** Before the backend is the default for speaker use: attenuated user speech delays the VAD and the barge-in decision.
+
+**Options.** Add double-talk cases to the M4a real-data run, with LibriSpeech or MUSAN near-end speech and LJSpeech as the far end, and report near-end level and echo return loss (recommended); try `EchoCanceller3Config` tuning through `sonora` (a larger public surface); switch to `webrtc-audio-processing` where a C++ build is allowed.
+
+**Source.** M7 part 2 PR; `crates/voco-aec/tests/sonora.rs`; [api-m7.md](api-m7.md), "Part 2".
 
 ## Test data
 

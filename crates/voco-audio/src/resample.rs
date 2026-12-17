@@ -3,7 +3,8 @@ use std::f64::consts::PI;
 use crate::AudioError;
 
 const ZERO_CROSSINGS: f64 = 8.0;
-const MAX_PHASES: u64 = 1024;
+const MAX_DOWN_PHASES: u64 = 1024;
+const MAX_UP_PHASES: u64 = 2560;
 const MAX_TABLE: u64 = 65_536;
 
 #[derive(Debug)]
@@ -57,25 +58,28 @@ fn half_taps(from: u64, to: u64) -> u64 {
     (ZERO_CROSSINGS / scale(from, to)).ceil() as u64
 }
 
+fn fill_kernel(kernel: &mut [f32], phase: u64, to: u64, scale: f64, half: usize) {
+    let left = half - 1;
+    let frac = phase as f64 / to as f64;
+    for (k, weight) in kernel.iter_mut().enumerate() {
+        let d = k as f64 - left as f64 - frac;
+        *weight = (scale * sinc(scale * d) * blackman(d / half as f64)) as f32;
+    }
+    let sum: f32 = kernel.iter().sum();
+    if sum != 0.0 {
+        kernel.iter_mut().for_each(|w| *w /= sum);
+    }
+}
+
 impl Filter {
     fn new(from: u64, to: u64) -> Self {
         let scale = scale(from, to);
         let half = half_taps(from, to) as usize;
         let taps = 2 * half;
         let left = half - 1;
-        let mut kernels = Vec::with_capacity(to as usize * taps);
-        for phase in 0..to {
-            let frac = phase as f64 / to as f64;
-            let start = kernels.len();
-            for k in 0..taps {
-                let d = k as f64 - left as f64 - frac;
-                let weight = scale * sinc(scale * d) * blackman(d / half as f64);
-                kernels.push(weight as f32);
-            }
-            let sum: f32 = kernels[start..].iter().sum();
-            if sum != 0.0 {
-                kernels[start..].iter_mut().for_each(|w| *w /= sum);
-            }
+        let mut kernels = vec![0.0; to as usize * taps];
+        for (phase, kernel) in kernels.chunks_exact_mut(taps).enumerate() {
+            fill_kernel(kernel, phase as u64, to, scale, half);
         }
         Self {
             from,
@@ -118,7 +122,7 @@ impl Filter {
 }
 
 impl Resampler {
-    /// Creates a resampler from `from_hz` to `to_hz`. Fails with [`AudioError::InvalidConfig`] for a rate of 0 Hz, or for a ratio that needs more than 1024 filter phases or a filter table of more than 65536 coefficients.
+    /// Creates a resampler from `from_hz` to `to_hz`. Fails with [`AudioError::InvalidConfig`] for a rate of 0 Hz, for an upsampling ratio that needs more than 2560 filter phases, for a downsampling ratio that needs more than 1024, or for a ratio within those limits whose filter table would hold more than 65536 coefficients.
     pub fn new(from_hz: u32, to_hz: u32) -> Result<Self, AudioError> {
         if from_hz == 0 || to_hz == 0 {
             return Err(AudioError::InvalidConfig(
@@ -129,9 +133,14 @@ impl Resampler {
         let (from, to) = (u64::from(from_hz) / divisor, u64::from(to_hz) / divisor);
         let mode = if from == to {
             Mode::Passthrough
-        } else if to > MAX_PHASES {
+        } else if to > MAX_UP_PHASES || (from > to && to > MAX_DOWN_PHASES) {
+            let limit = if from > to {
+                MAX_DOWN_PHASES
+            } else {
+                MAX_UP_PHASES
+            };
             return Err(AudioError::InvalidConfig(format!(
-                "resampling {from_hz} Hz to {to_hz} Hz needs more than {MAX_PHASES} filter phases"
+                "resampling {from_hz} Hz to {to_hz} Hz needs more than {limit} filter phases"
             )));
         } else if to.saturating_mul(2 * half_taps(from, to)) > MAX_TABLE {
             return Err(AudioError::InvalidConfig(format!(

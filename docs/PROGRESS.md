@@ -98,5 +98,6 @@ Overall score: 52%.
 | Adapter and transport | Child-process adapter over stdio: Python sample STT and TTS run as subprocesses | M9a | verified | `crates/voco-adapter/tests/process.rs:227` |
 | Adapter and transport | Cancel stops a sample TTS within 100 ms | M9a | verified | `crates/voco-adapter/tests/process.rs:342` |
 | Adapter and transport | A killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:366` |
+| Adapter and transport | WebSocket adapter transport, against a scripted in-process peer | M9a | unchecked | `crates/voco-adapter/tests/websocket.rs:200` |
 | Adapter and transport | WebSocket client transport | M10 | missing | none: not started |
 | Adapter and transport | Realtime-style speech-to-speech compatibility crate, and Opus | M10 | missing | none: not started |

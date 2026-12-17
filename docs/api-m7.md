@@ -62,3 +62,21 @@ The real AEC backend and its dependency; aligning the tap and the capture (delay
 | Reset | `reset` drops the remainder; call it with `Aec::reset`, after a flush of playback or a device restart | Keeping the remainder on reset: it would join audio from before and after the break into one frame |
 
 Tests: `crates/voco-aec/tests/reframe.rs` (zero frame length; `MAX_FRAME_LEN - 1`, `MAX_FRAME_LEN` (and a whole frame of it pushed through), `MAX_FRAME_LEN + 1`, `usize::MAX / 4 + 1` and `usize::MAX`; frame length 1; chunks of 1, `frame_len - 1`, `frame_len`, `frame_len + 1` and many frames at once; the remainder carried across pushes of varied length, including empty ones; reset; each flush with nothing, one short of a frame and a partial frame pending; padding not leaking into later frames; a failing callback on a chunk frame and on a buffered frame; every frame exactly `frame_len` long; a bit-for-bit round trip of 16000 samples through `PassthroughAec` with the far end and the capture each reframed).
+
+## Part 2: a real backend, `SonoraAec` (provisional)
+
+Spec section 3.3 prefers WebRTC AEC3 through `webrtc-audio-processing` (a C++ build) and names `sonora-aec3` (pure Rust, BSD-3) as the fallback. `SonoraAec` in `voco-aec` (feature `sonora`, off by default) is the fallback, provisional until the owner answers the spec's AEC question. It depends on the `sonora` crate 0.3.0 (BSD-3-Clause), because `sonora-aec3` alone has only the 64-sample block processor and no frame, band-splitting or delay wrapper; `sonora` adds them. The dependencies the feature pulls in are MIT, Apache-2.0, BSD-3-Clause, Zlib or Unicode-3.0.
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Name and shape | `SonoraAec::new(sample_rate) -> Result<SonoraAec, AecError>`, implements `Aec`; the names are the author's own and provisional | `new(sample_rate, frame_len)` as in `PassthroughAec`: AEC3 works in 10 ms frames, so a second number could only be refused |
+| Frames | `frame_len() == sample_rate / 100`. A rate outside 8000 to 48000 or not a multiple of 100 is `AecError::InvalidConfig` | Accepting any rate `sonora` takes (to 384000): 10 ms frames above 48 kHz are not documented anywhere in voco |
+| Stages | Only the echo canceller runs: noise suppression, gain control and the other stages are off, with `sonora`'s default echo canceller settings (high-pass filter on) | The full pipeline: voco has its own VAD and gain handling, and the other stages would change the audio the STT hears |
+| Delay | None is set: AEC3 estimates the far-end to capture delay itself | `set_stream_delay_ms`: needs the device latency, which the engine does not report |
+| Errors | `sonora::Error` becomes `AecError::Backend(text)` | A new variant |
+| Reset | Builds a fresh `AudioProcessing` (it allocates; `reset` is not on the audio thread) | `AudioProcessing::initialize`: does not clear the adaptive state documented anywhere we found |
+| Safety | `voco-aec` stays `unsafe`-free. `sonora-simd`, `sonora-fft` and `sonora-aec3`'s NEON code use `unsafe` inside the dependency | Writing our own AEC: months of work and no better tested |
+
+Measured on the synthetic echo of `crates/voco-aec/tests/sonora.rs` (speech-like noise far end, a 0.5 tap and a 0.2 tap 37 samples later; debug build; one run): echo-only ERLE over the last 3 s of 12 s is 45.4 dB at 16 kHz with a 40 ms delay, 46.4 dB at 120 ms, 41.2 dB at 48 kHz with 40 ms, and already 45 dB 2 s in. The test requires at least 35 dB. A 1 kHz or 2 kHz tone with a silent far end comes back with 42 dB or more of its energy in the same tone (the filter shifts its phase) and its amplitude within 0.5 dB (test limit: 40 dB and 1 dB). A reset canceller gives the same output as a new one.
+
+Not covered: double talk. A synthetic near-end voice over an echo came back 4 to 7 dB quieter and no longer matched the input, so no test requires it; it needs the real recordings of M4a. See [enhancements.md](enhancements.md), "Double talk with the sonora backend is unmeasured".
