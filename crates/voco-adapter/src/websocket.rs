@@ -1,0 +1,206 @@
+use std::collections::VecDeque;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use futures::{FutureExt, Sink, Stream, StreamExt, ready};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::time::timeout;
+use tokio_tungstenite::connect_async_with_config;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use voco_core::Error;
+
+use crate::launch::{Channel, Launch};
+
+/// The most bytes one message may hold: a frame of 2^24 samples, the largest
+/// the reader accepts.
+const MAX_MESSAGE_BYTES: usize = 1 << 26;
+
+/// A [`Launch`] that connects to a backend's WebSocket server.
+///
+/// The messages are those of the stdio adapter: each line is one text
+/// message, without its newline, and the samples of an `audio` message are
+/// one binary message right after it (none for a frame of zero samples). A
+/// cancel closes the connection after the `cancel` message, as it closes the
+/// pipes of a child. Only `ws://` addresses work; there is no TLS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WebSocketLaunch {
+    /// The address of the backend, such as `ws://127.0.0.1:9000`.
+    pub url: String,
+    /// How long the TCP connection and the WebSocket handshake may take.
+    /// Default 5 seconds.
+    pub connect_timeout: Duration,
+}
+
+impl WebSocketLaunch {
+    /// Makes a launcher that connects to `url` with the default
+    /// [`connect_timeout`](WebSocketLaunch::connect_timeout).
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            connect_timeout: Duration::from_secs(5),
+        }
+    }
+
+    /// Sets [`connect_timeout`](WebSocketLaunch::connect_timeout).
+    pub fn connect_timeout(mut self, value: Duration) -> Self {
+        self.connect_timeout = value;
+        self
+    }
+}
+
+impl Launch for WebSocketLaunch {
+    fn launch(&self) -> BoxFuture<'static, Result<Channel, Error>> {
+        let url = self.url.clone();
+        let wait = self.connect_timeout;
+        async move {
+            let failed = |e: &dyn std::fmt::Display| {
+                Error::Backend(format!("adapter: connecting to {url}: {e}"))
+            };
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(MAX_MESSAGE_BYTES))
+                .max_frame_size(Some(MAX_MESSAGE_BYTES));
+            let connecting = connect_async_with_config(url.as_str(), Some(config), true);
+            let (socket, _) = timeout(wait, connecting)
+                .await
+                .map_err(|_| failed(&format_args!("timed out after {wait:?}")))?
+                .map_err(|e| failed(&e))?;
+            let (sink, stream) = socket.split();
+            Ok(Channel::new(
+                MessageReader::new(stream),
+                MessageWriter::new(sink),
+            ))
+        }
+        .boxed()
+    }
+}
+
+struct MessageReader<S> {
+    stream: S,
+    pending: Vec<u8>,
+    at: usize,
+}
+
+impl<S> MessageReader<S> {
+    fn new(stream: S) -> Self {
+        Self {
+            stream,
+            pending: Vec::new(),
+            at: 0,
+        }
+    }
+}
+
+impl<S: Stream<Item = Result<Message, WsError>> + Unpin> AsyncRead for MessageReader<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        loop {
+            if this.at < this.pending.len() {
+                let take = buf.remaining().min(this.pending.len() - this.at);
+                buf.put_slice(&this.pending[this.at..this.at + take]);
+                this.at += take;
+                return Poll::Ready(Ok(()));
+            }
+            match ready!(Pin::new(&mut this.stream).poll_next(cx)) {
+                None | Some(Ok(Message::Close(_))) => return Poll::Ready(Ok(())),
+                Some(Err(WsError::ConnectionClosed | WsError::AlreadyClosed)) => {
+                    return Poll::Ready(Ok(()));
+                }
+                Some(Err(e)) => return Poll::Ready(Err(io::Error::other(e))),
+                Some(Ok(Message::Text(text))) => {
+                    this.pending.clear();
+                    this.pending.extend_from_slice(text.as_bytes());
+                    this.pending.push(b'\n');
+                    this.at = 0;
+                }
+                Some(Ok(Message::Binary(bytes))) => {
+                    this.pending.clear();
+                    this.pending.extend_from_slice(&bytes);
+                    this.at = 0;
+                }
+                Some(Ok(_)) => {}
+            }
+        }
+    }
+}
+
+struct MessageWriter<S> {
+    sink: S,
+    buffer: Vec<u8>,
+    queued: VecDeque<Message>,
+}
+
+impl<S> MessageWriter<S> {
+    fn new(sink: S) -> Self {
+        Self {
+            sink,
+            buffer: Vec::new(),
+            queued: VecDeque::new(),
+        }
+    }
+
+    fn queue_buffer(&mut self) -> io::Result<()> {
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let bytes = std::mem::take(&mut self.buffer);
+        let (line, samples) = match bytes.iter().position(|&b| b == b'\n') {
+            Some(end) => (&bytes[..end], &bytes[end + 1..]),
+            None => (&bytes[..], &bytes[..0]),
+        };
+        let line =
+            std::str::from_utf8(line).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        self.queued.push_back(Message::text(line));
+        if !samples.is_empty() {
+            self.queued.push_back(Message::binary(samples.to_vec()));
+        }
+        Ok(())
+    }
+}
+
+impl<S: Sink<Message, Error = WsError> + Unpin> MessageWriter<S> {
+    fn poll_send(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        while !self.queued.is_empty() {
+            ready!(Pin::new(&mut self.sink).poll_ready(cx)).map_err(io::Error::other)?;
+            if let Some(message) = self.queued.pop_front() {
+                Pin::new(&mut self.sink)
+                    .start_send(message)
+                    .map_err(io::Error::other)?;
+            }
+        }
+        Pin::new(&mut self.sink)
+            .poll_flush(cx)
+            .map_err(io::Error::other)
+    }
+}
+
+impl<S: Sink<Message, Error = WsError> + Unpin> AsyncWrite for MessageWriter<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.buffer.extend_from_slice(buf);
+        Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.queue_buffer()?;
+        self.poll_send(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.buffer.clear();
+        self.queued.clear();
+        ready!(Pin::new(&mut self.sink).poll_close(cx)).map_err(io::Error::other)?;
+        Poll::Ready(Ok(()))
+    }
+}
