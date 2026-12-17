@@ -45,7 +45,7 @@ pub struct Segment {
 #[non_exhaustive]
 pub struct ArchiveMember {
     /// The member's name exactly as the tar header gives it, 1 to 256 bytes with no
-    /// NUL.
+    /// NUL, and not only whitespace.
     pub path: String,
     /// How many bytes from the start of the archive to request. At least 1, and
     /// long enough to contain the whole member once compressed.
@@ -358,7 +358,7 @@ fn build_archive(raw: &RawClip) -> Result<Option<ArchiveMember>, Error> {
     }
     if path.trim().is_empty() || path.len() > MAX_MEMBER_NAME || path.contains('\0') {
         return Err(invalid(format!(
-            "clip {}: member must be a tar name of 1 to {MAX_MEMBER_NAME} bytes",
+            "clip {}: member must be a tar name of 1 to {MAX_MEMBER_NAME} bytes with no NUL, and must not be empty or only whitespace",
             raw.id
         )));
     }

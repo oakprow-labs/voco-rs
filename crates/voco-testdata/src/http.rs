@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Body, Bytes};
@@ -188,9 +188,11 @@ impl HttpFetcher {
         self
     }
 
-    /// Sets the longest wait honoured from a `Retry-After` of a whole number of
-    /// seconds on a 429 or 503 (default 30 s); a longer one waits `max`. Without a
-    /// usable `Retry-After` the doubling retry delay applies.
+    /// Sets the longest wait honoured from a `Retry-After` on a 429 or 503 (default
+    /// 30 s), given as a whole number of seconds or as an IMF-fixdate (measured
+    /// against the system clock; a date already past waits not at all); a longer
+    /// one waits `max`. Without a usable `Retry-After` the doubling retry delay
+    /// applies.
     pub fn with_max_retry_after(mut self, max: Duration) -> Self {
         self.max_retry_after = max;
         self
@@ -491,12 +493,76 @@ fn limit_error(max_bytes: u64) -> Failure {
 }
 
 fn retry_after_wait(value: &str, max: Duration) -> Option<Duration> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO);
+    retry_after_wait_at(value, max, now)
+}
+
+fn retry_after_wait_at(value: &str, max: Duration, now: Duration) -> Option<Duration> {
     let value = value.trim();
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+    let wait = if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        Duration::from_secs(value.parse().unwrap_or(u64::MAX))
+    } else {
+        Duration::from_secs(http_date_to_unix(value)?).saturating_sub(now)
+    };
+    Some(wait.min(max))
+}
+
+const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Reads the IMF-fixdate form of RFC 9110 section 5.6.7, such as
+/// `Sun, 06 Nov 1994 08:49:37 GMT`, and nothing else: names are case-sensitive,
+/// every number has its full width, and the obsolete RFC 850 and asctime forms
+/// are refused. The weekday name must be one of the seven but is not checked
+/// against the date, and second 60 (a leap second) is refused.
+fn http_date_to_unix(value: &str) -> Option<u64> {
+    let b = value.as_bytes();
+    if b.len() != 29
+        || !WEEKDAYS.contains(&value.get(..3)?)
+        || &b[3..5] != b", "
+        || b[7] != b' '
+        || b[11] != b' '
+        || b[16] != b' '
+        || b[19] != b':'
+        || b[22] != b':'
+        || &b[25..] != b" GMT"
+    {
         return None;
     }
-    let seconds = Duration::from_secs(value.parse().unwrap_or(u64::MAX));
-    Some(if seconds <= max { seconds } else { max })
+    let number = |range: std::ops::Range<usize>| -> Option<u64> { decimal(value.get(range)?) };
+    let day = number(5..7)?;
+    let month_name = value.get(8..11)?;
+    let month = MONTHS.iter().position(|m| *m == month_name)? as u64 + 1;
+    let year = number(12..16)?;
+    let (hour, minute, second) = (number(17..19)?, number(20..22)?, number(23..25)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if year < 1970 || day < 1 || day > month_days || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// Days from 1970-01-01 to the given date, for a year from 1970 on. Years are
+/// counted from 1 March so the leap day falls at the end of each year.
+fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year / 400;
+    let year_of_era = year % 400;
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn fetch_error(message: String) -> Error {
@@ -628,10 +694,131 @@ mod tests {
             "+1",
             "1.5",
             "1s",
-            "Wed, 21 Oct 2015 07:28:00 GMT",
+            "Wednesday, 21-Oct-15 07:28:00 GMT",
         ] {
             assert_eq!(retry_after_wait(value, SECOND), None, "{value:?}");
         }
+    }
+
+    const RFC_EXAMPLE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
+    const RFC_EXAMPLE_UNIX: u64 = 784_111_777;
+
+    fn unix(value: &str) -> Option<u64> {
+        http_date_to_unix(value)
+    }
+
+    #[test]
+    fn the_rfc_example_date_is_its_known_unix_time() {
+        assert_eq!(unix(RFC_EXAMPLE), Some(RFC_EXAMPLE_UNIX));
+    }
+
+    #[test]
+    fn boundary_days_convert_exactly() {
+        assert_eq!(unix("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(unix("Thu, 01 Jan 1970 00:00:01 GMT"), Some(1));
+        assert_eq!(unix("Thu, 29 Feb 2024 00:00:00 GMT"), Some(1_709_164_800));
+        assert_eq!(unix("Fri, 01 Mar 2024 00:00:00 GMT"), Some(1_709_251_200));
+        assert_eq!(unix("Tue, 31 Dec 2024 23:59:59 GMT"), Some(1_735_689_599));
+        assert_eq!(unix("Wed, 31 Dec 1969 23:59:59 GMT"), None);
+        assert_eq!(unix("Sat, 29 Feb 2000 12:00:00 GMT"), Some(951_825_600));
+    }
+
+    #[test]
+    fn impossible_dates_and_times_are_refused() {
+        for value in [
+            "Thu, 29 Feb 2023 00:00:00 GMT",
+            "Sat, 29 Feb 1900 00:00:00 GMT",
+            "Mon, 31 Apr 2024 00:00:00 GMT",
+            "Mon, 00 Jan 2024 00:00:00 GMT",
+            "Mon, 32 Jan 2024 00:00:00 GMT",
+            "Mon, 01 Jan 2024 24:00:00 GMT",
+            "Mon, 01 Jan 2024 00:60:00 GMT",
+            "Mon, 01 Jan 2024 00:00:60 GMT",
+            "Mon, 01 Jan 2024 00:00:61 GMT",
+        ] {
+            assert_eq!(unix(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_exact_imf_fixdate_form_is_read() {
+        for value in [
+            "sun, 06 Nov 1994 08:49:37 GMT",
+            "SUN, 06 Nov 1994 08:49:37 GMT",
+            "Xyz, 06 Nov 1994 08:49:37 GMT",
+            "Sun, 06 nov 1994 08:49:37 GMT",
+            "Sun, 06 NOV 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 08:49:37 gmt",
+            "Sun, 06 Nov 1994 08:49:37",
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+            "Sun, 06 Nov 1994 08:49:37 +0000",
+            "Sun, 6 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 94 08:49:37 GMT",
+            "Sun, 06 Nov 1994 8:49:37 GMT",
+            "Sun,06 Nov 1994 08:49:37 GMT",
+            "Sun, 06  Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 08:49:37 GMT ",
+            "Sun, 06 Nov 1994 08:49:37 GMTX",
+            "Sun, +6 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+            "",
+        ] {
+            assert_eq!(unix(value), None, "{value:?}");
+        }
+        assert_eq!(unix(&format!(" {RFC_EXAMPLE}\t")), None);
+    }
+
+    #[test]
+    fn the_weekday_name_is_not_checked_against_the_date() {
+        assert_eq!(
+            unix("Mon, 06 Nov 1994 08:49:37 GMT"),
+            Some(RFC_EXAMPLE_UNIX)
+        );
+    }
+
+    fn wait_at(value: &str, max: Duration, now: u64) -> Option<Duration> {
+        retry_after_wait_at(value, max, Duration::from_secs(now))
+    }
+
+    #[test]
+    fn a_date_waits_until_it_and_is_clamped_at_both_ends() {
+        let max = Duration::from_secs(30);
+        let now = RFC_EXAMPLE_UNIX - 10;
+        assert_eq!(
+            wait_at(RFC_EXAMPLE, max, now),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(wait_at(RFC_EXAMPLE, max, now + 10), Some(Duration::ZERO));
+        assert_eq!(wait_at(RFC_EXAMPLE, max, now + 11), Some(Duration::ZERO));
+        assert_eq!(
+            wait_at(RFC_EXAMPLE, max, u64::MAX / 2),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(wait_at(RFC_EXAMPLE, max, RFC_EXAMPLE_UNIX - 30), Some(max));
+        assert_eq!(wait_at(RFC_EXAMPLE, max, RFC_EXAMPLE_UNIX - 31), Some(max));
+        assert_eq!(
+            wait_at(RFC_EXAMPLE, max, RFC_EXAMPLE_UNIX - 29),
+            Some(Duration::from_secs(29))
+        );
+        assert_eq!(wait_at(RFC_EXAMPLE, max, 0), Some(max));
+    }
+
+    #[test]
+    fn a_fractional_now_shortens_the_wait() {
+        let now = Duration::from_millis(1_000 * (RFC_EXAMPLE_UNIX - 10) + 250);
+        assert_eq!(
+            retry_after_wait_at(RFC_EXAMPLE, Duration::from_secs(30), now),
+            Some(Duration::from_millis(9_750))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_date_has_no_wait() {
+        assert_eq!(
+            wait_at("Sunday, 06-Nov-94 08:49:37 GMT", Duration::from_secs(30), 0),
+            None
+        );
     }
 
     #[test]

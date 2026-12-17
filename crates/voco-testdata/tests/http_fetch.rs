@@ -698,7 +698,9 @@ fn an_unusable_retry_after_falls_back_to_the_doubling_delay() {
         "3.5",
         "+3",
         "0x10",
-        "Wed, 21 Oct 2015 07:28:00 GMT",
+        "Wednesday, 21-Oct-15 07:28:00 GMT",
+        "Wed Oct 21 07:28:00 2015",
+        "Wed, 21 Oct 2015 07:28:00",
     ] {
         let server = once_then_ok(status_with_retry_after(503, value));
         let fetcher =
@@ -708,6 +710,18 @@ fn an_unusable_retry_after_falls_back_to_the_doubling_delay() {
         assert!(took < Duration::from_secs(2), "{value}: {took:?}");
         assert_eq!(server.count(), 2, "{value}");
     }
+}
+
+#[test]
+fn a_retry_after_date_in_the_past_retries_at_once() {
+    let server = once_then_ok(status_with_retry_after(
+        503,
+        "Sun, 06 Nov 1994 08:49:37 GMT",
+    ));
+    let fetcher = retry_after_fetcher(&server, Duration::from_secs(3), Duration::from_secs(5));
+    let took = timed_fetch(fetcher, Duration::from_secs(5));
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(server.count(), 2);
 }
 
 #[test]

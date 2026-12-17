@@ -50,7 +50,8 @@ pub fn write_wav(audio: &Audio) -> Vec<u8> {
 /// Returns [`Error::InvalidWav`] if the bytes are not a RIFF/WAVE file, a chunk
 /// is truncated, the `data` chunk is missing, comes before `fmt `, or has an odd
 /// length, or the format is anything but PCM, one channel, 16 bits at a non-zero
-/// sample rate.
+/// sample rate. A `WAVE_FORMAT_EXTENSIBLE` header is accepted when its sub-format
+/// is PCM, its extension is complete (at least 22 bytes) and its valid bits are 16.
 pub fn read_wav(bytes: &[u8]) -> Result<Audio, Error> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(invalid("not a RIFF/WAVE file"));
@@ -89,6 +90,11 @@ pub fn read_wav(bytes: &[u8]) -> Result<Audio, Error> {
     Err(invalid("no data chunk"))
 }
 
+const EXTENSIBLE: u16 = 0xfffe;
+const PCM_SUBFORMAT: [u8; 16] = [
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+];
+
 fn parse_fmt(body: &[u8]) -> Result<u32, Error> {
     if body.len() < 16 {
         return Err(invalid("short fmt chunk"));
@@ -97,13 +103,33 @@ fn parse_fmt(body: &[u8]) -> Result<u32, Error> {
     let channels = u16::from_le_bytes([body[2], body[3]]);
     let rate = le_u32(&body[4..]);
     let bits = u16::from_le_bytes([body[14], body[15]]);
-    if tag != 1 || channels != 1 || bits != 16 {
+    let pcm = match tag {
+        1 => true,
+        EXTENSIBLE => is_pcm_extension(body),
+        _ => false,
+    };
+    if !pcm || channels != 1 || bits != 16 {
         return Err(invalid("only PCM16 mono is supported"));
     }
     if rate == 0 {
         return Err(invalid("zero sample rate"));
     }
     Ok(rate)
+}
+
+fn is_pcm_extension(body: &[u8]) -> bool {
+    let Some(extension) = body.get(16..) else {
+        return false;
+    };
+    let [size_lo, size_hi, rest @ ..] = extension else {
+        return false;
+    };
+    let size = usize::from(u16::from_le_bytes([*size_lo, *size_hi]));
+    if size < 22 || rest.len() < size {
+        return false;
+    }
+    let valid_bits = u16::from_le_bytes([rest[0], rest[1]]);
+    valid_bits == 16 && rest[6..22] == PCM_SUBFORMAT
 }
 
 fn le_u32(bytes: &[u8]) -> u32 {
