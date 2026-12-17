@@ -393,8 +393,7 @@ and record the text sent to the private request as agent text at promotion
 buffered start and resume the new request from the text range it covers; leave
 speculative TTS to direct `Speculator` users.
 
-**Source.** [api-m8b.md](api-m8b.md), "Part 3: speculative TTS"; M8b speculative
-TTS pull request.
+**Source.** [api-m8b.md](api-m8b.md), "Part 3: speculative TTS"; pull request #93.
 
 ### The Mid crates do not order history and tools for the prefix cache
 
