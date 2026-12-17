@@ -8,7 +8,9 @@ fn config() -> DeviceConfig {
     DeviceConfig::new(48_000, 480)
 }
 
-fn fill(value: f32) -> Box<dyn FnMut(&mut [f32]) + Send> {
+type Output = Box<dyn FnMut(&mut [f32]) + Send>;
+
+fn fill(value: f32) -> Output {
     Box::new(move |buf| buf.fill(value))
 }
 
@@ -27,7 +29,7 @@ fn a_second_start_on_a_tick_boundary_is_refused() -> Result<(), AudioError> {
     device.advance(TICK);
     assert!(refused(start(&mut device, 1.0)));
     device.advance(TICK);
-    assert_eq!(device.frames_played(), 3 * 480);
+    assert_eq!(device.frames_played(), 2 * 480);
     Ok(())
 }
 

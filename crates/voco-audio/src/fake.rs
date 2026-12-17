@@ -4,12 +4,21 @@ use std::time::Duration;
 use crate::{AudioDevice, AudioError, DeviceConfig, InputCallback, OutputCallback};
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
+const PADDING_BITS: u32 = 0x7FC0_0001;
+
+fn padding() -> f32 {
+    f32::from_bits(PADDING_BITS)
+}
+
+fn is_padding(sample: f32) -> bool {
+    sample.to_bits() == PADDING_BITS
+}
 
 type InputFn = Box<dyn FnMut(u64) -> f32 + Send>;
 
 /// A device on a virtual clock, for tests that need no sound card and no waiting.
 ///
-/// The clock moves only through [`advance`](FakeDevice::advance). Tick `k` fires when `k * buffer_frames / sample_rate` is not after the clock, so the callbacks run in the caller's thread. The input callback is fed from a function of the sample index, and the output can be recorded. Audible output frames are counted by marking the buffer before each output callback and counting what the callback overwrote.
+/// The clock moves only through [`advance`](FakeDevice::advance). Tick `k` fires when `k * buffer_frames / sample_rate` is not after the clock, so the callbacks run in the caller's thread. Like the cpal device, it refuses a second `start` with [`AudioError::Device`]. The input callback is fed from a function of the sample index, and the output can be recorded. Audible output frames are counted by marking the buffer before each output callback with a NaN of a fixed payload and counting the samples that no longer carry it. A callback that writes that exact bit pattern is counted as padding; any other NaN is audio.
 pub struct FakeDevice {
     config: DeviceConfig,
     input_fn: InputFn,
@@ -17,6 +26,7 @@ pub struct FakeDevice {
     recorded: Vec<f32>,
     callbacks: Option<(OutputCallback, InputCallback)>,
     now: Duration,
+    first_tick: u64,
     fired: u64,
     settled_frames: u64,
     last_tick_frames: u64,
@@ -45,11 +55,12 @@ impl FakeDevice {
             recorded: Vec::new(),
             callbacks: None,
             now: Duration::ZERO,
+            first_tick: 0,
             fired: 0,
             settled_frames: 0,
             last_tick_frames: 0,
             input_index: 0,
-            output_scratch: vec![f32::NAN; config.buffer_frames],
+            output_scratch: vec![padding(); config.buffer_frames],
             input_scratch: vec![0.0; config.buffer_frames],
         }
     }
@@ -91,9 +102,9 @@ impl FakeDevice {
     /// Returns the recorded output of the ticks that have ended by the current time, with unwritten frames as 0.0. Empty unless [`with_recording`](FakeDevice::with_recording) was called.
     pub fn output(&self) -> &[f32] {
         let ended = match self.fired {
-            0 => 0,
-            fired if self.tick_has_ended(fired - 1) => fired,
-            fired => fired - 1,
+            fired if fired <= self.first_tick => 0,
+            fired if self.tick_has_ended(fired - 1) => fired - self.first_tick,
+            fired => fired - 1 - self.first_tick,
         };
         let end = (ended as usize * self.config.buffer_frames).min(self.recorded.len());
         &self.recorded[..end]
@@ -120,14 +131,18 @@ impl FakeDevice {
             return;
         };
         self.settled_frames += self.last_tick_frames;
-        self.output_scratch.fill(f32::NAN);
+        self.output_scratch.fill(padding());
         output(&mut self.output_scratch);
-        self.last_tick_frames = self.output_scratch.iter().filter(|s| !s.is_nan()).count() as u64;
+        self.last_tick_frames = self
+            .output_scratch
+            .iter()
+            .filter(|s| !is_padding(**s))
+            .count() as u64;
         if self.recording {
             self.recorded.extend(
                 self.output_scratch
                     .iter()
-                    .map(|s| if s.is_nan() { 0.0 } else { *s }),
+                    .map(|s| if is_padding(*s) { 0.0 } else { *s }),
             );
         }
         for sample in &mut self.input_scratch {
@@ -145,6 +160,9 @@ impl AudioDevice for FakeDevice {
     }
 
     fn start(&mut self, output: OutputCallback, input: InputCallback) -> Result<(), AudioError> {
+        if self.callbacks.is_some() {
+            return Err(AudioError::Device("device already started".into()));
+        }
         if self.config.buffer_frames == 0 || self.config.sample_rate == 0 {
             return Err(AudioError::InvalidConfig(
                 "device sample rate and buffer must be non-zero".into(),
@@ -152,7 +170,36 @@ impl AudioDevice for FakeDevice {
         }
         let period = self.tick_start_scaled(1);
         self.fired = self.now_scaled().div_ceil(period) as u64;
+        self.first_tick = self.fired;
         self.callbacks = Some((output, input));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_padding_marker_is_a_nan_that_arithmetic_does_not_produce() {
+        let zero = std::hint::black_box(0.0_f32);
+        assert!(padding().is_nan());
+        assert!(!is_padding(f32::NAN));
+        assert!(!is_padding(-f32::NAN));
+        assert!(!is_padding(zero / zero));
+        assert!(!is_padding(f32::INFINITY - f32::INFINITY));
+    }
+
+    #[test]
+    fn a_callback_that_writes_the_marker_is_counted_as_padding() {
+        let mut device = FakeDevice::new(DeviceConfig::new(48_000, 4)).with_recording();
+        let started = device.start(
+            Box::new(|buf| buf.fill(f32::from_bits(PADDING_BITS))),
+            Box::new(|_| {}),
+        );
+        assert!(started.is_ok());
+        device.advance(Duration::from_millis(1));
+        assert_eq!(device.frames_played(), 0);
+        assert!(device.output().iter().all(|s| *s == 0.0));
     }
 }

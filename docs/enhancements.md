@@ -142,60 +142,6 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [PR #11](https://github.com/oakprow-labs/voco-rs/pull/11); [api-m3.md](api-m3.md).
 
-### `FakeDevice` restarted on a tick boundary plays a tick twice
-
-**Limit.** `FakeDevice` accepts a second `start`. When it comes exactly on a
-tick boundary that has already fired, the new engine renders that tick again,
-and `frames_played()` counts the same span twice (1440 frames by 20 ms at
-48 kHz with 480-frame buffers, where at most 960 were due). `CpalDevice`
-refuses a second `start`.
-
-**When it matters.** Only for a test that restarts the fake. No test does, so
-the M3 loopback evidence is unaffected.
-
-**Options.** Make the fake refuse a second `start` with
-`AudioError::Device("device already started")`, like `CpalDevice`
-(recommended); or resume at the tick after the last one fired.
-
-**Source.** 0.1.0 freeze stress test (audio engine shard);
-`crates/voco-audio/src/fake.rs`.
-
-### `FakeDevice::output()` includes an unfinished tick when started late
-
-**Limit.** If the fake's clock is advanced before `start`, `output()` returns
-the span of the tick in progress, while `frames_played()` correctly leaves it
-out; the fake clock rule says a span counts only once it has ended.
-`output()` measures ended ticks from time zero, but the recording only holds
-ticks since `start`.
-
-**When it matters.** Only for a test that starts the fake at a clock time
-above zero and reads `output()`. No test does, so the M3 loopback evidence is
-unaffected.
-
-**Options.** Count ended ticks from the tick of `start` in `output()`
-(recommended, a few lines); or refuse `start` when the clock is not at zero.
-
-**Source.** 0.1.0 freeze stress test (audio engine shard);
-`crates/voco-audio/src/fake.rs`.
-
-### `FakeDevice` reads a NaN sample as padding
-
-**Limit.** The fake marks the output buffer with NaN before each callback and
-counts the samples the callback overwrote. A NaN in the audio itself is
-therefore counted as padding: one NaN in 480 frames gives
-`frames_played() == 479` while `played_frames() == 480`, and the sample is
-recorded as 0.0.
-
-**When it matters.** Only for a test that plays NaN audio through the fake.
-No test does, so the M3 loopback evidence is unaffected.
-
-**Options.** Mark the buffer with a NaN payload no arithmetic produces and
-compare bit patterns (recommended); or keep a per-sample written flag, which
-needs a wrapper around the callback's buffer.
-
-**Source.** 0.1.0 freeze stress test (audio engine shard);
-`crates/voco-audio/src/fake.rs`.
-
 ### The counter can lead the speaker by a full buffer
 
 **Limit.** The played-frame counter leads what the speaker has emitted by up
