@@ -14,6 +14,8 @@ pub trait Vad {
     ///
     /// Returns [`VadError::InvalidFrameLength`] when `frame` does not have
     /// [`Vad::frame_len`] samples; the detector state is unchanged in that case.
+    /// A backend may also return [`VadError::NonFiniteSample`] for a frame with a
+    /// NaN or infinite sample, again without changing its state; [`crate::EarshotVad`] does.
     fn process(&mut self, frame: &[f32]) -> Result<f32, VadError>;
     /// Clears the backend's internal state, as if no frame had been seen.
     fn reset(&mut self);
