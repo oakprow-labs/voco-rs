@@ -168,3 +168,162 @@ fn huge_downsampling_ratios_are_invalid_without_building_the_filter() {
         ));
     }
 }
+
+const BLACKMAN_ZERO_CROSSINGS: f64 = 8.0;
+
+fn sinc_ref(x: f64) -> f64 {
+    if x == 0.0 {
+        1.0
+    } else {
+        (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+    }
+}
+
+fn blackman_ref(t: f64) -> f64 {
+    let p = std::f64::consts::PI * t;
+    0.42 + 0.5 * p.cos() + 0.08 * (2.0 * p).cos()
+}
+
+/// Output n is the input convolved with a Blackman-windowed sinc, cut off at
+/// min(1, to/from) of the input Nyquist, evaluated at input time n * from / to
+/// and normalised to unit sum; the input is zero outside its length.
+fn reference(from: u64, to: u64, input: &[f32]) -> Vec<f64> {
+    let scale = (to as f64 / from as f64).min(1.0);
+    let half = (BLACKMAN_ZERO_CROSSINGS / scale).ceil() as i64;
+    let len = (input.len() as u64 * to + from / 2) / from;
+    (0..len)
+        .map(|n| {
+            let t = (n * from) as f64 / to as f64;
+            let base = t.floor() as i64;
+            let (mut acc, mut norm) = (0.0, 0.0);
+            for j in base - half + 1..=base + half {
+                let d = j as f64 - t;
+                let w = scale * sinc_ref(scale * d) * blackman_ref(d / half as f64);
+                norm += w;
+                if (0..input.len() as i64).contains(&j) {
+                    acc += w * f64::from(input[j as usize]);
+                }
+            }
+            acc / norm
+        })
+        .collect()
+}
+
+fn assert_matches_reference(
+    from: u32,
+    to: u32,
+    input: &[f32],
+    chunk: usize,
+) -> Result<(), AudioError> {
+    let out = run(from, to, input, chunk)?;
+    let expected = reference(u64::from(from), u64::from(to), input);
+    assert_eq!(out.len(), expected.len(), "{from}->{to} length");
+    let worst = out
+        .iter()
+        .zip(&expected)
+        .map(|(a, b)| (f64::from(*a) - b).abs())
+        .fold(0.0, f64::max);
+    assert!(worst < 1e-4, "{from}->{to} worst error {worst}");
+    Ok(())
+}
+
+const REFUSED_BEFORE: [(u32, u32); 4] = [
+    (11_025, 32_000),
+    (11_025, 96_000),
+    (11_025, 192_000),
+    (22_050, 192_000),
+];
+
+#[test]
+fn pairs_that_need_more_than_1024_phases_are_accepted() -> Result<(), AudioError> {
+    for (from, to) in REFUSED_BEFORE {
+        Resampler::new(from, to)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_formerly_refused_pairs_match_a_direct_windowed_sinc() -> Result<(), AudioError> {
+    for (from, to) in REFUSED_BEFORE {
+        for hz in [220.0, 1_000.0, 3_000.0] {
+            let input = tone(hz, from, 1_500);
+            assert_matches_reference(from, to, &input, 256)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_phase_limit_and_one_over_both_match_a_direct_windowed_sinc() -> Result<(), AudioError> {
+    for (from, to) in [(1, 1_024), (1, 1_025), (2, 2_049), (3, 3_000)] {
+        let input = tone(0.1, from, 200);
+        assert_matches_reference(from, to, &input, 17)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_formerly_refused_pairs_keep_length_and_do_not_depend_on_chunking() -> Result<(), AudioError>
+{
+    for (from, to) in REFUSED_BEFORE {
+        let input = tone(440.0, from, from as usize / 4);
+        let whole = run(from, to, &input, input.len())?;
+        let expected = (input.len() as u64 * u64::from(to) + u64::from(from) / 2) / u64::from(from);
+        assert_eq!(whole.len() as u64, expected, "{from}->{to}");
+        assert_eq!(whole, run(from, to, &input, 97)?, "{from}->{to}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_formerly_refused_pairs_keep_the_level_of_a_tone() -> Result<(), AudioError> {
+    for (from, to) in REFUSED_BEFORE {
+        let out = run(from, to, &tone(1_000.0, from, from as usize / 2), 441)?;
+        let middle = &out[out.len() / 4..out.len() * 3 / 4];
+        let expected = 0.5 / 2.0_f32.sqrt();
+        assert!(
+            (rms(middle) - expected).abs() < 0.01 * expected,
+            "{from}->{to}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn downsampling_that_needs_more_than_1024_phases_stays_invalid() {
+    assert!(matches!(
+        Resampler::new(1_027, 1_025),
+        Err(AudioError::InvalidConfig(_))
+    ));
+}
+
+fn fingerprint(from: u32, to: u32) -> Result<u64, AudioError> {
+    let input = tone(1_234.0, from, 3_000);
+    let out = run(from, to, &input, 211)?;
+    Ok(out.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, v| {
+        (h ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3)
+    }))
+}
+
+#[test]
+fn pairs_within_the_table_limit_produce_the_same_bits_as_before() -> Result<(), AudioError> {
+    let got = [
+        (16_000, 48_000),
+        (44_100, 16_000),
+        (1, 1_024),
+        (4_095, 1_024),
+    ]
+    .iter()
+    .map(|&(f, t)| fingerprint(f, t))
+    .collect::<Result<Vec<u64>, AudioError>>()?;
+    assert_eq!(
+        got,
+        vec![
+            11_143_923_035_684_260_401,
+            5_351_670_667_018_755_774,
+            7_276_253_352_137_832_363,
+            12_303_919_203_905_825_353
+        ]
+    );
+    Ok(())
+}
