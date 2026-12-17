@@ -82,4 +82,4 @@ Tests: `crates/voco-core/tests/speculative_tts.rs` (off by default changes nothi
 
 ## Not in M8b
 
-The prefix-cache-friendly order (it waits for the Mid crates to take history and tools), the speculator in the async engine, which does not exist yet, and speculative TTS inside `Conversation` . All three are in [enhancements.md](enhancements.md).
+The prefix-cache-friendly order (it waits for the Mid crates to take history and tools), the speculator in the async engine, which does not exist yet, and speculative TTS inside `Conversation`. All three are in [enhancements.md](enhancements.md).
