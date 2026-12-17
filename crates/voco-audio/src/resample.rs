@@ -3,7 +3,8 @@ use std::f64::consts::PI;
 use crate::AudioError;
 
 const ZERO_CROSSINGS: f64 = 8.0;
-const MAX_PHASES: u64 = 1024;
+const MAX_DOWN_PHASES: u64 = 1024;
+const MAX_UP_PHASES: u64 = 2560;
 const MAX_TABLE: u64 = 65_536;
 
 #[derive(Debug)]
@@ -19,7 +20,6 @@ struct Filter {
     taps: usize,
     left: usize,
     kernels: Vec<f32>,
-    scratch: Vec<f32>,
     pending: Vec<f32>,
     base: u64,
     next_out: u64,
@@ -77,15 +77,9 @@ impl Filter {
         let half = half_taps(from, to) as usize;
         let taps = 2 * half;
         let left = half - 1;
-        let mut kernels = Vec::new();
-        let mut scratch = Vec::new();
-        if to <= MAX_PHASES {
-            kernels = vec![0.0; to as usize * taps];
-            for (phase, kernel) in kernels.chunks_exact_mut(taps).enumerate() {
-                fill_kernel(kernel, phase as u64, to, scale, half);
-            }
-        } else {
-            scratch = vec![0.0; taps];
+        let mut kernels = vec![0.0; to as usize * taps];
+        for (phase, kernel) in kernels.chunks_exact_mut(taps).enumerate() {
+            fill_kernel(kernel, phase as u64, to, scale, half);
         }
         Self {
             from,
@@ -93,7 +87,6 @@ impl Filter {
             taps,
             left,
             kernels,
-            scratch,
             pending: vec![0.0; left],
             base: 0,
             next_out: 0,
@@ -117,18 +110,7 @@ impl Filter {
             let Some(window) = self.pending.get(start..start + self.taps) else {
                 break;
             };
-            let kernel = if self.kernels.is_empty() {
-                fill_kernel(
-                    &mut self.scratch,
-                    phase as u64,
-                    self.to,
-                    scale(self.from, self.to),
-                    self.taps / 2,
-                );
-                &self.scratch[..]
-            } else {
-                &self.kernels[phase * self.taps..(phase + 1) * self.taps]
-            };
+            let kernel = &self.kernels[phase * self.taps..(phase + 1) * self.taps];
             let sum: f32 = kernel.iter().zip(window).map(|(h, x)| h * x).sum();
             out.push(sum);
             self.next_out += 1;
@@ -140,7 +122,7 @@ impl Filter {
 }
 
 impl Resampler {
-    /// Creates a resampler from `from_hz` to `to_hz`. Fails with [`AudioError::InvalidConfig`] for a rate of 0 Hz, for a downsampling ratio that needs more than 1024 filter phases, or for a ratio of up to 1024 phases whose filter table would hold more than 65536 coefficients. An upsampling ratio of more than 1024 phases is accepted and computes each filter phase when it is needed instead of holding a table.
+    /// Creates a resampler from `from_hz` to `to_hz`. Fails with [`AudioError::InvalidConfig`] for a rate of 0 Hz, for an upsampling ratio that needs more than 2560 filter phases, for a downsampling ratio that needs more than 1024, or for a ratio within those limits whose filter table would hold more than 65536 coefficients.
     pub fn new(from_hz: u32, to_hz: u32) -> Result<Self, AudioError> {
         if from_hz == 0 || to_hz == 0 {
             return Err(AudioError::InvalidConfig(
@@ -151,11 +133,16 @@ impl Resampler {
         let (from, to) = (u64::from(from_hz) / divisor, u64::from(to_hz) / divisor);
         let mode = if from == to {
             Mode::Passthrough
-        } else if to > MAX_PHASES && from > to {
+        } else if to > MAX_UP_PHASES || (from > to && to > MAX_DOWN_PHASES) {
+            let limit = if from > to {
+                MAX_DOWN_PHASES
+            } else {
+                MAX_UP_PHASES
+            };
             return Err(AudioError::InvalidConfig(format!(
-                "resampling {from_hz} Hz to {to_hz} Hz needs more than {MAX_PHASES} filter phases"
+                "resampling {from_hz} Hz to {to_hz} Hz needs more than {limit} filter phases"
             )));
-        } else if to <= MAX_PHASES && to.saturating_mul(2 * half_taps(from, to)) > MAX_TABLE {
+        } else if to.saturating_mul(2 * half_taps(from, to)) > MAX_TABLE {
             return Err(AudioError::InvalidConfig(format!(
                 "resampling {from_hz} Hz to {to_hz} Hz needs a filter table of more than {MAX_TABLE} coefficients"
             )));

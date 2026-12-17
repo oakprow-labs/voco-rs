@@ -255,7 +255,7 @@ fn the_formerly_refused_pairs_match_a_direct_windowed_sinc() -> Result<(), Audio
 
 #[test]
 fn the_phase_limit_and_one_over_both_match_a_direct_windowed_sinc() -> Result<(), AudioError> {
-    for (from, to) in [(1, 1_024), (1, 1_025), (2, 2_049), (3, 3_000)] {
+    for (from, to) in [(1, 1_024), (1, 1_025), (2, 2_049), (3, 2_560)] {
         let input = tone(0.1, from, 200);
         assert_matches_reference(from, to, &input, 17)?;
     }
@@ -286,6 +286,16 @@ fn the_formerly_refused_pairs_keep_the_level_of_a_tone() -> Result<(), AudioErro
             "{from}->{to}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn upsampling_of_up_to_2560_phases_is_accepted_and_one_over_is_invalid() -> Result<(), AudioError> {
+    Resampler::new(1, 2_560)?;
+    assert!(matches!(
+        Resampler::new(1, 2_561),
+        Err(AudioError::InvalidConfig(_))
+    ));
     Ok(())
 }
 
