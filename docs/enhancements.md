@@ -310,6 +310,16 @@ unpublished is cheap); document the limit and leave it.
 **Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
 `crates/voco-testdata/src/audio.rs`.
 
+### Retry-After in the obsolete date forms
+
+**Limit.** `HttpFetcher` reads `Retry-After` as delay-seconds or as an IMF-fixdate. The obsolete RFC 850 and asctime forms are not read and fall back to the doubling delay. The weekday name is not checked against the date. RFC 9110 section 5.6.7 says a recipient "MUST accept all three HTTP-date formats".
+
+**When it matters.** If a host we fetch from sends an obsolete form. We then wait the doubling delay instead of the host's time, which is safe but may retry early or late.
+
+**Options.** Parse both obsolete forms in `crates/voco-testdata/src/http.rs`, about forty more lines (recommended if such a host appears); leave them on the fallback.
+
+**Source.** PR #85.
+
 ### No idle limit on the wait for response headers
 
 **Limit.** `HttpFetcher`'s idle timeout bounds only the gaps between body
