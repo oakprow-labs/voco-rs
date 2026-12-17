@@ -2,7 +2,7 @@ use std::mem;
 use std::time::Duration;
 
 use crate::types::{
-    Capabilities, Error, MidInput, MidOutput, SpecId, SttEvent, TextKind, TtsInput,
+    Capabilities, Error, MidInput, MidOutput, SpecId, SttEvent, TextKind, TtsInput, TtsOutput,
 };
 
 /// Settings for speculative generation: starting the mid (LLM) on a stable partial transcript before the user has finished, then promoting the result if the final transcript matches.
@@ -27,6 +27,10 @@ pub struct SpeculationConfig {
     pub max_retries: u32,
     /// Largest normalised edit distance at which the final transcript still matches the speculated text, so the speculation is promoted. The distance is the Levenshtein distance over the normalised characters divided by the length of the longer text, so 0.0 means identical and 1.0 means anything matches. Default 0.0 (exact match after normalisation); the check is `<=`.
     pub max_edit_distance: f32,
+    /// Let TTS speak a speculation's text into a private audio buffer while it runs, so that a promotion can release audio that already exists. Default `false`. Every discarded speculation then wastes the audio it produced as well as its tokens; see [`SpeculationStats::wasted_audio`]. Has no effect unless `enabled` is set and the mid can speculate.
+    pub speculative_tts: bool,
+    /// Longest audio the private buffer of one speculation may hold. Default 10 s. A frame that would take the buffer past it is refused, so a frame that ends exactly at the cap fits (the check is `<=`). See [`TtsRoute::Full`].
+    pub speculative_audio_cap: Duration,
 }
 
 impl Default for SpeculationConfig {
@@ -39,6 +43,8 @@ impl Default for SpeculationConfig {
             max_speech_duration: Duration::from_secs(10),
             max_retries: 3,
             max_edit_distance: 0.0,
+            speculative_tts: false,
+            speculative_audio_cap: Duration::from_secs(10),
         }
     }
 }
@@ -79,6 +85,16 @@ impl SpeculationConfig {
         self.max_edit_distance = value;
         self
     }
+    /// Sets [`speculative_tts`](Self::speculative_tts).
+    pub fn speculative_tts(mut self, value: bool) -> Self {
+        self.speculative_tts = value;
+        self
+    }
+    /// Sets [`speculative_audio_cap`](Self::speculative_audio_cap).
+    pub fn speculative_audio_cap(mut self, value: Duration) -> Self {
+        self.speculative_audio_cap = value;
+        self
+    }
 }
 
 /// Counters for the speculations of a [`Speculator`], summed over all turns it has seen. Read them with [`Speculator::stats`]; the cost of speculation is `wasted_tokens`, its benefit is `saved`.
@@ -97,9 +113,18 @@ pub struct SpeculationStats {
     pub wasted_tokens: u64,
     /// Time between the start of each promoted speculation and the end of the turn, summed over hits. It is the head start that speculation gave, not a measured latency gain.
     pub saved: Duration,
+    /// Samples of speculative audio that were generated and never played: everything a discarded speculation produced (including the frame refused for lack of room), and the buffer of a promoted speculation that overflowed. Always 0 with `speculative_tts` off.
+    pub wasted_audio_samples: u64,
+    /// The same audio as a duration, summed frame by frame from each frame's sample count and rate.
+    pub wasted_audio: Duration,
 }
 
 impl SpeculationStats {
+    fn waste_audio(&mut self, flight: &Flight) {
+        self.wasted_audio_samples += flight.audio_samples;
+        self.wasted_audio += flight.audio_time;
+    }
+
     pub(crate) fn add(&mut self, other: SpeculationStats) {
         self.started += other.started;
         self.retries += other.retries;
@@ -107,6 +132,8 @@ impl SpeculationStats {
         self.discards += other.discards;
         self.wasted_tokens += other.wasted_tokens;
         self.saved += other.saved;
+        self.wasted_audio_samples += other.wasted_audio_samples;
+        self.wasted_audio += other.wasted_audio;
     }
 }
 
@@ -119,8 +146,32 @@ pub enum SpeculationAction {
         /// The stable text to speculate on.
         text: String,
     },
-    /// The speculation with this id is stale: cancel its mid request and ignore its output. The speculator has already dropped it and counted the discard.
+    /// The speculation with this id is stale: cancel its mid request (and its private TTS request, with `speculative_tts`) and ignore its output. The speculator has already dropped it and counted the discard.
     Discard(SpecId),
+}
+
+/// What to do with one output of the private TTS request, returned by [`Speculator::tts_output`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum TtsRoute {
+    /// Kept in the private buffer. Nothing is played yet.
+    Held,
+    /// The private buffer is full (or was): the output was not kept, and the speculation can no longer hand over its audio. The caller should cancel the private TTS request. If the speculation is promoted, its text goes to a fresh TTS request instead (see [`PromotedTts::continues`]).
+    Full,
+    /// The speculation was promoted: play this output now.
+    Pass(TtsOutput),
+    /// Not the output of a speculation this speaker is waiting on, or speculative TTS is off: drop it.
+    Ignored,
+}
+
+/// The audio side of a promotion, taken with [`Speculator::take_promoted_tts`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PromotedTts {
+    /// Buffered outputs of the private TTS request, in the order they arrived: play them first.
+    pub audio: Vec<TtsOutput>,
+    /// `true` when the private TTS request goes on as the turn's TTS request: later text from [`Speculator::mid_output`] and later audio through [`Speculator::tts_output`] continue it. `false` when the buffer had overflowed: `audio` is empty and the `tts` of the promotion holds all the text for a fresh TTS request.
+    pub continues: bool,
 }
 
 /// How a turn's speculation ended, returned by [`Speculator::end_of_turn`].
@@ -136,7 +187,7 @@ pub enum SpeculationOutcome {
     },
     /// No usable speculation matched: send `input` to the mid as the turn's request.
     Restart {
-        /// The speculation to cancel, if one was in flight but did not match or was unusable. `None` when there was none.
+        /// The speculation to cancel, if one was in flight but did not match or was unusable: cancel its mid request and, with `speculative_tts`, its private TTS request. `None` when there was none.
         cancel: Option<SpecId>,
         /// The final transcript as a non-speculative `UserText`.
         input: MidInput,
@@ -149,6 +200,10 @@ struct Flight {
     text: String,
     started_at: Duration,
     buffer: Vec<String>,
+    audio: Vec<TtsOutput>,
+    audio_samples: u64,
+    audio_time: Duration,
+    overflowed: bool,
     deltas: u64,
     reported_tokens: u64,
     done: bool,
@@ -159,6 +214,14 @@ impl Flight {
     fn wasted_tokens(&self) -> u64 {
         self.deltas.max(self.reported_tokens)
     }
+}
+
+fn frame_duration(samples: usize, sample_rate: u32) -> Duration {
+    let nanos = samples as u128 * 1_000_000_000 / u128::from(sample_rate);
+    Duration::new(
+        u64::try_from(nanos / 1_000_000_000).unwrap_or(u64::MAX),
+        (nanos % 1_000_000_000) as u32,
+    )
 }
 
 #[derive(Debug, Default)]
@@ -181,6 +244,8 @@ pub struct Speculator {
     turn: TurnProgress,
     flight: Option<Flight>,
     promoted: Option<SpecId>,
+    tts_promoted: Option<SpecId>,
+    released: Option<PromotedTts>,
     stats: SpeculationStats,
 }
 
@@ -193,6 +258,8 @@ impl Speculator {
             turn: TurnProgress::default(),
             flight: None,
             promoted: None,
+            tts_promoted: None,
+            released: None,
             stats: SpeculationStats::default(),
         }
     }
@@ -316,6 +383,10 @@ impl Speculator {
             text: text.clone(),
             started_at: at,
             buffer: Vec::new(),
+            audio: Vec::new(),
+            audio_samples: 0,
+            audio_time: Duration::ZERO,
+            overflowed: false,
             deltas: 0,
             reported_tokens: 0,
             done: false,
@@ -366,18 +437,80 @@ impl Speculator {
         if flight.done {
             return Ok(Vec::new());
         }
-        match output {
+        let private = self.config.speculative_tts && !flight.overflowed;
+        Ok(match output {
             MidOutput::TextDelta { text } => {
                 flight.deltas += 1;
                 flight.buffer.push(text.clone());
+                if private {
+                    vec![TtsInput::Text {
+                        delta: text.clone(),
+                    }]
+                } else {
+                    Vec::new()
+                }
             }
             MidOutput::Done { usage } => {
                 flight.done = true;
                 flight.reported_tokens = usage.output_tokens;
+                if private {
+                    vec![TtsInput::Flush]
+                } else {
+                    Vec::new()
+                }
             }
-            _ => flight.unusable = true,
+            _ => {
+                flight.unusable = true;
+                Vec::new()
+            }
+        })
+    }
+
+    /// Takes one output of the private TTS request of speculation `spec_id` (see [`SpeculationConfig::speculative_tts`]) and says what to do with it.
+    ///
+    /// Before promotion the output is kept: [`TtsRoute::Held`], and nothing reaches the speaker. Audio counts against `speculative_audio_cap`; a `Done` marker costs nothing. A frame that would take the buffer past the cap is refused, the buffer is dropped (a gap in the middle could not be played) and the answer is [`TtsRoute::Full`], now and for every later output. After promotion, every output passes straight through as [`TtsRoute::Pass`] until the `Done`. Output of any other speculation, or with speculative TTS off, is [`TtsRoute::Ignored`].
+    ///
+    /// Returns `Error::Unsupported`, with nothing changed, for a frame whose sample rate is zero.
+    pub fn tts_output(&mut self, spec_id: SpecId, output: &TtsOutput) -> Result<TtsRoute, Error> {
+        if self.tts_promoted == Some(spec_id) {
+            if matches!(output, TtsOutput::Done) {
+                self.tts_promoted = None;
+            }
+            return Ok(TtsRoute::Pass(output.clone()));
         }
-        Ok(Vec::new())
+        let cap = self.config.speculative_audio_cap;
+        let Some(flight) = self
+            .flight
+            .as_mut()
+            .filter(|flight| flight.id == spec_id && self.config.speculative_tts)
+        else {
+            return Ok(TtsRoute::Ignored);
+        };
+        if flight.overflowed {
+            return Ok(TtsRoute::Full);
+        }
+        if let TtsOutput::Audio { frame, .. } = output {
+            if frame.sample_rate == 0 {
+                return Err(Error::Unsupported(
+                    "speculative audio with a sample rate of zero".into(),
+                ));
+            }
+            let time = frame_duration(frame.samples.len(), frame.sample_rate);
+            flight.audio_samples += frame.samples.len() as u64;
+            flight.audio_time = flight.audio_time.saturating_add(time);
+            if flight.audio_time > cap {
+                flight.overflowed = true;
+                flight.audio.clear();
+                return Ok(TtsRoute::Full);
+            }
+        }
+        flight.audio.push(output.clone());
+        Ok(TtsRoute::Held)
+    }
+
+    /// The audio side of the promotion that [`end_of_turn`](Self::end_of_turn) just returned: the buffered audio to play first and whether the private TTS request continues. `None` after a restart, with speculative TTS off, or if already taken.
+    pub fn take_promoted_tts(&mut self) -> Option<PromotedTts> {
+        self.released.take()
     }
 
     /// Ends the turn at time `at` with the final transcript, and decides the outcome. The turn's progress is reset in every case.
@@ -389,6 +522,7 @@ impl Speculator {
         final_text: &str,
     ) -> Result<SpeculationOutcome, Error> {
         self.turn = TurnProgress::default();
+        self.released = None;
         let restart = |cancel| SpeculationOutcome::Restart {
             cancel,
             input: MidInput::UserText {
@@ -403,10 +537,32 @@ impl Speculator {
         if flight.unusable || !matches(&flight.text, final_text, self.config.max_edit_distance) {
             self.stats.discards += 1;
             self.stats.wasted_tokens += flight.wasted_tokens();
+            self.stats.waste_audio(&flight);
             return Ok(restart(Some(flight.id)));
         }
         self.stats.hits += 1;
         self.stats.saved += at.saturating_sub(flight.started_at);
+        if !flight.done {
+            self.promoted = Some(flight.id);
+        }
+        if self.config.speculative_tts && !flight.overflowed {
+            self.tts_promoted = Some(flight.id);
+            self.released = Some(PromotedTts {
+                audio: flight.audio,
+                continues: true,
+            });
+            return Ok(SpeculationOutcome::Promote {
+                spec_id: flight.id,
+                tts: Vec::new(),
+            });
+        }
+        if self.config.speculative_tts {
+            self.stats.waste_audio(&flight);
+            self.released = Some(PromotedTts {
+                audio: Vec::new(),
+                continues: false,
+            });
+        }
         let mut tts: Vec<TtsInput> = flight
             .buffer
             .into_iter()
@@ -414,8 +570,6 @@ impl Speculator {
             .collect();
         if flight.done {
             tts.push(TtsInput::Flush);
-        } else {
-            self.promoted = Some(flight.id);
         }
         Ok(SpeculationOutcome::Promote {
             spec_id: flight.id,
@@ -454,6 +608,7 @@ impl Speculator {
         if let Some(flight) = self.flight.take() {
             self.stats.discards += 1;
             self.stats.wasted_tokens += flight.wasted_tokens();
+            self.stats.waste_audio(&flight);
             actions.push(SpeculationAction::Discard(flight.id));
         }
     }

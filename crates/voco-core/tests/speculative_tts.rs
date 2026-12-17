@@ -382,12 +382,15 @@ fn scripted_run(
     let mut promoted = false;
     for (index, samples) in frames.iter().enumerate() {
         if promote_at == Some(index) {
-            prop_assert!(matches!(
-                s.end_of_turn(ms(900), QUESTION),
-                Ok(SpeculationOutcome::Promote { .. })
-            ));
+            let outcome = s.end_of_turn(ms(900), QUESTION);
+            let hit = matches!(outcome, Ok(SpeculationOutcome::Promote { .. }));
+            prop_assert!(hit);
             promoted = true;
-            played.extend(s.take_promoted_tts().map(|release| release.audio).unwrap_or_default());
+            played.extend(
+                s.take_promoted_tts()
+                    .map(|release| release.audio)
+                    .unwrap_or_default(),
+            );
         }
         let frame = audio(*samples, 1_000, index..index + 1);
         sent.push(frame.clone());
