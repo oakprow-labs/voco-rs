@@ -50,8 +50,8 @@ fn run(aec: &mut SonoraAec, far: &[f32], near: &[f32]) -> Vec<f32> {
         .zip(near.chunks_exact(n))
         .zip(out.chunks_exact_mut(n))
     {
-        aec.push_far_end(f).unwrap();
-        aec.process(nr, o).unwrap();
+        assert_eq!(aec.push_far_end(f), Ok(()));
+        assert_eq!(aec.process(nr, o), Ok(()));
     }
     out
 }

@@ -195,6 +195,18 @@ Not a milestone yet: it waits on the owner's decision.
 
 **Source.** Licence checks of 2026-12-15: https://huggingface.co/FireRedTeam/FireRedVAD, https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0, https://github.com/snakers4/silero-vad/wiki/FAQ, https://raw.githubusercontent.com/NVIDIA/NeMo/main/LICENSE, https://raw.githubusercontent.com/MontrealCorpusTools/Montreal-Forced-Aligner/main/LICENSE, https://mfa-models.readthedocs.io/en/latest/acoustic/English/English%20MFA%20acoustic%20model%20v3_0_0.html, https://github.com/sonos/tract.
 
+## Echo cancellation
+
+### Double talk with the sonora backend is unmeasured
+
+**Limit.** `SonoraAec` is tested on echo-only input and on near-end-only input. With a synthetic near-end voice (a 1 kHz tone, or low-passed noise with a 4 Hz envelope) over the echo, the output was 4 to 7 dB quieter than the voice and did not follow it closely, so barge-in speech that overlaps the agent's voice may be attenuated. Synthetic signals may not represent speech, so this is a measurement gap, not a verdict.
+
+**When it matters.** Before the backend is the default for speaker use: attenuated user speech delays the VAD and the barge-in decision.
+
+**Options.** Add double-talk cases to the M4a real-data run, with LibriSpeech or MUSAN near-end speech and LJSpeech as the far end, and report near-end level and echo return loss (recommended); try `EchoCanceller3Config` tuning through `sonora` (a larger public surface); switch to `webrtc-audio-processing` where a C++ build is allowed.
+
+**Source.** M7 part 2 PR; `crates/voco-aec/tests/sonora.rs`; [api-m7.md](api-m7.md), "Part 2".
+
 ## Test data
 
 ### No VCTK clip

@@ -31,7 +31,9 @@ impl SonoraAec {
     /// Fails with [`AecError::InvalidConfig`] if `sample_rate` is outside
     /// 8000 to 48000 hertz or is not a multiple of 100.
     pub fn new(sample_rate: u32) -> Result<Self, AecError> {
-        if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) || sample_rate % 100 != 0 {
+        if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate)
+            || !sample_rate.is_multiple_of(100)
+        {
             return Err(AecError::InvalidConfig(format!(
                 "sample rate {sample_rate} is not a multiple of 100 between \
                  {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE}"
