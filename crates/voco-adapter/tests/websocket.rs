@@ -456,7 +456,11 @@ async fn the_transport_is_closed_after_a_cancel() {
             .boxed();
         let cancel = CancelToken::new();
         let mut events = tts.run(input, cancel.clone());
-        sleep(Duration::from_millis(50)).await;
+        assert!(
+            timeout(Duration::from_millis(50), events.next())
+                .await
+                .is_err()
+        );
         cancel.cancel();
         assert!(events.next().await.is_none());
         assert!(closed_rx.await.unwrap() < HUNDRED_MS);
@@ -676,14 +680,16 @@ async fn a_peer_that_stops_reading_does_not_hold_up_a_cancel() {
             .boxed();
         let cancel = CancelToken::new();
         let mut events = stt.run(frames, cancel.clone());
-        let canceller = cancel.clone();
+        let (cancelled_tx, cancelled_rx) = oneshot::channel();
         tokio::spawn(async move {
             sleep(Duration::from_millis(300)).await;
-            canceller.cancel();
+            cancel.cancel();
+            let _ = cancelled_tx.send(Instant::now());
         });
-        let cancelled_at = Instant::now() + Duration::from_millis(300);
         assert!(events.next().await.is_none());
-        assert!(Instant::now() - cancelled_at < HUNDRED_MS);
+        let returned = Instant::now();
+        let cancelled = cancelled_rx.await.unwrap();
+        assert!(returned.saturating_duration_since(cancelled) < HUNDRED_MS);
     })
     .await;
 }
@@ -711,6 +717,7 @@ async fn a_flood_of_audio_stalls_the_peer_until_the_stream_is_polled() {
                         "kind": {"type": "done"}}))
                         .await;
                     io.until("end").await;
+                    let _ = io.ws.close(None).await;
                 }
             })
             .await
