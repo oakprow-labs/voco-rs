@@ -209,8 +209,13 @@ fn reference(from: u64, to: u64, input: &[f32]) -> Vec<f64> {
         .collect()
 }
 
-fn assert_matches_reference(from: u32, to: u32, input: &[f32], chunk: usize) {
-    let out = run(from, to, input, chunk).unwrap();
+fn assert_matches_reference(
+    from: u32,
+    to: u32,
+    input: &[f32],
+    chunk: usize,
+) -> Result<(), AudioError> {
+    let out = run(from, to, input, chunk)?;
     let expected = reference(u64::from(from), u64::from(to), input);
     assert_eq!(out.len(), expected.len(), "{from}->{to} length");
     let worst = out
@@ -219,6 +224,7 @@ fn assert_matches_reference(from: u32, to: u32, input: &[f32], chunk: usize) {
         .map(|(a, b)| (f64::from(*a) - b).abs())
         .fold(0.0, f64::max);
     assert!(worst < 1e-4, "{from}->{to} worst error {worst}");
+    Ok(())
 }
 
 const REFUSED_BEFORE: [(u32, u32); 4] = [
@@ -237,21 +243,23 @@ fn pairs_that_need_more_than_1024_phases_are_accepted() -> Result<(), AudioError
 }
 
 #[test]
-fn the_formerly_refused_pairs_match_a_direct_windowed_sinc() {
+fn the_formerly_refused_pairs_match_a_direct_windowed_sinc() -> Result<(), AudioError> {
     for (from, to) in REFUSED_BEFORE {
         for hz in [220.0, 1_000.0, 3_000.0] {
             let input = tone(hz, from, 1_500);
-            assert_matches_reference(from, to, &input, 256);
+            assert_matches_reference(from, to, &input, 256)?;
         }
     }
+    Ok(())
 }
 
 #[test]
-fn the_phase_limit_and_one_over_both_match_a_direct_windowed_sinc() {
+fn the_phase_limit_and_one_over_both_match_a_direct_windowed_sinc() -> Result<(), AudioError> {
     for (from, to) in [(1, 1_024), (1, 1_025), (2, 2_049), (3, 3_000)] {
         let input = tone(0.1, from, 200);
-        assert_matches_reference(from, to, &input, 17);
+        assert_matches_reference(from, to, &input, 17)?;
     }
+    Ok(())
 }
 
 #[test]
@@ -289,17 +297,17 @@ fn downsampling_that_needs_more_than_1024_phases_stays_invalid() {
     ));
 }
 
-fn fingerprint(from: u32, to: u32) -> u64 {
+fn fingerprint(from: u32, to: u32) -> Result<u64, AudioError> {
     let input = tone(1_234.0, from, 3_000);
-    let out = run(from, to, &input, 211).unwrap();
-    out.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, v| {
+    let out = run(from, to, &input, 211)?;
+    Ok(out.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, v| {
         (h ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3)
-    })
+    }))
 }
 
 #[test]
-fn pairs_within_the_table_limit_produce_the_same_bits_as_before() {
-    let got: Vec<u64> = [
+fn pairs_within_the_table_limit_produce_the_same_bits_as_before() -> Result<(), AudioError> {
+    let got = [
         (16_000, 48_000),
         (44_100, 16_000),
         (1, 1_024),
@@ -307,7 +315,7 @@ fn pairs_within_the_table_limit_produce_the_same_bits_as_before() {
     ]
     .iter()
     .map(|&(f, t)| fingerprint(f, t))
-    .collect();
+    .collect::<Result<Vec<u64>, AudioError>>()?;
     assert_eq!(
         got,
         vec![
@@ -317,4 +325,5 @@ fn pairs_within_the_table_limit_produce_the_same_bits_as_before() {
             12_303_919_203_905_825_353
         ]
     );
+    Ok(())
 }
