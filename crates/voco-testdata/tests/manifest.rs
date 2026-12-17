@@ -358,3 +358,30 @@ fn a_member_name_must_fit_a_tar_header() {
     assert!(Manifest::parse(&archive_manifest(&longest, 4096)).is_ok());
     assert!(invalid(&archive_manifest(&"m".repeat(257), 4096)));
 }
+
+#[test]
+fn a_blank_member_name_is_refused_with_the_rule_in_the_message() {
+    for name in ["", "   ", "\\t"] {
+        let Err(Error::InvalidManifest { reason }) = Manifest::parse(&archive_manifest(name, 4096))
+        else {
+            panic!("member {name:?} should be refused");
+        };
+        assert!(
+            reason.contains("must not be empty or only whitespace"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn spaces_inside_a_member_name_are_kept() {
+    let m = Manifest::parse(&archive_manifest("set/a b.wav", 4096)).expect("parses");
+    let archive = m
+        .clip("t")
+        .expect("clip")
+        .1
+        .archive
+        .as_ref()
+        .expect("member");
+    assert_eq!(archive.path, "set/a b.wav");
+}
