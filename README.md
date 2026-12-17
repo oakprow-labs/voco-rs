@@ -76,7 +76,7 @@ bindings and agent-framework adapters.
 Each tile is one feature of [docs/PROGRESS.md](docs/PROGRESS.md), and each
 area gets the same space, as it does in the score. Dark green is verified
 against an independent reference, pale green coded but checked only against
-voco-rs itself or a fake, orange partial, red known wrong answers, grey
+voco-rs itself or a fake of the outside system it talks to, orange partial, red known wrong answers, grey
 missing. An area's state comes from its score: Works from 85%, Mostly works
 from 60%, Partial below that, Missing at 0.
 

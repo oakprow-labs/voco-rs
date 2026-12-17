@@ -15,7 +15,7 @@ is marked down, not guessed. Test helpers are not rows of their own.
 | State | Colour | Meaning |
 |---|---|---|
 | verified | dark green | A test under a crate's `tests/` checks it against a reference independent of the code under test: values worked by hand, a standard test vector, a labelled clip, or a real child process. |
-| unchecked | pale green | The code exists, but its tests only check voco-rs against itself or against a fake of the outside world: a scripted server, fake backends, or its own golden log. |
+| unchecked | pale green | The code exists, but its tests only check voco-rs against itself, or against a fake standing in for the outside system the feature talks to: a scripted provider server, a fake speech backend in place of a real one, or its own golden log. A fake that only feeds input to voco-rs's own logic, checked against values worked out independently, does not make a row unchecked. |
 | partial | orange | Part of the planned scope is coded; the rest waits on open work named in the Evidence column. |
 | broken | red | A test or [known-limits.md](known-limits.md) records wrong answers. |
 | missing | grey | No code yet. |
