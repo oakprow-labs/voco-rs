@@ -495,3 +495,77 @@ fn a_mid_error_mid_message_forms_a_valid_stream() {
         ]
     );
 }
+
+const CLOSED_TURNS_KEPT: u64 = 1024;
+
+fn close_turns(m: &mut AguiMapper, turns: std::ops::Range<u64>) {
+    for turn in turns {
+        m.start_turn(TurnId(turn));
+        m.finish_turn(TurnId(turn));
+    }
+}
+
+#[test]
+fn late_event_of_the_latest_closed_turn_is_dropped() {
+    let mut m = mapper();
+    close_turns(&mut m, 0..3);
+    assert!(m.mid(&text(2, 5, "late")).is_empty());
+}
+
+#[test]
+fn late_event_of_an_older_closed_turn_is_dropped() {
+    let mut m = mapper();
+    close_turns(&mut m, 0..3);
+    assert!(m.mid(&text(0, 5, "late")).is_empty());
+    assert!(m.mid(&text(1, 5, "late")).is_empty());
+}
+
+#[test]
+fn events_of_a_new_turn_flow_after_many_closed_turns() {
+    let mut m = mapper();
+    close_turns(&mut m, 0..CLOSED_TURNS_KEPT + 10);
+    let turn = CLOSED_TURNS_KEPT + 10;
+    assert_eq!(
+        values(m.mid(&text(turn, 0, "hi"))),
+        vec![run_started(turn), message_start(turn), content(turn, "hi")]
+    );
+}
+
+#[test]
+fn the_most_recent_closed_turns_up_to_the_bound_are_remembered() {
+    let mut m = mapper();
+    close_turns(&mut m, 0..CLOSED_TURNS_KEPT + 1);
+    // Turns 1..=1024 are the 1024 most recent: the oldest of them, exactly at the bound, is dropped.
+    assert!(m.mid(&text(1, 5, "late")).is_empty());
+    assert!(m.mid(&text(2, 5, "late")).is_empty());
+    assert!(m.mid(&text(CLOSED_TURNS_KEPT, 5, "late")).is_empty());
+}
+
+#[test]
+fn a_turn_closed_more_than_the_bound_ago_is_forgotten() {
+    let mut m = mapper();
+    close_turns(&mut m, 0..CLOSED_TURNS_KEPT + 1);
+    // Turn 0 is one past the bound, so it is no longer dropped and opens a run again.
+    assert_eq!(
+        values(m.mid(&text(0, 5, "late"))),
+        vec![run_started(0), message_start(0), content(0, "late")]
+    );
+}
+
+#[test]
+fn exactly_the_bound_of_closed_turns_forgets_nothing() {
+    let mut m = mapper();
+    close_turns(&mut m, 0..CLOSED_TURNS_KEPT);
+    assert!(m.mid(&text(0, 5, "late")).is_empty());
+}
+
+#[test]
+fn a_closed_turn_that_is_seen_again_is_not_counted_twice() {
+    let mut m = mapper();
+    close_turns(&mut m, 0..CLOSED_TURNS_KEPT);
+    for _ in 0..50 {
+        assert!(m.mid(&text(0, 5, "late")).is_empty());
+        assert!(m.finish_turn(TurnId(0)).is_empty());
+    }
+    assert!(m.mid(&text(0, 6, "late")).is_empty());
+}
