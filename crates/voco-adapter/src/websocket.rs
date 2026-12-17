@@ -79,23 +79,58 @@ impl Launch for WebSocketLaunch {
     }
 }
 
-struct MessageReader<S> {
-    stream: S,
+/// How long a dropped reader keeps reading for the peer's Close frame.
+const DRAIN_BOUND: Duration = Duration::from_millis(250);
+
+struct MessageReader<S: DrainStream> {
+    stream: Option<S>,
     pending: Vec<u8>,
     at: usize,
+    closed: bool,
 }
 
-impl<S> MessageReader<S> {
+impl<S: DrainStream> MessageReader<S> {
     fn new(stream: S) -> Self {
         Self {
-            stream,
+            stream: Some(stream),
             pending: Vec::new(),
             at: 0,
+            closed: false,
         }
     }
 }
 
-impl<S: Stream<Item = Result<Message, WsError>> + Unpin> AsyncRead for MessageReader<S> {
+trait DrainStream: Stream<Item = Result<Message, WsError>> + Send + Unpin + 'static {}
+
+impl<S: Stream<Item = Result<Message, WsError>> + Send + Unpin + 'static> DrainStream for S {}
+
+/// Closing a socket that still has unread inbound data makes some systems
+/// reset the connection, which can discard a `cancel` the peer has not read
+/// yet. So a reader that is dropped before the peer's Close keeps the socket
+/// open in the background, reading and discarding, until the Close arrives or
+/// [`DRAIN_BOUND`] passes.
+impl<S: DrainStream> Drop for MessageReader<S> {
+    fn drop(&mut self) {
+        let (Some(mut stream), false) = (self.stream.take(), self.closed) else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn(async move {
+            let _ = timeout(DRAIN_BOUND, async {
+                while let Some(Ok(message)) = stream.next().await {
+                    if matches!(message, Message::Close(_)) {
+                        break;
+                    }
+                }
+            })
+            .await;
+        });
+    }
+}
+
+impl<S: DrainStream> AsyncRead for MessageReader<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -109,12 +144,22 @@ impl<S: Stream<Item = Result<Message, WsError>> + Unpin> AsyncRead for MessageRe
                 this.at += take;
                 return Poll::Ready(Ok(()));
             }
-            match ready!(Pin::new(&mut this.stream).poll_next(cx)) {
-                None | Some(Ok(Message::Close(_))) => return Poll::Ready(Ok(())),
-                Some(Err(WsError::ConnectionClosed | WsError::AlreadyClosed)) => {
+            let Some(stream) = this.stream.as_mut() else {
+                return Poll::Ready(Ok(()));
+            };
+            match ready!(Pin::new(stream).poll_next(cx)) {
+                None | Some(Ok(Message::Close(_))) => {
+                    this.closed = true;
                     return Poll::Ready(Ok(()));
                 }
-                Some(Err(e)) => return Poll::Ready(Err(io::Error::other(e))),
+                Some(Err(WsError::ConnectionClosed | WsError::AlreadyClosed)) => {
+                    this.closed = true;
+                    return Poll::Ready(Ok(()));
+                }
+                Some(Err(e)) => {
+                    this.closed = true;
+                    return Poll::Ready(Err(io::Error::other(e)));
+                }
                 Some(Ok(Message::Text(text))) => {
                     this.pending.clear();
                     this.pending.extend_from_slice(text.as_bytes());
