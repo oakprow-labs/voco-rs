@@ -1,0 +1,102 @@
+# Progress
+
+What each part of voco-rs does today, and how well that is checked. The
+README's status table, score badge and progress map summarise this page.
+Milestone ticks are in [plan.md](plan.md) and release-by-release progress is in
+[STATUS.md](STATUS.md).
+
+The states were read from commit `046b2fa` of `gpullela/dev`. A verified or
+unchecked row cites the test it rests on; a partial, broken or missing row
+cites the document that says what is open. Where no test measures a feature, it
+is marked down, not guessed. Test helpers are not rows of their own.
+
+## States
+
+| State | Colour | Meaning |
+|---|---|---|
+| verified | dark green | A test under a crate's `tests/` checks it against a reference independent of the code under test: values worked by hand, a standard test vector, a labelled clip, or a real child process. |
+| unchecked | pale green | The code exists, but its tests only check voco-rs against itself or against a fake of the outside world: a scripted server, fake backends, or its own golden log. |
+| partial | orange | Part of the planned scope is coded; the rest waits on open work named in the Evidence column. |
+| broken | red | A test or [known-limits.md](known-limits.md) records wrong answers. |
+| missing | grey | No code yet. |
+
+No test has called a real provider API, run the `cpal` backend on hardware, or
+run a real speech-to-text or text-to-speech model, because none of those
+backends exist or have been validated yet. So the middles, the bindings and
+the agent integrations are unchecked at best, however many tests they have.
+
+## Score
+
+Weights: verified 1, unchecked ½, partial ¼, broken and missing 0. An area's
+score is the mean weight of its features, and the overall score is the mean
+of the areas, so every area counts the same however many rows it has. A test
+in `crates/voco-core/tests/progress_map.rs` works the score, the treemaps and
+badge in `docs/progress/` and each area's word in the README's status table
+out from the table below, and fails if any is out of date. After changing the
+table, run it with `VOCO_UPDATE_PROGRESS=1` to rewrite the pictures. In the
+treemap each area has the same space and its features share it equally. An
+area is Works from 85%, Mostly works from 60%, Missing at 0 and Partial
+otherwise.
+
+Overall score: 51%.
+
+## Features
+
+| Area | Feature | Plan | State | Evidence |
+|---|---|---|---|---|
+| Core and turns | `Stt`, `Mid` and `Tts` traits, `Capabilities` and the scripted fakes | M1 | verified | `crates/voco-core/tests/fakes.rs:48` |
+| Core and turns | Conversation harness: a text middle gets STT and TTS inserted, an audio one does not | M1 | verified | `crates/voco-core/tests/conversation.rs:14` |
+| Core and turns | Event bus numbering events by turn and sequence | M2 | verified | `crates/voco-core/tests/bus.rs:7` |
+| Core and turns | Turn manager state machine | M2 | verified | `crates/voco-core/tests/turns.rs:23` |
+| Core and turns | Cancelling a turn drops its late events | M2 | verified | `crates/voco-core/tests/cancellation.rs:43` |
+| Audio engine | Playback buffer with a played-frame counter, on the fake device | M3 | verified | `crates/voco-audio/tests/engine.rs:81` |
+| Audio engine | Resampling to 16 kHz | M3 | verified | `crates/voco-audio/tests/resampler.rs:44` |
+| Audio engine | Ten-minute loopback on the fake device: no underruns, counter exact | M3 | verified | `crates/voco-audio/tests/loopback.rs:128` |
+| Audio engine | `cpal` backend on a real device (the test skips when there is none; the hardware run waits for the validation day) | M3 | partial | `crates/voco-audio/tests/cpal.rs:39` |
+| VAD | `Vad` trait and `earshot` backend: input checks, scores in range | M4 | verified | `crates/voco-vad/tests/earshot.rs:61` |
+| VAD | Silence endpointer, at, under and over each threshold | M4 | verified | `crates/voco-vad/tests/endpointer.rs:55` |
+| VAD | Speech edges found within tolerance on a generated, labelled clip | M4 | verified | `crates/voco-vad/tests/acceptance.rs:150` |
+| VAD | Loud white noise is not scored as speech (earshot issue 9; the test is ignored) | M4 | broken | `crates/voco-vad/tests/acceptance.rs:165` |
+| VAD | Frames with NaN or infinite samples are refused (they get an ordinary score instead) | M4 | broken | docs/known-limits.md lists it as a known limit; no test |
+| VAD | An open VAD trained on data we disclose, to replace `earshot` | enhancement 4B | missing | none: enhancement 4B is not started |
+| Test data | SHA-256 checksums, against the standard test vector | M4a | verified | `crates/voco-testdata/tests/hash.rs:12` |
+| Test data | Generated clips: length, speech and noise | M4a | verified | `crates/voco-testdata/tests/synth.rs:15` |
+| Test data | WAV and FLAC readers | M4a | verified | `crates/voco-testdata/tests/flac.rs:24` |
+| Test data | Manifest and cache layout, licence allow-list | M4a, M4b | verified | `crates/voco-testdata/tests/bundled.rs:20` |
+| Test data | Our own download client (redirects, ranges, caps), against a local scripted server only | M4b | unchecked | `crates/voco-testdata/tests/http_fetch.rs:111` |
+| Test data | Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job) | M4b | unchecked | `crates/voco-testdata/tests/bundled_real_fetch.rs:32` |
+| Middles | Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API | M5 | unchecked | `crates/voco-mid-anthropic/tests/stream.rs:23` |
+| Middles | OpenAI-compatible streaming middle, against a scripted SSE server, never a real provider | M5 | unchecked | `crates/voco-mid-openai-compat/tests/stream.rs:22` |
+| Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8` |
+| Bindings | Versioned JSON wire format, checked against its own golden log | M3b | unchecked | `crates/voco-wire/tests/golden.rs:35` |
+| Bindings | C ABI over a scripted conversation (provisional), checked against the same golden log | M3b | unchecked | `crates/voco-capi/tests/abi.rs:53` |
+| Bindings | Python package | M3b | missing | none: not started |
+| Bindings | Node package | M3b | missing | none: not started |
+| Bindings | WASM build | M3b | missing | none: not started |
+| Bindings | Swift and Kotlin wrappers | M3b | missing | none: not started |
+| Agent integrations | MCP server for voice sessions, against fake backends | M5a | unchecked | `crates/voco-mcp/tests/sessions.rs:42` |
+| Agent integrations | AG-UI event mapping, against fake backends | M5a | unchecked | `crates/voco-agui/tests/mapping.rs:42` |
+| Agent integrations | Adapters for LangGraph, the OpenAI Agents SDK and the Vercel AI SDK | M5a | missing | none: not started |
+| Speech backends | First STT backend (sherpa-onnx) | M6 | missing | none: not started |
+| Speech backends | First TTS backend (Kokoro) | M6 | missing | none: not started |
+| Speech backends | Fallback STT (whisper.cpp), docs and NOTICE for CC-BY models | M11 | missing | none: not started |
+| Demo app | Tauri demo app | M6a | missing | none: not started |
+| Full duplex | Heard text and history cut at the played sample on barge-in | M7 | verified | `crates/voco-core/tests/full_duplex.rs:213` |
+| Full duplex | Far-end tap from the audio engine | M7 | verified | `crates/voco-audio/tests/far_end.rs:61` |
+| Full duplex | Reframer between the engine and the echo canceller | M7 | verified | `crates/voco-aec/tests/reframe.rs:81` |
+| Full duplex | Echo canceller: only the `Aec` trait and a pass-through fake; no real canceller | M7 | partial | `crates/voco-aec/tests/aec.rs:36` |
+| Full duplex | Overlap handling: a cough and "mm-hm" resume, a real utterance interrupts | M8 | verified | `crates/voco-core/tests/overlap_acceptance.rs:220` |
+| Full duplex | Speculative generation on a scripted middle: a hit promotes, a changed final restarts, a long turn skips | M8b | verified | `crates/voco-core/tests/speculation_acceptance.rs:291` |
+| Full duplex | Speculative TTS in a private buffer, the cache-friendly prompt order, the speculator in the async engine | M8b | missing | none: listed under "Not in M8b" in api-m8b.md |
+| Turn end and latency | End-of-turn hold logic, at, under and over each bound | M8a | verified | `crates/voco-vad/tests/turn_end.rs:156` |
+| Turn end and latency | Smart Turn model backend (waits on owner questions 8 and 11) | M8a | missing | none: see api-m8a.md |
+| Turn end and latency | False cut-offs and recall on a labelled clip set, against silence-only | M8a | missing | none: not started |
+| Turn end and latency | Latency tracer and percentiles | M9 | verified | `crates/voco-core/tests/latency.rs:73` |
+| Turn end and latency | Replay benchmark, on scripted delays | M9 | verified | `crates/voco-core/tests/bench.rs:88` |
+| Turn end and latency | p50 and p90 on named hardware, with and without speculation | M9 | missing | none: only the hardware label exists (api-m9.md) |
+| Turn end and latency | Kyutai STT and TTS backends | M9 | missing | none: not started |
+| Adapter and transport | Child-process adapter over stdio: Python sample STT and TTS run as subprocesses | M9a | verified | `crates/voco-adapter/tests/process.rs:227` |
+| Adapter and transport | Cancel stops a sample TTS within 100 ms | M9a | verified | `crates/voco-adapter/tests/process.rs:342` |
+| Adapter and transport | A killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:366` |
+| Adapter and transport | WebSocket client transport | M10 | missing | none: not started |
+| Adapter and transport | Realtime-style speech-to-speech compatibility crate, and Opus | M10 | missing | none: not started |
