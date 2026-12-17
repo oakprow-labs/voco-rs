@@ -282,25 +282,6 @@ body data").
 
 **Source.** PR #48.
 
-### Concurrent fills of one clip both download
-
-**Limit.** Two threads that call `Store::ensure` on the same uncached (or
-corrupt) clip at once both fetch it; there is no in-process dedupe. Each
-writes its own temp file and renames it over the clip, so both succeed and
-the file is correct, but the bytes are downloaded twice.
-
-**When it matters.** When tests or tools fill the cache from many threads
-and one clip is large or comes from a rate-limited host (an archive clip
-then also waits out a second 5 s turn).
-
-**Options.** A per-path lock in the store, held across the cache check,
-fetch and rename, so the second caller finds a hit (recommended, a few
-lines with a `Mutex` per path); a lock file next to the clip, which also
-covers several processes but needs cleanup after a crash; keep both
-downloads (current).
-
-**Source.** The 0.1.0 freeze stress test (store shard), PR #56.
-
 ### A host that never answers holds up its queue
 
 **Limit.** An archive request keeps its host's turn until the response
