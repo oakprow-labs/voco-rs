@@ -109,6 +109,21 @@ async fn an_overlong_event_at_the_last_seq_gets_one_error_event() {
     assert_eq!(events[1]["seq"], json!(u64::MAX));
     let messages = error_messages(&events);
     assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("used up"), "{messages:?}");
+}
+
+#[tokio::test]
+async fn an_overlong_error_at_the_last_seq_is_replaced_by_one_error_event() {
+    let message = "a".repeat(MAX_LINE_BYTES + 1);
+    let events = mid_events(vec![
+        (u64::MAX - 1, delta("a")),
+        (u64::MAX, MidOutput::Error { message }),
+    ])
+    .await;
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[1]["seq"], json!(u64::MAX));
+    let messages = error_messages(&events);
+    assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].contains("could not be sent"), "{messages:?}");
 }
 
