@@ -5,14 +5,17 @@
 //! event lines of `voco-wire`, and audio as raw little-endian `f32` samples
 //! after the line that announces them. [`AdapterStt`] and [`AdapterTts`]
 //! implement the `voco-core` traits over it. The format is described in
-//! `docs/api-m9a.md`.
+//! `docs/api-m9a.md`. [`WebSocketLaunch`] carries the same messages over a
+//! WebSocket instead.
 
 mod launch;
 mod options;
 mod run;
 mod stages;
+mod websocket;
 mod wire;
 
 pub use launch::{Channel, ChildCommand, Launch};
 pub use options::AdapterOptions;
 pub use stages::{AdapterStt, AdapterTts};
+pub use websocket::WebSocketLaunch;
