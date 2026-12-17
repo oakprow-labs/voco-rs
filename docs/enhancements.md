@@ -555,23 +555,15 @@ after a timeout (recommended); a cap on retained sessions, oldest first.
 
 **Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
 
-### An overlong Mid event at the last seq gets no error event
+### No abandon error after a Mid event at the last seq
 
-**Limit.** A Mid event over `voco_wire::MAX_LINE_BYTES` is replaced by a Mid
-`error` event at the next seq. At seq `u64::MAX` there is no next seq
-(`event.seq.checked_add(1)` in `record`, `crates/voco-mcp/src/session.rs`), so
-the turn ends with no replacement error event. In a debug build, `drive_mid`'s
-unchecked `event.seq + 1` in the same file would overflow first.
+**Limit.** Once a turn has recorded a Mid event at seq `u64::MAX`, `abandon_turn` cannot add its error event, because the Mid gate refuses a second event at that seq (`crates/voco-mcp/src/session.rs`).
 
-**When it matters.** Practically never: a producer would have to emit
-2^64 - 1 events in one turn.
+**When it matters.** Practically never: a producer would have to emit 2^64 - 1 events in one turn, and then the turn would have to be abandoned.
 
-**Options.** A checked add in `drive_mid` that ends the turn with an error
-event once the seq space is used up (recommended; it also removes the possible
-debug-build overflow at `seq + 1`); a rule that resets or bounds seqs per turn.
+**Options.** Let the abandon error bypass the gate when the gate is already at `u64::MAX` (recommended; the same path the overlong replacement uses); leave it, since the turn already ended with an error event.
 
-**Source.** 0.1.0 freeze stress rerun on 26498d3; [api-m5a.md](api-m5a.md),
-"Overlong event at seq `u64::MAX`".
+**Source.** PR #83, which removed the entry for the overlong event at the last seq.
 
 ### TTS errors are not recorded in MCP sessions
 
