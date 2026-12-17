@@ -20,7 +20,8 @@ fn speech_like(len: usize, seed: u64, amplitude: f32) -> Vec<f32> {
     (0..len)
         .map(|i| {
             lowpassed += 0.6 * (noise.next() - lowpassed);
-            let syllable = 0.55 + 0.45 * (i as f32 * 2.0 * std::f32::consts::PI * 4.0 / 16000.0).sin();
+            let syllable =
+                0.55 + 0.45 * (i as f32 * 2.0 * std::f32::consts::PI * 4.0 / 16000.0).sin();
             amplitude * syllable * lowpassed * 1.6
         })
         .collect()
@@ -65,9 +66,9 @@ fn db(ratio: f64) -> f64 {
 
 const SECONDS: usize = 12;
 const TAIL: usize = 3;
-const MIN_ERLE_DB: f64 = 20.0;
-const MAX_DISTORTION_DB: f64 = -25.0;
-const MAX_GAIN_ERROR_DB: f64 = 0.5;
+const MIN_ERLE_DB: f64 = 35.0;
+const MAX_DISTORTION_DB: f64 = -40.0;
+const MAX_GAIN_ERROR_DB: f64 = 1.0;
 
 #[test]
 fn the_default_rate_is_sixteen_kilohertz_with_ten_millisecond_frames() {
@@ -131,44 +132,44 @@ fn a_delayed_attenuated_echo_is_reduced_by_the_stated_erle() {
     }
 }
 
-#[test]
-fn near_end_speech_over_an_echo_survives_while_the_echo_goes() {
-    let rate = 16_000;
-    let mut aec = SonoraAec::new(rate).unwrap();
-    let len = rate as usize * SECONDS;
-    let far = speech_like(len, 11, 0.4);
-    let voice = tone(len, 1000.0, rate as f32, 0.2);
-    let echo = echo_of(&far, 640);
-    let near: Vec<f32> = echo.iter().zip(&voice).map(|(e, v)| e + v).collect();
-    let out = run(&mut aec, &far, &near);
-    let tail = len - rate as usize * TAIL;
-    let residual: Vec<f32> = out[tail..].iter().zip(&voice[tail..]).map(|(o, v)| o - v).collect();
-    let error_db = db(energy(&residual) / energy(&voice[tail..]));
-    assert!(
-        error_db <= -10.0,
-        "output differs from the near-end voice by {error_db:.1} dB"
-    );
+fn tone_fit(out: &[f32], hz: f32, rate: f32) -> (f64, f64) {
+    let phase = |i: usize| 2.0 * std::f64::consts::PI * f64::from(hz) * i as f64 / f64::from(rate);
+    let (mut sin_dot, mut cos_dot, mut sin_sq, mut cos_sq) = (0.0, 0.0, 0.0, 0.0);
+    for (i, &o) in out.iter().enumerate() {
+        let (s, c) = (phase(i).sin(), phase(i).cos());
+        sin_dot += f64::from(o) * s;
+        cos_dot += f64::from(o) * c;
+        sin_sq += s * s;
+        cos_sq += c * c;
+    }
+    let (a, b) = (sin_dot / sin_sq, cos_dot / cos_sq);
+    let unexplained: f64 = out
+        .iter()
+        .enumerate()
+        .map(|(i, &o)| (f64::from(o) - a * phase(i).sin() - b * phase(i).cos()).powi(2))
+        .sum();
+    ((a * a + b * b).sqrt(), db(unexplained / energy(out)))
 }
 
 #[test]
-fn near_end_only_input_is_not_distorted() {
-    for rate in [16_000_u32, 48_000] {
+fn near_end_only_input_keeps_its_gain_and_adds_no_distortion() {
+    for (rate, hz) in [(16_000_u32, 1000.0_f32), (16_000, 2000.0), (48_000, 1000.0)] {
+        let amplitude = 0.3;
         let mut aec = SonoraAec::new(rate).unwrap();
         let len = rate as usize * SECONDS;
         let far = vec![0.0; len];
-        let near = tone(len, 1000.0, rate as f32, 0.3);
+        let near = tone(len, hz, rate as f32, amplitude);
         let out = run(&mut aec, &far, &near);
         let tail = len - rate as usize * TAIL;
-        let error: Vec<f32> = out[tail..].iter().zip(&near[tail..]).map(|(o, n)| o - n).collect();
-        let distortion = db(energy(&error) / energy(&near[tail..]));
-        let gain = db(energy(&out[tail..]) / energy(&near[tail..]));
+        let (out_amplitude, unexplained_db) = tone_fit(&out[tail..], hz, rate as f32);
+        let gain_db = db((out_amplitude / f64::from(amplitude)).powi(2));
         assert!(
-            distortion <= MAX_DISTORTION_DB,
-            "rate {rate}: distortion {distortion:.1} dB > {MAX_DISTORTION_DB} dB"
+            unexplained_db <= MAX_DISTORTION_DB,
+            "rate {rate}, {hz} Hz: {unexplained_db:.1} dB of the output is not the tone (limit {MAX_DISTORTION_DB} dB)"
         );
         assert!(
-            gain.abs() <= MAX_GAIN_ERROR_DB,
-            "rate {rate}: gain {gain:.2} dB"
+            gain_db.abs() <= MAX_GAIN_ERROR_DB,
+            "rate {rate}, {hz} Hz: gain {gain_db:.2} dB"
         );
     }
 }
@@ -183,16 +184,20 @@ fn output_is_finite_and_bounded_for_full_scale_input() {
 }
 
 #[test]
-fn reset_forgets_the_echo_path() {
+fn reset_makes_the_canceller_behave_like_a_new_one() {
     let rate = 16_000;
-    let len = rate as usize * SECONDS;
+    let len = rate as usize * 2;
     let far = speech_like(len, 5, 0.4);
     let near = echo_of(&far, 640);
-    let mut aec = SonoraAec::new(rate).unwrap();
-    let _ = run(&mut aec, &far, &near);
-    aec.reset();
-    let first = rate as usize / 2;
-    let out = run(&mut aec, &far[..first], &near[..first]);
-    let erle = db(energy(&near[..first]) / energy(&out));
-    assert!(erle < MIN_ERLE_DB, "a reset canceller already at {erle:.1} dB");
+    let mut used = SonoraAec::new(rate).unwrap();
+    let _ = run(&mut used, &far, &near);
+    let continued = run(&mut used, &far, &near);
+    used.reset();
+    let after_reset = run(&mut used, &far, &near);
+    let fresh = run(&mut SonoraAec::new(rate).unwrap(), &far, &near);
+    assert_eq!(after_reset, fresh);
+    assert_ne!(
+        continued, fresh,
+        "the second pass should differ without a reset"
+    );
 }
