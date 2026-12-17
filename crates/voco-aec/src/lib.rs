@@ -8,15 +8,21 @@
 //! [`PassthroughAec`] is a fake that copies the capture unchanged, for tests
 //! and for pipelines that have no backend yet. Failures are [`AecError`].
 //!
-//! The crate has no dependencies. The design is described in
+//! With the `sonora` feature, `SonoraAec` is a real backend: the pure Rust
+//! AEC3 echo canceller of the `sonora` crate. Without it the crate has no
+//! dependencies. The design is described in
 //! `docs/api-m7.md`.
 
 mod aec;
 mod error;
 mod passthrough;
 mod reframe;
+#[cfg(feature = "sonora")]
+mod sonora;
 
 pub use aec::Aec;
 pub use error::AecError;
 pub use passthrough::PassthroughAec;
 pub use reframe::Reframer;
+#[cfg(feature = "sonora")]
+pub use sonora::SonoraAec;

@@ -113,7 +113,7 @@ the next release.
 | [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad`, the silence `Endpointer` and the end-of-turn hold logic |
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
-| [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake and the reframer |
+| [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |
 | [`voco-wire`](crates/voco-wire) | The provisional versioned JSON wire format for events |
 | [`voco-ffi`](crates/voco-ffi) | The safe session facade under the C ABI, over a scripted conversation; meant to be shared by the later bindings |
