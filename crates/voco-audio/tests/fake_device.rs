@@ -159,7 +159,7 @@ fn an_unwritten_sample_is_still_padding() -> Result<(), AudioError> {
     let mut device = FakeDevice::new(config()).with_recording();
     device.start(Box::new(|buf| buf[..100].fill(0.5)), Box::new(|_| {}))?;
     device.advance(2 * TICK);
-    assert_eq!(device.frames_played(), 100);
+    assert_eq!(device.frames_played(), 2 * 100);
     assert_eq!(device.output()[99], 0.5);
     assert_eq!(device.output()[100], 0.0);
     Ok(())
