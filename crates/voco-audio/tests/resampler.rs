@@ -297,6 +297,7 @@ fn downsampling_that_needs_more_than_1024_phases_stays_invalid() {
     ));
 }
 
+#[cfg(target_os = "linux")]
 fn fingerprint(from: u32, to: u32) -> Result<u64, AudioError> {
     let input = tone(1_234.0, from, 3_000);
     let out = run(from, to, &input, 211)?;
@@ -305,6 +306,9 @@ fn fingerprint(from: u32, to: u32) -> Result<u64, AudioError> {
     }))
 }
 
+// The expected hashes were taken on Linux before this change; the sine and cosine
+// of other platforms' maths libraries round differently, so the bits are checked there only.
+#[cfg(target_os = "linux")]
 #[test]
 fn pairs_within_the_table_limit_produce_the_same_bits_as_before() -> Result<(), AudioError> {
     let got = [
