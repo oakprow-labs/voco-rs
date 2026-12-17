@@ -294,22 +294,6 @@ manual command only.
 
 **Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
 
-### WAV files with an extensible header are refused
-
-**Limit.** `read_wav` reads PCM16 mono with the plain PCM format tag only. A
-16-bit mono file written with a `WAVE_FORMAT_EXTENSIBLE` header (tag `0xFFFE`,
-PCM sub-format) is refused with `InvalidWav`, though its samples are the same.
-
-**When it matters.** When a clip source or a recording tool writes extensible
-headers for mono 16-bit audio. The bundled clips do not.
-
-**Options.** Accept tag `0xFFFE` when its sub-format is PCM, its bits are 16
-and it has one channel (recommended, a few lines in `parse_fmt`); convert such
-files when they are added.
-
-**Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
-`crates/voco-testdata/src/audio.rs`.
-
 ### `write_wav` writes a short header past 4 GiB of data
 
 **Limit.** `write_wav` returns `Vec<u8>` with no error path. For audio of more
@@ -325,33 +309,6 @@ unpublished is cheap); document the limit and leave it.
 
 **Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
 `crates/voco-testdata/src/audio.rs`.
-
-### An archive member name of only whitespace is refused
-
-**Limit.** The manifest refuses an archive `member` made only of whitespace,
-while [api-m4a.md](api-m4a.md) says only "1 to 256 bytes, with no NUL".
-
-**When it matters.** Practically never: such a name cannot be a real tar
-member.
-
-**Options.** Document the stricter rule in api-m4a.md and in the error message
-(recommended); drop the `trim()` so the docs hold as written.
-
-**Source.** 0.1.0 freeze stress test (manifest and store shard);
-`crates/voco-testdata/src/manifest.rs`.
-
-### Retry-After as an HTTP date
-
-**Limit.** `HttpFetcher` honours `Retry-After` on a 429 or 503 only in its
-delay-seconds form; an HTTP-date value falls back to the doubling delay.
-
-**When it matters.** If a host we fetch from sends dates rather than seconds.
-
-**Options.** Parse the IMF-fixdate form ourselves, about thirty lines, and
-measure the wait against the system clock (recommended); add a date crate
-such as `httpdate`.
-
-**Source.** The Retry-After follow-up to M4b part 1.
 
 ### No idle limit on the wait for response headers
 

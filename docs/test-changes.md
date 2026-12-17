@@ -84,3 +84,14 @@ opened; it had not merged.
   MCP clients show to the model. The test now asserts `isError` and that the
   session is still `idle` with no events, so it checks more than before. The
   choice is recorded in [api-m5a.md](api-m5a.md), "Errors".
+
+## Retry-After: the example date is now a valid value
+
+`only_delta_seconds_are_read` (inline in `crates/voco-testdata/src/http.rs`) and
+`an_unusable_retry_after_falls_back_to_the_doubling_delay`
+(`tests/http_fetch.rs`) used `Wed, 21 Oct 2015 07:28:00 GMT` as a value the
+fetcher cannot use. It is a well-formed IMF-fixdate, which is now read, so both
+tests use unreadable date forms instead (the RFC 850 form
+`Wednesday, 21-Oct-15 07:28:00 GMT`, an asctime form and an IMF-fixdate with no
+`GMT`). Their assertions are otherwise unchanged. The date itself is now tested
+in `http::tests`.
