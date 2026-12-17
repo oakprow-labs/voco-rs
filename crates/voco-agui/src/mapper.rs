@@ -1,10 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use voco_core::{Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
 
 use crate::{AguiEvent, CustomEvent, RunOutcome, TextRole, TokenUsage, Transcript};
 
 const MID_ERROR_CODE: &str = "mid_error";
+
+/// How many closed turns the mapper remembers, so that memory stays bounded however long the session runs.
+const CLOSED_TURNS_KEPT: usize = 1024;
 
 #[derive(Debug)]
 struct Run {
@@ -18,12 +21,13 @@ struct Run {
 
 /// Turns the events of a voice conversation into [`AguiEvent`]s, one run per turn.
 ///
-/// A run starts on the first event of a turn and ends when the turn finishes, is cancelled, fails, or is replaced by a later turn. Events for a turn that has already ended are dropped.
+/// A run starts on the first event of a turn and ends when the turn finishes, is cancelled, fails, or is replaced by a later turn. Events for a turn that has already ended are dropped, for the 1024 most recently ended turns; a late event of a turn that ended before them starts a run again.
 #[derive(Debug)]
 pub struct AguiMapper {
     thread_id: String,
     run: Option<Run>,
     closed: HashSet<TurnId>,
+    closed_order: VecDeque<TurnId>,
 }
 
 impl AguiMapper {
@@ -33,6 +37,7 @@ impl AguiMapper {
             thread_id: thread_id.into(),
             run: None,
             closed: HashSet::new(),
+            closed_order: VecDeque::new(),
         }
     }
 
@@ -69,7 +74,7 @@ impl AguiMapper {
             }
             MidOutput::Error { message } => {
                 if let Some(run) = self.run.take() {
-                    self.closed.insert(run.turn);
+                    self.close(run.turn);
                 }
                 out.push(AguiEvent::RunError {
                     message: message.clone(),
@@ -121,6 +126,18 @@ impl AguiMapper {
     /// Ends the run of `turn` as cancelled and returns the closing events. Returns nothing if `turn` is not the open run.
     pub fn cancel_turn(&mut self, turn: TurnId) -> Vec<AguiEvent> {
         self.end(turn, RunOutcome::Cancelled)
+    }
+
+    fn close(&mut self, turn: TurnId) {
+        if !self.closed.insert(turn) {
+            return;
+        }
+        self.closed_order.push_back(turn);
+        if self.closed_order.len() > CLOSED_TURNS_KEPT
+            && let Some(oldest) = self.closed_order.pop_front()
+        {
+            self.closed.remove(&oldest);
+        }
     }
 
     fn enter(&mut self, turn: TurnId, out: &mut Vec<AguiEvent>) -> bool {
@@ -219,7 +236,7 @@ impl AguiMapper {
         }
         self.close_text(&mut out);
         if let Some(run) = self.run.take() {
-            self.closed.insert(turn);
+            self.close(turn);
             out.push(AguiEvent::RunFinished {
                 thread_id: self.thread_id.clone(),
                 run_id: run_id(turn),
