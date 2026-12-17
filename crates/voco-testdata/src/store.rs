@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::{
     Audio, Cache, Clip, Dataset, Error, LicenseAllowList, Manifest, Segment, read_audio, sha256_hex,
@@ -116,6 +118,7 @@ pub struct Store<F> {
     cache: Cache,
     allowed: LicenseAllowList,
     fetcher: F,
+    fills: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
 impl<F: Fetcher> Store<F> {
@@ -126,6 +129,7 @@ impl<F: Fetcher> Store<F> {
             cache,
             allowed,
             fetcher,
+            fills: Mutex::new(HashMap::new()),
         }
     }
 
@@ -142,6 +146,10 @@ impl<F: Fetcher> Store<F> {
     /// [`Error::UnknownClip`]; [`Error::LicenseNotAllowed`] (checked first);
     /// [`Error::ChecksumMismatch`] (nothing is cached); any error from the fetcher;
     /// [`Error::Io`].
+    ///
+    /// Callers on several threads that ask for the same clip take turns: the
+    /// first fills the cache and the others then find a hit, so the clip is
+    /// fetched once. Different clips do not wait for each other.
     pub fn ensure(&self, clip: &str) -> Result<FetchEntry, Error> {
         let (dataset, clip) = self
             .manifest
@@ -149,6 +157,16 @@ impl<F: Fetcher> Store<F> {
             .ok_or_else(|| Error::UnknownClip(clip.into()))?;
         self.allowed.check(&dataset.id, &dataset.license)?;
         let path = self.cache.clip_path(dataset, clip);
+        let fill = self.fill_lock(&path);
+        let result = {
+            let _turn = lock(&fill);
+            self.fill(dataset, clip, path.clone())
+        };
+        self.release_fill_lock(&path, fill);
+        result
+    }
+
+    fn fill(&self, dataset: &Dataset, clip: &Clip, path: PathBuf) -> Result<FetchEntry, Error> {
         let existed = path.exists();
         if existed && sha256_hex(&std::fs::read(&path)?) == clip.sha256 {
             return Ok(entry(clip, path, CacheOutcome::Hit));
@@ -169,6 +187,17 @@ impl<F: Fetcher> Store<F> {
             CacheOutcome::Fetched
         };
         Ok(entry(clip, path, outcome))
+    }
+
+    fn fill_lock(&self, path: &Path) -> Arc<Mutex<()>> {
+        Arc::clone(lock(&self.fills).entry(path.to_path_buf()).or_default())
+    }
+
+    fn release_fill_lock(&self, path: &Path, fill: Arc<Mutex<()>>) {
+        let mut fills = lock(&self.fills);
+        if Arc::strong_count(&fill) == 2 {
+            fills.remove(path);
+        }
     }
 
     /// Runs [`Store::ensure`] on every clip of the manifest, in order.
@@ -215,6 +244,10 @@ impl<F: Fetcher> Store<F> {
             segments: clip.segments.clone(),
         })
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn entry(clip: &Clip, path: PathBuf, outcome: CacheOutcome) -> FetchEntry {
