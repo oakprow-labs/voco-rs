@@ -1,4 +1,4 @@
-# M9a API note, part 1: the out-of-process adapter over stdio
+# M9a API note: the out-of-process adapter over stdio (part 1) and WebSocket (part 2)
 
 Status: M9a part 1, in the new crate `voco-adapter`. Spec section 3.7 (deployment form 2) asks for an adapter protocol "over stdio and the same messages over WebSocket": control messages as JSON lines, audio as length-prefixed binary, a handshake with protocol version and capabilities, and cancel as an explicit message, with a dropped connection read only as a backstop that ends the session. Section 3.8 says a cancel is followed by closing the transport. Section 8 row M9a's acceptance check: a sample STT and a sample TTS written in another language run as subprocesses; cancel stops audio within 100 ms; a killed child does not hang the turn. This part covers stdio, STT and TTS. WebSocket and an out-of-process Mid come in later parts.
 
@@ -43,6 +43,20 @@ Child to parent:
 - Timeout: `reply_timeout` applies while the parent waits on the child: for the hello, and, once the parent has sent `end` or a `flush` not yet answered by `done`, to each gap between the child's messages. A reply that arrives exactly at the timeout counts as a timeout (`now >= deadline`, in one private function that unit tests pin just under, exactly at and just over the deadline). While input is still flowing and no flush is open, a quiet child is not timed out: an STT that hears silence says nothing. A failed write to the child (it closed its stdin but not its stdout) also starts the timeout: what the child still writes is delivered, each gap limited by `reply_timeout`, and the run ends with a timeout error, or with the closed-output error if the child closes its stdout first. The parent notices a closed stdin only at its next write. A `reply_timeout` too long to add to the clock, such as `Duration::MAX`, means no deadline.
 - Dropping the stream aborts both tasks and kills the child (`kill_on_drop`); no `cancel` is sent, as the spec reads a dropped connection only as the end of the session.
 
+## WebSocket (M9a part 2, provisional)
+
+`WebSocketLaunch::new("ws://host:port")` is a `Launch` that connects to a backend's WebSocket server; `.connect_timeout(d)` limits the TCP connect plus the upgrade (default 5 s, a timeout is `adapter: connecting to <url>: timed out after ...`). `AdapterStt::start` and `AdapterTts::start` take it like `ChildCommand`; every behaviour above (handshake, timeouts, cancel, bounded read-ahead, errors) is the same code. Each `run` opens a fresh connection and `start` opens one more for the capabilities. Only `ws://` works: the crate is built without TLS.
+
+Mapping of the stdio format:
+
+- Each line is one **text** message holding the JSON object, with no trailing newline (a newline inside a message is read as a line break, so peers must not send one).
+- The samples that follow an `audio` line are one **binary** message right after it, `4 * samples` bytes of little-endian `f32`. A frame of zero samples has no binary message. The size limit of one message is 2^26 bytes, a frame of 2^24 samples.
+- Ping and pong are answered by the library and ignored. A close message or a closed stream is the end of the child's output, like a closed stdout.
+- `cancel` is sent as a text message, then the adapter sends a WebSocket close. A cancel that cuts a blocked write off closes the connection without the `cancel` message, as with stdio. A peer that is slower than the 100 ms is told by the closed connection.
+- A connection dropped without the close handshake is an error (`adapter: reading from the child: ... without closing handshake`), not a clean end, as the output may be truncated. A backend must send a close message after its last event. A dropped connection never hangs the turn: it ends the run with that error.
+
+The bridge is `MessageReader` and `MessageWriter` in `crates/voco-adapter/src/websocket.rs`: they turn the messages into the byte stream the stdio code reads and writes, so no second protocol path exists. The writer sends the buffered bytes at each flush, splitting at the first newline; the run code writes exactly one message (line, then optional samples) per flush.
+
 ## Chosen in M9a part 1
 
 | Item | Choice | Rejected alternative, and why |
@@ -66,5 +80,5 @@ Child to parent:
 
 ## Open points
 
-- WebSocket transport (M9a part 2) and an out-of-process Mid.
+- An out-of-process Mid, a TLS (`wss://`) connector, and a server-side helper for hosting a backend over WebSocket from Rust.
 - Owner question 12: whether this format becomes a documented, versioned public API in v1.
