@@ -188,9 +188,11 @@ impl HttpFetcher {
         self
     }
 
-    /// Sets the longest wait honoured from a `Retry-After` of a whole number of
-    /// seconds on a 429 or 503 (default 30 s); a longer one waits `max`. Without a
-    /// usable `Retry-After` the doubling retry delay applies.
+    /// Sets the longest wait honoured from a `Retry-After` on a 429 or 503 (default
+    /// 30 s), given as a whole number of seconds or as an IMF-fixdate (measured
+    /// against the system clock; a date already past waits not at all); a longer
+    /// one waits `max`. Without a usable `Retry-After` the doubling retry delay
+    /// applies.
     pub fn with_max_retry_after(mut self, max: Duration) -> Self {
         self.max_retry_after = max;
         self
@@ -497,17 +499,70 @@ fn retry_after_wait(value: &str, max: Duration) -> Option<Duration> {
     retry_after_wait_at(value, max, now)
 }
 
-fn http_date_to_unix(_value: &str) -> Option<u64> {
-    None
+fn retry_after_wait_at(value: &str, max: Duration, now: Duration) -> Option<Duration> {
+    let value = value.trim();
+    let wait = if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        Duration::from_secs(value.parse().unwrap_or(u64::MAX))
+    } else {
+        Duration::from_secs(http_date_to_unix(value)?).saturating_sub(now)
+    };
+    Some(wait.min(max))
 }
 
-fn retry_after_wait_at(value: &str, max: Duration, _now: Duration) -> Option<Duration> {
-    let value = value.trim();
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Reads the IMF-fixdate form of RFC 9110 section 5.6.7, such as
+/// `Sun, 06 Nov 1994 08:49:37 GMT`, and nothing else: names are case-sensitive,
+/// every number has its full width, and the obsolete RFC 850 and asctime forms
+/// are refused. The weekday name must be one of the seven but is not checked
+/// against the date, and second 60 (a leap second) is refused.
+fn http_date_to_unix(value: &str) -> Option<u64> {
+    let b = value.as_bytes();
+    if b.len() != 29
+        || !WEEKDAYS.contains(&value.get(..3)?)
+        || &b[3..5] != b", "
+        || b[7] != b' '
+        || b[11] != b' '
+        || b[16] != b' '
+        || b[19] != b':'
+        || b[22] != b':'
+        || &b[25..] != b" GMT"
+    {
         return None;
     }
-    let seconds = Duration::from_secs(value.parse().unwrap_or(u64::MAX));
-    Some(if seconds <= max { seconds } else { max })
+    let number = |range: std::ops::Range<usize>| -> Option<u64> { decimal(value.get(range)?) };
+    let day = number(5..7)?;
+    let month_name = value.get(8..11)?;
+    let month = MONTHS.iter().position(|m| *m == month_name)? as u64 + 1;
+    let year = number(12..16)?;
+    let (hour, minute, second) = (number(17..19)?, number(20..22)?, number(23..25)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if year < 1970 || day < 1 || day > month_days || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// Days from 1970-01-01 to the given date, for a year from 1970 on. Years are
+/// counted from 1 March so the leap day falls at the end of each year.
+fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year / 400;
+    let year_of_era = year % 400;
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn fetch_error(message: String) -> Error {
