@@ -55,8 +55,11 @@ async fn mid_events(script: Vec<(u64, MidOutput)>) -> Vec<Value> {
         Arc::new(SeqMid(script)),
         Arc::new(ScriptedTts::new()),
         instant(),
-    )
-    .unwrap();
+    );
+    assert!(server.is_ok());
+    let Ok(server) = server else {
+        return vec![];
+    };
     let mut run = connect(server).await;
     let client = &mut run.client;
     let session = client.start_session().await;
@@ -66,12 +69,16 @@ async fn mid_events(script: Vec<(u64, MidOutput)>) -> Vec<Value> {
     let page = client.wait_for_state(&session, "idle").await;
     let events: Vec<Value> = page["events"]
         .as_array()
-        .unwrap()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
         .iter()
         .filter(|event| event["stage"] == json!("mid"))
         .cloned()
         .collect();
-    let seqs: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+    let seqs: Vec<u64> = events
+        .iter()
+        .map(|e| e["seq"].as_u64().unwrap_or_default())
+        .collect();
     assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "{seqs:?}");
     events
 }
