@@ -13,12 +13,6 @@ description. Smaller limits that no milestone covers are in
   notes, until our own VAD replaces it. The path to that is
   [enhancement 4B](enhancements.md#4b-an-open-vad-model-trained-on-data-we-disclose):
   an open model trained on datasets we disclose.
-- **The VAD scores frames with NaN or infinite samples without an error.**
-  `EarshotVad::process` returns `Ok` with a score in 0.0 to 1.0 for a frame
-  that contains NaN or ±infinity: earshot reads NaN as a zero sample and clamps
-  ±infinity to full scale, so a corrupt frame gets an ordinary-looking score.
-  Callers should pass finite samples. We are looking into a fix. Details in
-  [api-m4.md](api-m4.md).
 - **The VAD scores loud white noise as speech for a moment.** earshot scores
   white noise at amplitude 0.1 (a linear fraction of full scale) as speech for
   about 144 ms ([earshot issue #9](https://github.com/pykeio/earshot/issues/9)),
