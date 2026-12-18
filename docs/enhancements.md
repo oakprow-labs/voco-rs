@@ -414,7 +414,7 @@ change); rebuild the Mid per turn; a shared handle the caller updates between
 turns. Read the cache usage fields into `Usage` or a counter, then measure a
 hit on a real request.
 
-**Source.** [api-m8b.md](api-m8b.md); the prefix-order follow-up pull request.
+**Source.** [api-m8b.md](api-m8b.md); pull request #94.
 
 ### Matching ignores sentence punctuation, including a question mark
 
