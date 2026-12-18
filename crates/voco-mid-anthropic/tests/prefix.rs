@@ -1,5 +1,6 @@
 mod common;
 
+use common::prefix::*;
 use common::spec::*;
 use common::*;
 use serde_json::{Value, json};
@@ -19,37 +20,6 @@ fn weather() -> Value {
 
 fn config(server: &FakeServer) -> AnthropicConfig {
     AnthropicConfig::new(server.url(), "test-model").can_speculate(true)
-}
-
-fn json_string(text: &str) -> String {
-    Value::String(text.into()).to_string()
-}
-
-async fn bodies(config: AnthropicConfig, texts: [(&str, bool); 2]) -> [String; 2] {
-    let server = serve_each(vec![answer(), answer()]).await;
-    let config = AnthropicConfig {
-        base_url: server.url(),
-        ..config
-    };
-    let mid = AnthropicMid::new(config).expect("build");
-    for (turn, (text, speculative_run)) in texts.into_iter().enumerate() {
-        let event = if speculative_run {
-            speculative(turn as u64, text)
-        } else {
-            final_text(turn as u64, text)
-        };
-        run_one(&mid, event).await;
-    }
-    [
-        server.request_nth(0).await.expect("first").body,
-        server.request_nth(1).await.expect("second").body,
-    ]
-}
-
-fn split_at_user_text<'a>(body: &'a str, text: &str) -> (&'a str, &'a str) {
-    let needle = json_string(text);
-    let at = body.rfind(&needle).expect("user text in body");
-    (&body[..at], &body[at + needle.len()..])
 }
 
 fn full_config(server: &FakeServer) -> AnthropicConfig {
@@ -144,10 +114,8 @@ async fn the_breakpoint_sits_on_the_last_block_before_the_user_text() {
     ];
     for (config, pointer) in cases {
         let server = serve(answer()).await;
-        let config = AnthropicConfig {
-            base_url: server.url(),
-            ..config
-        };
+        let mut config = config;
+        config.base_url = server.url();
         let mid = AnthropicMid::new(config).expect("build");
         run_one(&mid, final_text(7, QUESTION)).await;
         let body = server.request().await.expect("request").body;
@@ -167,15 +135,19 @@ async fn empty_history_with_tools_sends_only_the_user_message() {
     let config = config(&server).tools([clock()]).history(Vec::new());
     let mid = AnthropicMid::new(config).expect("build");
     run_one(&mid, final_text(7, QUESTION)).await;
-    let value: Value = serde_json::from_str(&server.request().await.expect("req").body).expect("json");
+    let value: Value =
+        serde_json::from_str(&server.request().await.expect("req").body).expect("json");
     assert_eq!(
         value["messages"],
         json!([{"role": "user", "content": QUESTION}])
     );
-    assert_eq!(value["tools"], json!([{
-        "name": "clock", "description": "the time", "input_schema": {"type": "object"},
-        "cache_control": {"type": "ephemeral"}
-    }]));
+    assert_eq!(
+        value["tools"],
+        json!([{
+            "name": "clock", "description": "the time", "input_schema": {"type": "object"},
+            "cache_control": {"type": "ephemeral"}
+        }])
+    );
 }
 
 #[tokio::test]
@@ -188,7 +160,8 @@ async fn history_ending_with_an_agent_turn_precedes_the_user_text() {
     ]);
     let mid = AnthropicMid::new(config).expect("build");
     run_one(&mid, final_text(7, QUESTION)).await;
-    let value: Value = serde_json::from_str(&server.request().await.expect("req").body).expect("json");
+    let value: Value =
+        serde_json::from_str(&server.request().await.expect("req").body).expect("json");
     let roles: Vec<&str> = value["messages"]
         .as_array()
         .expect("array")
@@ -196,10 +169,7 @@ async fn history_ending_with_an_agent_turn_precedes_the_user_text() {
         .map(|m| m["role"].as_str().expect("role"))
         .collect();
     assert_eq!(roles, ["user", "assistant", "assistant", "user"]);
-    assert_eq!(
-        value["messages"][2]["content"][0]["text"],
-        json!("how can")
-    );
+    assert_eq!(value["messages"][2]["content"][0]["text"], json!("how can"));
     assert_eq!(value["messages"][3]["content"], json!(QUESTION));
 }
 
@@ -209,7 +179,8 @@ async fn history_entries_without_text_are_left_out() {
     let config = config(&server).history([HistoryEntry::user("hi"), HistoryEntry::agent("")]);
     let mid = AnthropicMid::new(config).expect("build");
     run_one(&mid, final_text(7, QUESTION)).await;
-    let value: Value = serde_json::from_str(&server.request().await.expect("req").body).expect("json");
+    let value: Value =
+        serde_json::from_str(&server.request().await.expect("req").body).expect("json");
     assert_eq!(value["messages"].as_array().expect("array").len(), 2);
 }
 

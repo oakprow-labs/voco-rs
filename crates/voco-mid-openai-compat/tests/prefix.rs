@@ -1,10 +1,10 @@
 mod common;
 
+use common::prefix::*;
 use common::spec::*;
-use common::*;
 use serde_json::{Value, json};
 use voco_core::HistoryEntry;
-use voco_mid_openai_compat::{OpenAiCompatConfig, OpenAiCompatMid};
+use voco_mid_openai_compat::OpenAiCompatConfig;
 
 const PARTIAL: &str = "what time";
 const PARIS: &str = "what time is it in Paris";
@@ -17,54 +17,12 @@ fn weather() -> Value {
     json!({"type": "function", "function": {"name": "weather", "parameters": {"type": "object"}}})
 }
 
-fn json_string(text: &str) -> String {
-    Value::String(text.into()).to_string()
-}
-
 fn full_config() -> OpenAiCompatConfig {
     OpenAiCompatConfig::new("http://x", "test-model")
         .can_speculate(true)
         .system("Be brief.")
         .tools([clock(), weather()])
         .history([HistoryEntry::user("hi"), HistoryEntry::agent("hello")])
-}
-
-async fn bodies(config: OpenAiCompatConfig, texts: [(&str, bool); 2]) -> [String; 2] {
-    let server = serve_each(vec![answer(), answer()]).await;
-    let config = OpenAiCompatConfig {
-        base_url: format!("{}/v1", server.url()),
-        ..config
-    };
-    let mid = OpenAiCompatMid::new(config).expect("build");
-    for (turn, (text, is_speculative)) in texts.into_iter().enumerate() {
-        let event = if is_speculative {
-            speculative(turn as u64, text)
-        } else {
-            final_text(turn as u64, text)
-        };
-        run_one(&mid, event).await;
-    }
-    [
-        server.request_nth(0).await.expect("first").body,
-        server.request_nth(1).await.expect("second").body,
-    ]
-}
-
-async fn body_of(config: OpenAiCompatConfig) -> String {
-    let server = serve(answer()).await;
-    let config = OpenAiCompatConfig {
-        base_url: format!("{}/v1", server.url()),
-        ..config
-    };
-    let mid = OpenAiCompatMid::new(config).expect("build");
-    run_one(&mid, final_text(7, QUESTION)).await;
-    server.request().await.expect("request").body
-}
-
-fn split_at_user_text<'a>(body: &'a str, text: &str) -> (&'a str, &'a str) {
-    let needle = json_string(text);
-    let at = body.rfind(&needle).expect("user text in body");
-    (&body[..at], &body[at + needle.len()..])
 }
 
 #[tokio::test]
@@ -118,7 +76,12 @@ async fn no_cache_breakpoint_is_sent() {
 
 #[tokio::test]
 async fn empty_history_with_tools_sends_the_tools_and_only_the_user_message() {
-    let body = body_of(OpenAiCompatConfig::new("", "m").tools([clock()]).history(Vec::new())).await;
+    let body = body_of(
+        OpenAiCompatConfig::new("", "m")
+            .tools([clock()])
+            .history(Vec::new()),
+    )
+    .await;
     let value: Value = serde_json::from_str(&body).expect("json");
     assert_eq!(
         value["messages"],
