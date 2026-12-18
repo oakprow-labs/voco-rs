@@ -395,24 +395,26 @@ speculative TTS to direct `Speculator` users.
 
 **Source.** [api-m8b.md](api-m8b.md), "Part 3: speculative TTS"; pull request #93.
 
-### The Mid crates do not order history and tools for the prefix cache
+### The Mid crates take history and tools only as a fixed snapshot
 
-**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` answer
-`UserText{speculative: true}` when their config sets `can_speculate(true)`
-(off by default), but neither sends history or tools, so the
-prefix-cache-friendly order of section 3.4 item 7 has nothing to order yet.
+**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take `history(..)`
+and `tools(..)` on their config and send them before the user text (see
+[api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt"), but a `Mid` is
+built once and `MidInput` carries no history, so the history cannot change from
+turn to turn. The Anthropic crate does not read `cache_read_input_tokens`, so
+the benefit of the breakpoint is not measured.
 
-**When it matters.** When the Mid crates take history and tools: a speculative
-request and the final one should then share every byte before the user text.
+**When it matters.** When `Conversation` drives a Mid across several turns:
+the caller must rebuild the Mid (cheap, but it drops the HTTP client) with the
+latest history, or the prompt misses the turns since.
 
-**Options.** When either crate takes history and tools, build each request as
-tools, system, history, then the user text, with the cache breakpoint before
-the user text (recommended); order them per call site and test each.
+**Options.** A `MidInput` variant that sets the history and tools for the
+turn, written by `Conversation` from its `History` (recommended; a core
+change); rebuild the Mid per turn; a shared handle the caller updates between
+turns. Read the cache usage fields into `Usage` or a counter, then measure a
+hit on a real request.
 
-**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt" and
-"Mid crates"; M8b pull request; the OpenAI-compatible and Anthropic follow-up
-pull requests. Checked again in M8b part 2 and in the Anthropic follow-up:
-both crates still send only `[system?, user]`.
+**Source.** [api-m8b.md](api-m8b.md); the prefix-order follow-up pull request.
 
 ### Matching ignores sentence punctuation, including a question mark
 
