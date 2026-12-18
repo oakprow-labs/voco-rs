@@ -6,7 +6,8 @@ mod sse;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use voco_core::{
-    CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput, Usage,
+    CancelToken, Capabilities, Error, Event, EventStream, HistoryEntry, Mid, MidInput, MidOutput,
+    Role, Usage,
 };
 
 use run::{Client, Item, Protocol, Request};
@@ -34,6 +35,10 @@ pub struct AnthropicConfig {
     pub api_version: String,
     /// Whether the [`Mid`] reports that it can handle speculative input, in its [`Capabilities`].
     pub can_speculate: bool,
+    /// Earlier turns sent before the user text, in order. Entries with no text are left out.
+    pub history: Vec<HistoryEntry>,
+    /// Tool definitions sent as given, in this order, before the system prompt. Each is a Messages API `tools` entry.
+    pub tools: Vec<Value>,
 }
 
 impl AnthropicConfig {
@@ -47,6 +52,8 @@ impl AnthropicConfig {
             max_tokens: DEFAULT_MAX_TOKENS,
             api_version: DEFAULT_API_VERSION.into(),
             can_speculate: false,
+            history: Vec::new(),
+            tools: Vec::new(),
         }
     }
 
@@ -77,6 +84,20 @@ impl AnthropicConfig {
     /// Sets whether the [`Mid`] reports that it can handle speculative input.
     pub fn can_speculate(mut self, value: bool) -> Self {
         self.can_speculate = value;
+        self
+    }
+}
+
+impl AnthropicConfig {
+    /// Sets the earlier turns sent before the user text. With history or tools, the request carries one cache breakpoint on the last block before the user text.
+    pub fn history(mut self, history: impl IntoIterator<Item = HistoryEntry>) -> Self {
+        self.history = history.into_iter().collect();
+        self
+    }
+
+    /// Sets the tool definitions. Their order is kept: a request that lists the same tools in another order is a different prompt prefix.
+    pub fn tools(mut self, tools: impl IntoIterator<Item = Value>) -> Self {
+        self.tools = tools.into_iter().collect();
         self
     }
 }
@@ -126,15 +147,11 @@ impl Mid for AnthropicMid {
 }
 
 fn build_request(config: &AnthropicConfig, text: String) -> Request {
-    let mut body = json!({
-        "model": config.model,
-        "max_tokens": config.max_tokens,
-        "stream": true,
-        "messages": [{"role": "user", "content": text}],
-    });
-    if let Some(system) = &config.system {
-        body["system"] = json!(system);
-    }
+    let body = if config.tools.is_empty() && config.history.is_empty() {
+        plain_body(config, text)
+    } else {
+        prefix_body(config, &text)
+    };
     let mut headers = vec![
         ("content-type", "application/json".to_owned()),
         ("anthropic-version", config.api_version.clone()),
@@ -145,7 +162,64 @@ fn build_request(config: &AnthropicConfig, text: String) -> Request {
     Request {
         uri: format!("{}/v1/messages", config.base_url.trim_end_matches('/')),
         headers,
-        body: body.to_string(),
+        body,
+    }
+}
+
+fn plain_body(config: &AnthropicConfig, text: String) -> String {
+    let mut body = json!({
+        "model": config.model,
+        "max_tokens": config.max_tokens,
+        "stream": true,
+        "messages": [{"role": "user", "content": text}],
+    });
+    if let Some(system) = &config.system {
+        body["system"] = json!(system);
+    }
+    body.to_string()
+}
+
+/// Lays the body out as options, tools, system, history, then the user text, with the cache breakpoint on the last block before the text.
+fn prefix_body(config: &AnthropicConfig, text: &str) -> String {
+    let breakpoint = json!({"type": "ephemeral"});
+    let mut tools = config.tools.clone();
+    let mut system = config
+        .system
+        .as_ref()
+        .map(|s| json!({"type": "text", "text": s}));
+    let mut turns: Vec<(&str, Value)> = config
+        .history
+        .iter()
+        .filter(|entry| !entry.text.is_empty())
+        .map(|entry| (role_name(entry.role), json!(entry.text)))
+        .collect();
+    if let Some((_, content)) = turns.last_mut() {
+        *content = json!([{"type": "text", "text": content.take(), "cache_control": breakpoint}]);
+    } else if let Some(block) = system.as_mut() {
+        block["cache_control"] = breakpoint;
+    } else if let Some(tool) = tools.last_mut().and_then(Value::as_object_mut) {
+        tool.insert("cache_control".into(), breakpoint);
+    }
+    turns.push(("user", json!(text)));
+    let messages: Vec<String> = turns
+        .iter()
+        .map(|(role, content)| format!(r#"{{"role":{},"content":{}}}"#, json!(role), content))
+        .collect();
+    let system = system.map_or_else(String::new, |block| format!(r#""system":[{block}],"#));
+    format!(
+        r#"{{"model":{},"max_tokens":{},"stream":true,"tools":{},{}"messages":[{}]}}"#,
+        json!(config.model),
+        config.max_tokens,
+        Value::Array(tools),
+        system,
+        messages.join(",")
+    )
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::User => "user",
+        _ => "assistant",
     }
 }
 
