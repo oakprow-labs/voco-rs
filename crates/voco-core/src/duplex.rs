@@ -62,9 +62,9 @@ impl Conversation {
         }
     }
 
-    /// Turns on speculation with `config` for a mid with the capabilities `mid`. It takes effect only if the config is enabled and `mid.can_speculate` is set. Replaces any earlier speculation settings.
+    /// Turns on speculation with `config` for a mid with the capabilities `mid`. It takes effect only if the config is enabled and `mid.can_speculate` is set. Replaces any earlier speculation settings. `speculative_tts` is switched off here: the conversation does not route a private TTS request yet, so use [`Speculator`] directly for it.
     pub fn with_speculation(mut self, config: SpeculationConfig, mid: &Capabilities) -> Self {
-        self.speculator = Some(Speculator::new(config, mid));
+        self.speculator = Some(Speculator::new(config.speculative_tts(false), mid));
         self
     }
 

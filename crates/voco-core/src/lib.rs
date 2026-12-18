@@ -24,7 +24,8 @@ pub use latency::{
 };
 pub use overlap::{OverlapClass, OverlapClassifier, OverlapConfig, OverlapCounts, OverlapInput};
 pub use speculation::{
-    SpeculationAction, SpeculationConfig, SpeculationOutcome, SpeculationStats, Speculator,
+    PromotedTts, SpeculationAction, SpeculationConfig, SpeculationOutcome, SpeculationStats,
+    Speculator, TtsRoute,
 };
 pub use turns::{EventBus, TurnAction, TurnGate, TurnManager, TurnSignal, TurnState};
 pub use types::{
