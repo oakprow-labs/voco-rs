@@ -1,6 +1,6 @@
 """Misbehaving adapter children for the voco-adapter tests.
 
-argv[1] is the role (stt or tts), argv[2] the fault. If VOCO_TEST_PID_FILE
+argv[1] is the role (stt, mid or tts), argv[2] the fault. If VOCO_TEST_PID_FILE
 is set, the process writes its pid there first. If VOCO_TEST_TRACE is set,
 the flood fault appends "sent <n>" after each frame it has written and
 "cancel <unix time>" when it reads a cancel.
@@ -18,7 +18,11 @@ import voco_proto as proto  # noqa: E402
 
 ROLE = sys.argv[1]
 FAULT = sys.argv[2]
-CAPS = {"takes_audio": True, "emits_text": True} if ROLE == "stt" else {"takes_text": True, "emits_audio": True}
+CAPS = {
+    "stt": {"takes_audio": True, "emits_text": True},
+    "mid": {"takes_text": True, "emits_text": True},
+    "tts": {"takes_text": True, "emits_audio": True},
+}[ROLE]
 
 
 def die():
@@ -36,6 +40,8 @@ def wait_for(kind):
 def first_event():
     if ROLE == "stt":
         proto.Events("stt").emit(0, {"type": "speech_started"})
+    elif ROLE == "mid":
+        proto.Events("mid").emit(0, {"type": "text_delta", "text": "x"})
     else:
         kind = {"type": "audio", "audio": None, "covers_text_range": [0, 1]}
         proto.Events("tts").emit(0, kind, [0.0] * 160, 16000)

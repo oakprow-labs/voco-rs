@@ -1,6 +1,9 @@
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use voco_core::{AudioFrame, Capabilities, Event, SttEvent, TtsOutput, TurnId};
+use voco_core::{
+    AudioFrame, Capabilities, Event, MidOutput, SpecId, SttEvent, TtsOutput, TurnId, Usage,
+};
+use voco_core::{ToolCall, ToolResult};
 use voco_wire::{MAX_LINE_BYTES, WIRE_VERSION};
 
 use crate::launch::BoxReader;
@@ -11,6 +14,7 @@ const MAX_SAMPLES: u64 = 1 << 24;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
     Stt,
+    Mid,
     Tts,
 }
 
@@ -18,6 +22,7 @@ impl Role {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Stt => "stt",
+            Self::Mid => "mid",
             Self::Tts => "tts",
         }
     }
@@ -44,11 +49,65 @@ pub(crate) fn cancel(turn: Option<TurnId>) -> String {
     }
 }
 
-pub(crate) fn audio(id: u64, frame: &AudioFrame) -> String {
+fn audio_object(id: u64, frame: &AudioFrame) -> String {
     format!(
-        r#"{{"v":{WIRE_VERSION},"type":"audio","audio":{{"id":{id},"sample_rate":{},"samples":{}}}}}"#,
+        r#""audio":{{"id":{id},"sample_rate":{},"samples":{}}}"#,
         frame.sample_rate,
         frame.samples.len()
+    )
+}
+
+pub(crate) fn audio(id: u64, frame: &AudioFrame) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"audio",{}}}"#,
+        audio_object(id, frame)
+    )
+}
+
+pub(crate) fn cancel_spec(spec: SpecId) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"cancel","spec_id":{}}}"#,
+        spec.0
+    )
+}
+
+pub(crate) fn user_text(
+    turn: TurnId,
+    seq: u64,
+    partial: bool,
+    text: &str,
+    speculative: bool,
+) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"user_text","turn_id":{},"seq":{seq},"text_kind":"{}","text":{},"speculative":{speculative}}}"#,
+        turn.0,
+        if partial { "partial" } else { "final" },
+        Value::from(text)
+    )
+}
+
+pub(crate) fn user_audio(turn: TurnId, seq: u64, id: u64, frame: &AudioFrame) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"user_audio","turn_id":{},"seq":{seq},{}}}"#,
+        turn.0,
+        audio_object(id, frame)
+    )
+}
+
+pub(crate) fn interrupted(turn: TurnId, seq: u64, heard_text: &str) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"interrupted","turn_id":{},"seq":{seq},"heard_text":{}}}"#,
+        turn.0,
+        Value::from(heard_text)
+    )
+}
+
+pub(crate) fn tool_result(turn: TurnId, seq: u64, result: &ToolResult) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"tool_result","turn_id":{},"seq":{seq},"id":{},"output":{}}}"#,
+        turn.0,
+        Value::from(result.id.as_str()),
+        Value::from(result.output.as_str())
     )
 }
 
@@ -331,5 +390,40 @@ impl Decode for TtsOutput {
 
     fn is_done(&self) -> bool {
         matches!(self, Self::Done)
+    }
+}
+
+impl Decode for MidOutput {
+    const ROLE: Role = Role::Mid;
+
+    fn decode(kind: &Map<String, Value>, audio: Option<AudioFrame>) -> Result<Self, String> {
+        let name = kind_name(kind)?;
+        if name == "audio" {
+            let frame =
+                audio.ok_or_else(|| "malformed message: audio event without audio".to_string())?;
+            return Ok(Self::AudioFrame { frame });
+        }
+        no_audio(audio, name)?;
+        Ok(match name {
+            "text_delta" => Self::TextDelta {
+                text: string(kind, "text")?,
+            },
+            "tool_call" => Self::ToolCall(ToolCall::new(
+                string(kind, "id")?,
+                string(kind, "name")?,
+                string(kind, "arguments")?,
+            )),
+            "done" => Self::Done {
+                usage: Usage::new(uint(kind, "input_tokens")?, uint(kind, "output_tokens")?),
+            },
+            "error" => Self::Error {
+                message: string(kind, "message")?,
+            },
+            other => return Err(format!("unknown mid event kind {other}")),
+        })
+    }
+
+    fn is_done(&self) -> bool {
+        false
     }
 }

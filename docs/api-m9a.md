@@ -1,6 +1,6 @@
-# M9a API note: the out-of-process adapter over stdio (part 1) and WebSocket (part 2)
+# M9a API note: the out-of-process adapter over stdio (part 1), WebSocket (part 2) and a Mid (part 3)
 
-Status: M9a part 1, in the new crate `voco-adapter`. Spec section 3.7 (deployment form 2) asks for an adapter protocol "over stdio and the same messages over WebSocket": control messages as JSON lines, audio as length-prefixed binary, a handshake with protocol version and capabilities, and cancel as an explicit message, with a dropped connection read only as a backstop that ends the session. Section 3.8 says a cancel is followed by closing the transport. Section 8 row M9a's acceptance check: a sample STT and a sample TTS written in another language run as subprocesses; cancel stops audio within 100 ms; a killed child does not hang the turn. This part covers stdio, STT and TTS. WebSocket and an out-of-process Mid come in later parts.
+Status: M9a part 1, in the new crate `voco-adapter`. Spec section 3.7 (deployment form 2) asks for an adapter protocol "over stdio and the same messages over WebSocket": control messages as JSON lines, audio as length-prefixed binary, a handshake with protocol version and capabilities, and cancel as an explicit message, with a dropped connection read only as a backstop that ends the session. Section 3.8 says a cancel is followed by closing the transport. Section 8 row M9a's acceptance check: a sample STT and a sample TTS written in another language run as subprocesses; cancel stops audio within 100 ms; a killed child does not hang the turn. Part 1 covers stdio, STT and TTS, part 2 WebSocket, and part 3 an out-of-process Mid (`AdapterMid`) on both transports; the `wss://` connector and the server helper are still open.
 
 The wire format is **provisional**, owner question 12 (spec section 9): it extends the M3b wire format of [api-m3b-wire.md](api-m3b-wire.md), which GP approved as the one provisional format for the bindings, the golden logs and this adapter until questions 12 and 17 are settled. voco-rs is unpublished, so each name below is cheap to rename.
 
@@ -33,7 +33,7 @@ Child to parent:
 
 ## Behaviour
 
-- `AdapterStt::start` and `AdapterTts::start` launch the backend once, read its capabilities from the handshake and close it. Each `run` then launches a fresh child, does the handshake again and streams.
+- `AdapterStt::start`, `AdapterTts::start` and `AdapterMid::start` launch the backend once, read its capabilities from the handshake and close it. Each `run` then launches a fresh child, does the handshake again and streams.
 - The run's stream ends cleanly when the child closes stdout after the parent's `end`. The child is then given `exit_grace` to exit and is killed after it; the stream ends only once the child has been reaped.
 - Cancel while the run starts: a token already cancelled at the first poll launches no child, and one that fires while the child is launching or before it has answered the hello drops the connection and kills the child at once, with no `cancel` line, as the child has not finished its handshake. Either way the stream returns `None` and no error, within one 5 ms check of the cancel.
 - Cancel: the writer task checks the `CancelToken` every 5 ms, even while nobody polls the stream, and sends `cancel`; the stream itself returns `None` at its next poll, so no audio is yielded after the cancel. A `TtsInput::Cancel` ends the run the same way. The child then gets `exit_grace` to exit after its stdin is closed and is killed after that, in a background task, so the stream does not wait for it.
@@ -56,6 +56,33 @@ Mapping of the stdio format:
 - A connection dropped without the close handshake is an error (`adapter: reading from the child: ... without closing handshake`), not a clean end, as the output may be truncated. A backend must send a close message after its last event. A dropped connection never hangs the turn: it ends the run with that error.
 
 The bridge is `MessageReader` and `MessageWriter` in `crates/voco-adapter/src/websocket.rs`: they turn the messages into the byte stream the stdio code reads and writes, so no second protocol path exists. The writer sends the buffered bytes at each flush, splitting at the first newline; the run code writes exactly one message (line, then optional samples) per flush.
+
+## An out-of-process Mid (M9a part 3, provisional)
+
+`AdapterMid::start(launcher, options).await` implements `voco_core::Mid` over the same `Launch` implementations (`ChildCommand`, `WebSocketLaunch`) with the same code as `AdapterStt` and `AdapterTts`: handshake, `reply_timeout`, cancel by token, the 5 ms cancel check, the bounded read channel, and the bounded read-ahead of the input (as for TTS, because a `MidInput::Cancel` can sit behind a write the child has stopped reading). The role in the hello is `"mid"`; a child that answers with another role is refused. `AdapterMid` only adds the mapping of `MidInput` to messages and of `MidOutput` events from the wire.
+
+Parent to child, in addition to `hello` (role `mid`), `cancel` and `end` above. Every line carries the event's `turn_id` and `seq`:
+
+| Message | When |
+|---|---|
+| `{"v":1,"type":"user_text","turn_id":T,"seq":S,"text_kind":"partial"\|"final","text":"...","speculative":false}` | `MidInput::UserText` |
+| `{"v":1,"type":"user_audio","turn_id":T,"seq":S,"audio":{"id":N,"sample_rate":R,"samples":C}}` + samples | `MidInput::UserAudio`; audio ids count from 0 over the audio messages of the connection |
+| `{"v":1,"type":"interrupted","turn_id":T,"seq":S,"heard_text":"..."}` | `MidInput::Interrupted` |
+| `{"v":1,"type":"tool_result","turn_id":T,"seq":S,"id":"...","output":"..."}` | `MidInput::ToolResult` |
+| `{"v":1,"type":"cancel","turn_id":T}` or `{"v":1,"type":"cancel","spec_id":N}` | `MidInput::Cancel(CancelTarget::Turn(T))` or `Cancel(CancelTarget::Spec(N))`; the run ends after it, as for `TtsInput::Cancel`. The run's token sends the first form with the last `turn_id` sent, and no `turn_id` if there was none |
+
+Child to parent: `voco-wire` event lines with `"stage":"mid"`, whose `kind` is `text_delta{text}`, `audio{audio}` (a frame, followed by its samples), `tool_call{id,name,arguments}`, `done{input_tokens,output_tokens}` or `error{message}` (the last is delivered as `MidOutput::Error`, an event; the run goes on until the child closes its output, unlike the top-level `{"type":"error"}` line, which fails the run). An unknown kind is an error, as for the other stages. There is no `flush` for a Mid: `done` does not arm the reply timeout, only `end` does.
+
+`samples/mid.py` is the sample child: it answers each final `user_text` with the text `echo: ` and then the user's text in word-sized deltas, one every 10 ms, then `done` (`input_tokens` the number of words, `output_tokens` that number plus one). It ignores partial texts and the other inputs, and exits by itself after `end` or `cancel`. `tests/mid.rs` drives the adapter against an in-memory peer on a paused clock: handshake and post-`end` timeouts 1 ms under, exactly at and 1 ms over `reply_timeout`; a quiet child with input flowing; every `MidOutput` variant through `voco_wire::Encoder` and back, a 4800-sample frame bit for bit; every `MidInput` variant as its message, with the audio ids and the samples; cancel by token and by `MidInput::Cancel` (turn, with a target other than the event's turn, and spec) within 100 ms; a hello for the wrong role (`tts`, `stt`); an event for another stage and an unknown kind; read-ahead that stops with the queue exactly at and one byte over 64 KiB and goes on one byte under; a cancel input behind a blocked write. `tests/process.rs` runs the sample and `faulty.py` (now also with the role `mid`) as real children: the sample end to end with non-ASCII text, bit for bit; cancel by token and by input under 100 ms, with the child itself seeing the `cancel` and exiting; a child killed mid-turn (an adapter error, reaped); one that hangs after `end` (timed out, reaped); the `stt` and `tts` samples refused as a Mid; the sample's exit status after `end` and after `cancel`. `tests/websocket.rs` runs one Mid turn over a WebSocket.
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Any `MidInput::Cancel` ends the run | The run sends `cancel` and closes the transport, for a turn and for a speculation | Keeping the run open after `Cancel(Spec)` so the turn goes on: the in-process Mids (`voco-mid-openai-compat`, `voco-mid-anthropic`, `run.rs` `await_request` and `cancel_message`) also end on any `Cancel`, and one backend serves many runs, so a speculation is its own run (the author's reading of the core docs, not a source) |
+| Input messages | One `type` per `MidInput` variant, each with the event's `turn_id` and `seq`, as `text` and `flush` have for TTS | One generic `{"type":"input","kind":{...}}` envelope mirroring the output: two shapes for the parent's messages; the existing ones are flat |
+| Text kind field | `text_kind`, so `kind` stays the event payload object of the output lines | `kind` on the input line: the same name would mean a string on one side and an object on the other |
+| Cancel target | `turn_id` or `spec_id` on the one `cancel` message | A separate `cancel_spec` type: the child would handle two cancel messages that stop the same thing |
+| Sample location | `samples/mid.py` beside `stt.py` and `tts.py`, sharing `voco_proto.py` | `tests/fixtures/`: that holds only the misbehaving children; the well-behaved samples live in `samples/` and the process tests already find them there |
+| `MidOutput::Error` | Delivered as an event | Failing the run: the type is part of the Mid's contract and `voco-wire` already encodes it as an event; the caller decides |
 
 ## Chosen in M9a part 1
 
@@ -80,5 +107,5 @@ The bridge is `MessageReader` and `MessageWriter` in `crates/voco-adapter/src/we
 
 ## Open points
 
-- An out-of-process Mid, a TLS (`wss://`) connector, and a server-side helper for hosting a backend over WebSocket from Rust.
+- A TLS (`wss://`) connector, and a server-side helper for hosting a backend over WebSocket from Rust.
 - Owner question 12: whether this format becomes a documented, versioned public API in v1.
