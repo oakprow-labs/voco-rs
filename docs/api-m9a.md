@@ -1,6 +1,6 @@
-# M9a API note: the out-of-process adapter over stdio (part 1), WebSocket (part 2) and a Mid (part 3)
+# M9a API note: the out-of-process adapter over stdio (part 1), WebSocket (part 2), a Mid (part 3) and a WebSocket host (part 4)
 
-Status: M9a part 1, in the new crate `voco-adapter`. Spec section 3.7 (deployment form 2) asks for an adapter protocol "over stdio and the same messages over WebSocket": control messages as JSON lines, audio as length-prefixed binary, a handshake with protocol version and capabilities, and cancel as an explicit message, with a dropped connection read only as a backstop that ends the session. Section 3.8 says a cancel is followed by closing the transport. Section 8 row M9a's acceptance check: a sample STT and a sample TTS written in another language run as subprocesses; cancel stops audio within 100 ms; a killed child does not hang the turn. Part 1 covers stdio, STT and TTS, part 2 WebSocket, and part 3 an out-of-process Mid (`AdapterMid`) on both transports; the `wss://` connector and the server helper are still open.
+Status: M9a part 1, in the new crate `voco-adapter`. Spec section 3.7 (deployment form 2) asks for an adapter protocol "over stdio and the same messages over WebSocket": control messages as JSON lines, audio as length-prefixed binary, a handshake with protocol version and capabilities, and cancel as an explicit message, with a dropped connection read only as a backstop that ends the session. Section 3.8 says a cancel is followed by closing the transport. Section 8 row M9a's acceptance check: a sample STT and a sample TTS written in another language run as subprocesses; cancel stops audio within 100 ms; a killed child does not hang the turn. Part 1 covers stdio, STT and TTS, part 2 WebSocket, and part 3 an out-of-process Mid (`AdapterMid`) on both transports; part 4 adds a server helper that hosts a backend over WebSocket; the `wss://` connector is still open.
 
 The wire format is **provisional**, owner question 12 (spec section 9): it extends the M3b wire format of [api-m3b-wire.md](api-m3b-wire.md), which GP approved as the one provisional format for the bindings, the golden logs and this adapter until questions 12 and 17 are settled. voco-rs is unpublished, so each name below is cheap to rename.
 
@@ -84,6 +84,26 @@ Child to parent: `voco-wire` event lines with `"stage":"mid"`, whose `kind` is `
 | Sample location | `samples/mid.py` beside `stt.py` and `tts.py`, sharing `voco_proto.py` | `tests/fixtures/`: that holds only the misbehaving children; the well-behaved samples live in `samples/` and the process tests already find them there |
 | `MidOutput::Error` | Delivered as an event | Failing the run: the type is part of the Mid's contract and `voco-wire` already encodes it as an event; the caller decides |
 
+## Hosting a backend over WebSocket (M9a part 4, provisional)
+
+`WebSocketHost::stt`, `::tts` and `::mid` (`addr`, a backend implementing `voco_core::Stt`, `Tts` or `Mid`, `HostOptions`) bind a TCP listener and serve the backend with the same messages as above: the server side of `WebSocketLaunch`, in `crates/voco-adapter/src/host.rs`. `local_addr()` gives the bound address (port 0 picks one); dropping the host stops accepting and ends every run. The transport is `MessageReader` and `MessageWriter` again, and events are written with `voco_wire::Encoder`, so `AdapterStt`, `AdapterTts` and `AdapterMid` connect to a host with no change.
+
+- One connection is one run: the host reads the peer's `hello`, answers with the backend's capabilities, feeds the peer's messages to `run` and writes each event as one line plus its samples. A `hello` whose role is not the host's, or that is not a hello, is answered with `{"v":1,"type":"error","message":"..."}` and the connection is closed; the backend is not started.
+- Peer to host: the messages of the tables above for the role, with the peer's lines allowed up to the 2^26-byte WebSocket message limit rather than `MAX_LINE_BYTES` (that limit is for a child's lines, as stated above). `end` closes the backend's input; the run goes on until the backend's stream ends, then the host sends a WebSocket close. A `cancel` (also after `end`) sets the run's `CancelToken`, drops the run and closes the connection, with nothing sent back. It is not passed on as `TtsInput::Cancel` or `MidInput::Cancel`: the peer ends the run after any cancel, so a backend watches its token.
+- Failures end the run the same way (token set, run dropped, close) after a best-effort `error` message: malformed JSON, an unknown message type, a message after `end`, an error item from the backend, an event `voco_wire::Encoder` refuses, a failed write, a close before `end` or `cancel`, and a connection dropped without the close handshake. The host keeps no error log and has no error callback.
+- `HostOptions` (`#[non_exhaustive]`, `Default`, setters): `max_connections` (default 16) and `handshake_timeout` (default 5 s, for the upgrade plus the peer's hello). A connection that arrives when `max_connections` are open is closed before the upgrade: one is admitted while fewer than `max_connections` are open (`<`), so `max_connections(0)` admits nobody. A connection that has not sent its hello within `handshake_timeout` is dropped and frees its slot.
+- The peer's messages wait in an unbounded channel for the backend, so a cancel is read even when the backend has stopped reading its input; a peer that sends faster than the backend reads makes the host hold more in memory, bounded only by `max_connections` and the peer.
+
+`tests/host.rs` hosts a fake STT, TTS and Mid on `127.0.0.1:0` and drives them with the three adapters and a raw WebSocket client: a turn each, bit-for-bit audio including a zero-sample frame, a text line over 1 MiB, cancel by token (the backend's run dropped in under 100 ms), cancel by `Cancel` input, a peer dropped without a close handshake, a clean close before `end`, a malformed message, a message after `end`, a backend error, a wrong-role hello, and the connection limit with the 2nd (under), 3rd and 4th (at and over) connections at `max_connections(2)`, plus a limit of 0, a slot freed by a closed connection, a silent connection and dropping the host.
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Type | `WebSocketHost` with one constructor per role, each taking the backend by value, as `AdapterStt::start` and the others do | One `host(backend)` over a role enum: a backend implements one trait, so the role comes from the trait and a mismatch cannot compile (the author's own) |
+| Binding | The host binds the address itself and owns its accept task | Taking an accepted `TcpStream` per call: every caller would write the accept loop and the connection limit again (the author's own) |
+| Cancel | Set the token, drop the run, close; no input item | Also queueing `TtsInput::Cancel` or `MidInput::Cancel` and waiting for the backend to read it: the wait has no bound for a backend that is stuck, and the run ends either way (the author's own) |
+| Input queue | Unbounded | A bounded channel: a `cancel` behind a full channel would wait for the backend to read, which the 100 ms cancel forbids |
+| Over the connection limit | Close the TCP connection before the upgrade | An HTTP 503 answer: more code for a client that retries either way (the author's own) |
+
 ## Chosen in M9a part 1
 
 | Item | Choice | Rejected alternative, and why |
@@ -107,5 +127,5 @@ Child to parent: `voco-wire` event lines with `"stage":"mid"`, whose `kind` is `
 
 ## Open points
 
-- A TLS (`wss://`) connector, and a server-side helper for hosting a backend over WebSocket from Rust.
+- A TLS (`wss://`) connector and TLS on the host. A way to report why a hosted run ended (an error callback or a log).
 - Owner question 12: whether this format becomes a documented, versioned public API in v1.
