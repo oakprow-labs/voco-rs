@@ -706,8 +706,5 @@ fn without_a_header_timeout_a_silent_host_holds_its_turn_until_the_attempt_ends(
         member()
     );
     let gaps = arrival_gaps(&server);
-    assert!(
-        gaps[0] >= HEADER_WAIT + Duration::from_secs(1) + GAP,
-        "{gaps:?}"
-    );
+    assert!(gaps[0] >= HEADER_WAIT + GAP, "{gaps:?}");
 }

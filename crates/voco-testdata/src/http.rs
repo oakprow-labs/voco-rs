@@ -117,7 +117,7 @@ impl Default for HttpFetcher {
 impl HttpFetcher {
     /// A fetcher with the Hub at `https://huggingface.co`, no token, one attempt
     /// (no retries), a 64 MiB cap, 5 redirects, a 60 s timeout per attempt, a 15 s
-    /// idle timeout, a 3 s retry delay and a 30 s cap on `Retry-After`. Same as
+    /// idle timeout, no header timeout, a 3 s retry delay and a 30 s cap on `Retry-After`. Same as
     /// [`Default`].
     pub fn new() -> Self {
         Self::default()
@@ -176,7 +176,15 @@ impl HttpFetcher {
         self
     }
 
-    /// Sets how long a request may wait for its response headers.
+    /// Sets how long a request may wait for its response headers before the
+    /// attempt fails as transient, so it can be retried (default: no limit
+    /// beyond the attempt timeout). The wait counts from sending the request, each
+    /// redirect hop gets its own, and headers that arrive exactly at
+    /// `header_timeout` are too late. A request to an archive host keeps its
+    /// turn in the 5 s spacing only for this wait; giving up stamps that time as
+    /// the last request sent, so the next one goes 5 s after it. It does not
+    /// limit the body, which the idle timeout watches. A value over the attempt
+    /// timeout never fires; zero fails every request.
     pub fn with_header_timeout(mut self, header_timeout: Duration) -> Self {
         self.header_timeout = Some(header_timeout);
         self
@@ -229,11 +237,17 @@ impl HttpFetcher {
                 Some(_) => Some(ARCHIVE_HOSTS.turn(&host_key(&current)).await),
                 None => None,
             };
-            let response = client
-                .request(self.request(&current, token_origin.as_ref(), prefix)?)
-                .await
-                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
+            let request = client.request(self.request(&current, token_origin.as_ref(), prefix)?);
+            let answered = await_headers(self.header_timeout, request).await;
             drop(turn);
+            let response = answered
+                .ok_or_else(|| {
+                    Failure::transient(format!(
+                        "GET {current}: no response headers within {} ms",
+                        self.header_timeout.map_or(0, |wait| wait.as_millis())
+                    ))
+                })?
+                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
             let status = response.status().as_u16();
             if REDIRECTS.contains(&status) {
                 if hop == self.max_redirects {
@@ -425,8 +439,13 @@ impl Fetcher for HttpFetcher {
     }
 }
 
-async fn await_headers<T>(_wait: Option<Duration>, request: impl Future<Output = T>) -> Option<T> {
-    Some(request.await)
+async fn await_headers<T>(wait: Option<Duration>, request: impl Future<Output = T>) -> Option<T> {
+    let Some(wait) = wait else {
+        return Some(request.await);
+    };
+    let started = Instant::now();
+    let answered = timeout(wait, request).await.ok()?;
+    (started.elapsed() < wait).then_some(answered)
 }
 
 fn host_key(uri: &Uri) -> String {
