@@ -14,6 +14,7 @@ use tokio::process::Child;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use voco_core::{CancelToken, Capabilities, Error, Event, EventStream, TurnId};
+use voco_wire::MAX_LINE_BYTES;
 
 use crate::launch::{BoxWriter, Launch};
 use crate::options::AdapterOptions;
@@ -47,11 +48,20 @@ pub(crate) enum Mark {
     Cancel,
 }
 
+/// The text of a `text` line that is over [`MAX_LINE_BYTES`], kept so the
+/// line can be sent as several when the child limits its lines.
+pub(crate) struct LongText {
+    pub(crate) turn: TurnId,
+    pub(crate) seq: u64,
+    pub(crate) delta: String,
+}
+
 pub(crate) struct Outgoing {
     pub(crate) line: String,
     pub(crate) samples: Option<Vec<f32>>,
     pub(crate) turn: Option<TurnId>,
     pub(crate) mark: Mark,
+    pub(crate) long_text: Option<LongText>,
 }
 
 impl Outgoing {
@@ -68,6 +78,7 @@ pub(crate) struct Connection {
     reader: Reader,
     writer: BoxWriter,
     child: Option<Child>,
+    line_limited: bool,
 }
 
 impl Connection {
@@ -76,6 +87,7 @@ impl Connection {
             reader,
             writer,
             child,
+            ..
         } = self;
         drop(writer);
         drop(reader);
@@ -117,6 +129,7 @@ async fn connect_unless<T: Decode>(
         reader: Reader::new(channel.reader),
         writer: channel.writer,
         child: channel.child,
+        line_limited: channel.line_limited,
     };
     let shaken = select_biased! {
         () = cancelled.as_mut() => None,
@@ -224,7 +237,11 @@ impl Writer {
     /// Writes one message while watching the token and, with `look_ahead`,
     /// the input until the queue reaches [`QUEUE_CAP`]. Returns `None` if a
     /// cancel cut the write off.
-    async fn write_watched(&mut self, out: &Outgoing) -> Option<Result<(), String>> {
+    async fn write_watched(
+        &mut self,
+        line: &str,
+        samples: Option<&[f32]>,
+    ) -> Option<Result<(), String>> {
         let Self {
             writer,
             input,
@@ -235,7 +252,7 @@ impl Writer {
             cancel,
             notes,
         } = self;
-        let mut written = pin!(write(writer, &out.line, out.samples.as_deref()).fuse());
+        let mut written = pin!(write(writer, line, samples).fuse());
         loop {
             let watch = *look_ahead && !*input_done && read_ahead_open(*queued_bytes);
             let ahead = async {
@@ -273,6 +290,7 @@ async fn write_loop(
     writer: BoxWriter,
     input: BoxStream<'static, Outgoing>,
     look_ahead: bool,
+    split_text: bool,
     cancel: CancelToken,
     notes: UnboundedSender<Note>,
 ) -> bool {
@@ -324,7 +342,20 @@ async fn write_loop(
         if let Some(note) = note {
             let _ = state.notes.unbounded_send(note);
         }
-        let Some(written) = state.write_watched(&out).await else {
+        let split = out
+            .long_text
+            .as_ref()
+            .filter(|_| split_text)
+            .map(|long| wire::text_lines(long.turn, long.seq, &long.delta, MAX_LINE_BYTES));
+        let lines = split.as_deref().unwrap_or(std::slice::from_ref(&out.line));
+        let mut result = Some(Ok(()));
+        for line in lines {
+            result = state.write_watched(line, out.samples.as_deref()).await;
+            if !matches!(result, Some(Ok(()))) {
+                break;
+            }
+        }
+        let Some(written) = result else {
             cut_off = true;
             break;
         };
@@ -446,6 +477,7 @@ async fn start<T: Decode>(
         connection.writer,
         input,
         look_ahead,
+        connection.line_limited,
         cancel.clone(),
         note_sender,
     ));

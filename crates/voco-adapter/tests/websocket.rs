@@ -13,10 +13,12 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
-use voco_adapter::{AdapterOptions, AdapterStt, AdapterTts, Channel, Launch, WebSocketLaunch};
+use voco_adapter::{
+    AdapterMid, AdapterOptions, AdapterStt, AdapterTts, Channel, Launch, WebSocketLaunch,
+};
 use voco_core::{
-    AudioFrame, CancelToken, Capabilities, Error, Event, Stt, SttEvent, Tts, TtsInput, TtsOutput,
-    TurnId,
+    AudioFrame, CancelToken, Capabilities, Error, Event, Mid, MidInput, MidOutput, Stt, SttEvent,
+    TextKind, Tts, TtsInput, TtsOutput, TurnId, Usage,
 };
 
 const GUARD: Duration = Duration::from_secs(30);
@@ -811,6 +813,79 @@ async fn a_flood_of_audio_stalls_the_peer_until_the_stream_is_polled() {
             next += 1;
         }
         assert_eq!(next, FRAMES + 1);
+    })
+    .await;
+}
+
+fn mid_caps() -> Value {
+    json!({"takes_text": true, "emits_text": true})
+}
+
+#[tokio::test]
+async fn a_mid_run_sends_text_and_end_and_reads_the_events() {
+    guarded(async {
+        let (seen_tx, seen_rx) = oneshot::channel();
+        let seen_tx = Arc::new(Mutex::new(Some(seen_tx)));
+        let peer = WsPeer::spawn(move |n, mut io| {
+            let seen_tx = seen_tx.clone();
+            async move {
+                io.hello("mid", mid_caps()).await;
+                if n == 0 {
+                    return;
+                }
+                let text = io.until("user_text").await;
+                io.send(json!({"v": 1, "stage": "mid", "turn_id": 7, "seq": 0,
+                    "kind": {"type": "text_delta", "text": "h\u{e9}"}}))
+                    .await;
+                io.send(json!({"v": 1, "stage": "mid", "turn_id": 7, "seq": 1,
+                    "kind": {"type": "done", "input_tokens": 1, "output_tokens": 2}}))
+                    .await;
+                let end = io.until("end").await;
+                if let Some(tx) = seen_tx.lock().unwrap().take() {
+                    let _ = tx.send((text, end));
+                }
+                let _ = io.ws.close(None).await;
+            }
+        })
+        .await;
+        let mid = AdapterMid::start(peer.launch(), options()).await.unwrap();
+        let input = stream::iter(vec![Event::new(
+            TurnId(7),
+            0,
+            MidInput::UserText {
+                kind: TextKind::Final,
+                text: "a\"b".into(),
+                speculative: false,
+            },
+        )])
+        .boxed();
+        let events: Vec<_> = mid.run(input, CancelToken::new()).collect().await;
+        assert_eq!(
+            events,
+            vec![
+                Ok(Event::new(
+                    TurnId(7),
+                    0,
+                    MidOutput::TextDelta {
+                        text: "h\u{e9}".into()
+                    }
+                )),
+                Ok(Event::new(
+                    TurnId(7),
+                    1,
+                    MidOutput::Done {
+                        usage: Usage::new(1, 2)
+                    }
+                )),
+            ]
+        );
+        let (text, end) = seen_rx.await.unwrap();
+        assert_eq!(
+            text.unwrap(),
+            json!({"v": 1, "type": "user_text", "turn_id": 7, "seq": 0,
+                "text_kind": "final", "text": "a\"b", "speculative": false})
+        );
+        assert_eq!(end.unwrap(), json!({"v": 1, "type": "end"}));
     })
     .await;
 }

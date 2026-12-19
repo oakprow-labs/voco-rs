@@ -258,60 +258,6 @@ unpublished is cheap); document the limit and leave it.
 
 **Source.** PR #85.
 
-### No idle limit on the wait for response headers
-
-**Limit.** `HttpFetcher`'s idle timeout bounds only the gaps between body
-frames. A host that accepts the connection and never sends response headers
-is cut only by the per-attempt timeout (60 s).
-
-**When it matters.** If a host we fetch from hangs before its headers, each
-attempt waits the full minute before it is retried.
-
-**Options.** A separate header timeout, shorter than the attempt timeout,
-behind its own additive setter (recommended); count the header wait against
-the idle timeout too (rejected in PR #48: it mixes "slow to answer" with "no
-body data").
-
-**Source.** PR #48.
-
-### A host that never answers holds up its queue
-
-**Limit.** An archive request keeps its host's turn until the response
-headers arrive or the attempt fails, so the next request's 5 s run from a
-time the server has certainly seen. A host that accepts the connection and
-never sends headers holds the turn for the whole attempt timeout (60 s), and
-other requests to that host wait behind it, their own attempt timeouts
-running while they queue.
-
-**When it matters.** Several archive clips from one host fetched at once,
-from a host that hangs before its headers.
-
-**Options.** Give up the turn after a short header wait and stamp that time
-(recommended, with the header timeout of "No idle limit on the wait for
-response headers"); start the attempt timeout only once the turn is held;
-keep it (current).
-
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
-
-### The archive pacing key is the URL authority as written
-
-**Limit.** Requests are paced per lowercased URL authority, which includes
-any userinfo and an explicit port. `https://www.openslr.org` and
-`https://www.openslr.org:443`, or `http://user@h` and `http://h`, are paced
-separately.
-
-**When it matters.** Only if a redirect `Location` or a manifest URL names
-the same archive host in another form; the bundled archive URL is fixed and
-a test holds archive clips to `https://www.openslr.org`. Low.
-
-**Options.** Key on the lowercased host plus the port, with the scheme's
-default port filled in and userinfo dropped (recommended, a few lines in
-`host_key`); key on the host alone, which would also pace two services on
-different ports of one machine together; keep the authority string
-(current).
-
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
-
 ## Latency benchmark: text Mids only
 
 **Limit.** `run_benchmark` replays scripted turns through the fake backends
@@ -448,16 +394,6 @@ sessions.
 after a timeout (recommended); a cap on retained sessions, oldest first.
 
 **Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
-
-### No abandon error after a Mid event at the last seq
-
-**Limit.** Once a turn has recorded a Mid event at seq `u64::MAX`, `abandon_turn` cannot add its error event, because the Mid gate refuses a second event at that seq (`crates/voco-mcp/src/session.rs`).
-
-**When it matters.** Practically never: a producer would have to emit 2^64 - 1 events in one turn, and then the turn would have to be abandoned.
-
-**Options.** Let the abandon error bypass the gate when the gate is already at `u64::MAX` (recommended; the same path the overlong replacement uses); leave it, since the turn already ended with an error event.
-
-**Source.** PR #83, which removed the entry for the overlong event at the last seq.
 
 ### TTS errors are not recorded in MCP sessions
 
@@ -665,20 +601,24 @@ text or more (escaping can double it), far above per-token deltas.
 
 **Source.** Freeze stress test of 0.1.0 (batch 2); [api-m3b-wire.md](api-m3b-wire.md).
 
-### Out-of-process adapter: the parent's own lines have no length limit
+### Out-of-process adapter: a long Mid input line is not split
 
-**Limit.** The 1 MiB limit binds the child's lines. The parent writes a
-`TtsInput::Text` delta of any length as one `text` line, so a child whose
-reader uses the same limit would reject it.
+**Limit.** `AdapterTts` splits a `TtsInput::Text` delta whose line is over
+`MAX_LINE_BYTES` into several `text` lines for a child process. The other
+parent lines have no such split: a `user_text`, `interrupted` or `tool_result`
+line over 1 MiB (a long tool output, for example) is written as one line, and
+a child whose reader uses the same limit rejects it.
 
-**When it matters.** For a TTS backend that limits its line length and a
-producer that sends a delta of a megabyte or more.
+**When it matters.** For a Mid backend in a child process and a producer that
+sends a tool result or a user text of a megabyte or more.
 
-**Options.** Split a long delta into several `text` lines on the parent side,
-which the adapter can do because the child's seq numbers for `text` are its
-own concern (recommended); document the parent's lines as unlimited (today).
+**Options.** Report a line over the limit as an error on the parent side, so
+the run fails with a clear message instead of the child's (recommended, as it
+needs no change to the messages); split the text into several messages, which
+changes what a Mid sees as one input and needs a rule for each type; leave it
+(today).
 
-**Source.** Freeze stress test of 0.1.0 (batch 2); [api-m9a.md](api-m9a.md).
+**Source.** PR #100; [api-m9a.md](api-m9a.md).
 
 ### Out-of-process adapter: a closed stdin is noticed only at the next write
 

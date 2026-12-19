@@ -51,6 +51,10 @@ pub fn sample(name: &str) -> ChildCommand {
     ChildCommand::new(python()).arg("-B").arg(sample_path(name))
 }
 
+pub fn fixture_path(name: &str) -> PathBuf {
+    crate_path(&["tests", "fixtures", name])
+}
+
 pub fn faulty(role: &str, fault: &str) -> ChildCommand {
     ChildCommand::new(python())
         .arg("-B")
@@ -139,6 +143,15 @@ impl PeerReader {
         Some((message, Some(samples)))
     }
 
+    pub async fn raw_line(&mut self) -> Option<String> {
+        let mut line = String::new();
+        if self.0.read_line(&mut line).await.ok()? == 0 {
+            return None;
+        }
+        line.pop();
+        Some(line)
+    }
+
     pub async fn until(&mut self, kind: &str) -> Option<Value> {
         loop {
             let (message, _) = self.recv().await?;
@@ -177,4 +190,8 @@ pub fn stt_caps() -> Value {
 
 pub fn tts_caps() -> Value {
     json!({"takes_text": true, "emits_audio": true, "sample_rates": [16000]})
+}
+
+pub fn mid_caps() -> Value {
+    json!({"takes_text": true, "emits_text": true})
 }

@@ -17,7 +17,13 @@ use crate::launch::{Channel, Launch};
 
 /// The most bytes one message may hold: a frame of 2^24 samples, the largest
 /// the reader accepts.
-const MAX_MESSAGE_BYTES: usize = 1 << 26;
+pub(crate) const MAX_MESSAGE_BYTES: usize = 1 << 26;
+
+pub(crate) fn config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES))
+}
 
 /// A [`Launch`] that connects to a backend's WebSocket server.
 ///
@@ -61,19 +67,13 @@ impl Launch for WebSocketLaunch {
             let failed = |e: &dyn std::fmt::Display| {
                 Error::Backend(format!("adapter: connecting to {url}: {e}"))
             };
-            let config = WebSocketConfig::default()
-                .max_message_size(Some(MAX_MESSAGE_BYTES))
-                .max_frame_size(Some(MAX_MESSAGE_BYTES));
-            let connecting = connect_async_with_config(url.as_str(), Some(config), true);
+            let connecting = connect_async_with_config(url.as_str(), Some(config()), true);
             let (socket, _) = timeout(wait, connecting)
                 .await
                 .map_err(|_| failed(&format_args!("timed out after {wait:?}")))?
                 .map_err(|e| failed(&e))?;
             let (sink, stream) = socket.split();
-            Ok(Channel::new(
-                MessageReader::new(stream),
-                MessageWriter::new(sink),
-            ))
+            Ok(Channel::new(MessageReader::new(stream), MessageWriter::new(sink)).unlimited())
         }
         .boxed()
     }
@@ -82,7 +82,7 @@ impl Launch for WebSocketLaunch {
 /// How long a dropped reader keeps reading for the peer's Close frame.
 const DRAIN_BOUND: Duration = Duration::from_millis(250);
 
-struct MessageReader<S: DrainStream> {
+pub(crate) struct MessageReader<S: DrainStream> {
     stream: Option<S>,
     pending: Vec<u8>,
     at: usize,
@@ -90,7 +90,7 @@ struct MessageReader<S: DrainStream> {
 }
 
 impl<S: DrainStream> MessageReader<S> {
-    fn new(stream: S) -> Self {
+    pub(crate) fn new(stream: S) -> Self {
         Self {
             stream: Some(stream),
             pending: Vec::new(),
@@ -100,7 +100,10 @@ impl<S: DrainStream> MessageReader<S> {
     }
 }
 
-trait DrainStream: Stream<Item = Result<Message, WsError>> + Send + Unpin + 'static {}
+pub(crate) trait DrainStream:
+    Stream<Item = Result<Message, WsError>> + Send + Unpin + 'static
+{
+}
 
 impl<S: Stream<Item = Result<Message, WsError>> + Send + Unpin + 'static> DrainStream for S {}
 
@@ -177,14 +180,14 @@ impl<S: DrainStream> AsyncRead for MessageReader<S> {
     }
 }
 
-struct MessageWriter<S> {
+pub(crate) struct MessageWriter<S> {
     sink: S,
     buffer: Vec<u8>,
     queued: VecDeque<Message>,
 }
 
 impl<S> MessageWriter<S> {
-    fn new(sink: S) -> Self {
+    pub(crate) fn new(sink: S) -> Self {
         Self {
             sink,
             buffer: Vec::new(),
