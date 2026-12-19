@@ -178,3 +178,7 @@ pub fn stt_caps() -> Value {
 pub fn tts_caps() -> Value {
     json!({"takes_text": true, "emits_audio": true, "sample_rates": [16000]})
 }
+
+pub fn mid_caps() -> Value {
+    json!({"takes_text": true, "emits_text": true})
+}
