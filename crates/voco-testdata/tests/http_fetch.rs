@@ -847,3 +847,62 @@ fn the_attempt_timeout_still_cuts_a_moving_download() {
     );
     assert!(took < Duration::from_secs(3), "{took:?}");
 }
+
+fn header_fetcher(server: &Server, header_wait: Duration) -> HttpFetcher {
+    fetcher_for(server).with_header_timeout(header_wait)
+}
+
+fn assert_no_headers(got: &Result<Vec<u8>, Error>) {
+    assert!(
+        matches!(got, Err(Error::Fetch(m)) if m.contains("response headers")),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_host_that_never_sends_headers_fails_at_the_header_timeout_not_the_attempt_timeout() {
+    let server = Server::start(|_| Reply::Hang);
+    let (got, took) = fetch_within(header_fetcher(&server, 300 * MS), Duration::from_secs(8));
+    assert_no_headers(&got);
+    assert!(took >= 300 * MS, "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
+fn without_a_header_timeout_a_silent_host_is_cut_only_by_the_attempt_timeout() {
+    let server = Server::start(|_| Reply::Hang);
+    let fetcher = fetcher_for(&server).with_timeout(1500 * MS);
+    let (got, took) = fetch_within(fetcher, Duration::from_secs(8));
+    assert!(
+        matches!(&got, Err(Error::Fetch(m)) if m.contains("timed out")),
+        "{got:?}"
+    );
+    assert!(took >= 1500 * MS, "{took:?}");
+}
+
+#[test]
+fn a_host_that_never_sends_headers_is_retried() {
+    let server = counting(vec![Reply::Hang], ok_body);
+    let fetcher = quick_retries(&server, 1).with_header_timeout(300 * MS);
+    let (got, took) = fetch_within(fetcher, Duration::from_secs(8));
+    assert_eq!(got.expect("retried"), b"done");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert_eq!(server.count(), 2);
+}
+
+#[test]
+fn the_header_timeout_does_not_limit_the_body() {
+    let server = Server::start(|_| paced(300 * MS, 4));
+    let fetcher = header_fetcher(&server, 200 * MS).with_idle_timeout(Duration::from_secs(2));
+    let (got, took) = fetch_within(fetcher, Duration::from_secs(8));
+    assert_eq!(got.expect("body"), b"xxxx");
+    assert!(took >= 1000 * MS, "{took:?}");
+}
+
+#[test]
+fn headers_well_inside_the_header_timeout_are_taken() {
+    let server = Server::start(|_| ok_body());
+    let (got, _) = fetch_within(header_fetcher(&server, 3000 * MS), Duration::from_secs(8));
+    assert_eq!(got.expect("answered"), b"done");
+}

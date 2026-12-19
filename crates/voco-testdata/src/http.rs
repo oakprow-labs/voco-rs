@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -56,6 +57,7 @@ pub struct HttpFetcher {
     max_redirects: usize,
     timeout: Duration,
     idle_timeout: Duration,
+    header_timeout: Option<Duration>,
     retries: u32,
     retry_delay: Duration,
     max_retry_after: Duration,
@@ -104,6 +106,7 @@ impl Default for HttpFetcher {
             max_redirects: DEFAULT_MAX_REDIRECTS,
             timeout: DEFAULT_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            header_timeout: None,
             retries: 0,
             retry_delay: DEFAULT_RETRY_DELAY,
             max_retry_after: DEFAULT_MAX_RETRY_AFTER,
@@ -114,7 +117,7 @@ impl Default for HttpFetcher {
 impl HttpFetcher {
     /// A fetcher with the Hub at `https://huggingface.co`, no token, one attempt
     /// (no retries), a 64 MiB cap, 5 redirects, a 60 s timeout per attempt, a 15 s
-    /// idle timeout, a 3 s retry delay and a 30 s cap on `Retry-After`. Same as
+    /// idle timeout, no header timeout, a 3 s retry delay and a 30 s cap on `Retry-After`. Same as
     /// [`Default`].
     pub fn new() -> Self {
         Self::default()
@@ -173,6 +176,20 @@ impl HttpFetcher {
         self
     }
 
+    /// Sets how long a request may wait for its response headers before the
+    /// attempt fails as transient, so it can be retried (default: no limit
+    /// beyond the attempt timeout). The wait counts from sending the request, each
+    /// redirect hop gets its own, and headers that arrive exactly at
+    /// `header_timeout` are too late. A request to an archive host keeps its
+    /// turn in the 5 s spacing only for this wait; giving up stamps that time as
+    /// the last request sent, so the next one goes 5 s after it. It does not
+    /// limit the body, which the idle timeout watches. A value over the attempt
+    /// timeout never fires; zero fails every request.
+    pub fn with_header_timeout(mut self, header_timeout: Duration) -> Self {
+        self.header_timeout = Some(header_timeout);
+        self
+    }
+
     /// Sets how many more attempts follow a transient failure: a 429, 500, 502,
     /// 503 or 504, a dropped connection, a cut-off or stalled body, or a timeout.
     /// Other failures are never retried. The default is 0.
@@ -220,11 +237,17 @@ impl HttpFetcher {
                 Some(_) => Some(ARCHIVE_HOSTS.turn(&host_key(&current)).await),
                 None => None,
             };
-            let response = client
-                .request(self.request(&current, token_origin.as_ref(), prefix)?)
-                .await
-                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
+            let request = client.request(self.request(&current, token_origin.as_ref(), prefix)?);
+            let answered = await_headers(self.header_timeout, request).await;
             drop(turn);
+            let response = answered
+                .ok_or_else(|| {
+                    Failure::transient(format!(
+                        "GET {current}: no response headers within {} ms",
+                        self.header_timeout.map_or(0, |wait| wait.as_millis())
+                    ))
+                })?
+                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
             let status = response.status().as_u16();
             if REDIRECTS.contains(&status) {
                 if hop == self.max_redirects {
@@ -414,6 +437,15 @@ impl Fetcher for HttpFetcher {
         }
         Err(fetch_error(format!("GET {url}: no attempt made")))
     }
+}
+
+async fn await_headers<T>(wait: Option<Duration>, request: impl Future<Output = T>) -> Option<T> {
+    let Some(wait) = wait else {
+        return Some(request.await);
+    };
+    let started = Instant::now();
+    let answered = timeout(wait, request).await.ok()?;
+    (started.elapsed() < wait).then_some(answered)
 }
 
 fn host_key(uri: &Uri) -> String {
@@ -1042,6 +1074,89 @@ mod tests {
             let started = Instant::now();
             drop(pacer.turn("b").await);
             assert_eq!(started.elapsed(), Duration::ZERO);
+        });
+    }
+
+    const HEADER_WAIT: Duration = Duration::from_secs(4);
+
+    async fn answering_after(delay: Duration) -> &'static str {
+        tokio::time::sleep(delay).await;
+        "headers"
+    }
+
+    #[test]
+    fn no_header_timeout_is_the_default() {
+        assert_eq!(HttpFetcher::new().header_timeout, None);
+        assert_eq!(HttpFetcher::from_env().header_timeout, None);
+        assert_eq!(
+            HttpFetcher::new()
+                .with_header_timeout(HEADER_WAIT)
+                .header_timeout,
+            Some(HEADER_WAIT)
+        );
+    }
+
+    #[test]
+    fn without_a_header_timeout_the_wait_has_no_limit() {
+        paused(async {
+            let got = await_headers(None, answering_after(Duration::from_secs(3600))).await;
+            assert_eq!(got, Some("headers"));
+        });
+    }
+
+    #[test]
+    fn headers_just_under_the_wait_are_taken() {
+        paused(async {
+            let got = await_headers(Some(HEADER_WAIT), answering_after(HEADER_WAIT - MS)).await;
+            assert_eq!(got, Some("headers"));
+        });
+    }
+
+    #[test]
+    fn headers_exactly_at_the_wait_count_as_too_late() {
+        paused(async {
+            let got = await_headers(Some(HEADER_WAIT), answering_after(HEADER_WAIT)).await;
+            assert_eq!(got, None);
+        });
+    }
+
+    #[test]
+    fn headers_just_over_the_wait_are_too_late() {
+        paused(async {
+            let got = await_headers(Some(HEADER_WAIT), answering_after(HEADER_WAIT + MS)).await;
+            assert_eq!(got, None);
+        });
+    }
+
+    #[test]
+    fn a_zero_wait_is_always_too_late() {
+        paused(async {
+            let got = await_headers(Some(Duration::ZERO), answering_after(Duration::ZERO)).await;
+            assert_eq!(got, None);
+        });
+    }
+
+    #[test]
+    fn giving_up_ends_the_wait_at_the_limit_not_at_the_answer() {
+        paused(async {
+            let started = Instant::now();
+            let got = await_headers(Some(HEADER_WAIT), answering_after(SECOND * 3600)).await;
+            assert_eq!(got, None);
+            assert_eq!(started.elapsed(), HEADER_WAIT);
+        });
+    }
+
+    #[test]
+    fn a_turn_given_up_is_stamped_when_the_wait_ends() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let started = Instant::now();
+            let turn = pacer.turn("h").await;
+            let got = await_headers(Some(HEADER_WAIT), answering_after(SECOND * 3600)).await;
+            drop(turn);
+            assert_eq!(got, None);
+            drop(pacer.turn("h").await);
+            assert_eq!(started.elapsed(), HEADER_WAIT + GAP);
         });
     }
 }
