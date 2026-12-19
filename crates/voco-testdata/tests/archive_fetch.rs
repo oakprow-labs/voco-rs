@@ -615,3 +615,99 @@ fn corrupt_deflate_data_fails_without_panicking() {
     let server = Server::serving_ranges(gz);
     assert_fails_with(fetch(&server, u64::from(u32::MAX)), "deflate");
 }
+
+const HEADER_WAIT: Duration = Duration::from_secs(1);
+
+fn first_request_hangs(archive: Vec<u8>, prefix: u64) -> Server {
+    let seen = std::sync::Mutex::new(0u32);
+    Server::start(move |_| {
+        let mut n = seen.lock().expect("lock");
+        *n += 1;
+        if *n == 1 {
+            return Reply::Hang;
+        }
+        let end = prefix as usize - 1;
+        Reply::Partial {
+            content_range: Some(format!("bytes 0-{end}/{}", archive.len())),
+            body: archive[..=end].to_vec(),
+        }
+    })
+}
+
+#[test]
+fn a_host_that_never_answers_gives_up_its_turn_after_the_header_wait_and_is_stamped_then() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = first_request_hangs(archive, prefix);
+    let fetcher = HttpFetcher::new().with_header_timeout(HEADER_WAIT);
+    let started = Instant::now();
+    assert_fails_with(fetch_from(&server, &fetcher, prefix), "response headers");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        fetch_from(&server, &fetcher, prefix).expect("fetch"),
+        member()
+    );
+    let gaps = arrival_gaps(&server);
+    assert_eq!(gaps.len(), 1);
+    assert!(gaps[0] >= HEADER_WAIT + GAP, "{gaps:?}");
+    assert!(
+        gaps[0] < HEADER_WAIT + GAP + Duration::from_secs(2),
+        "{gaps:?}"
+    );
+}
+
+#[test]
+fn a_host_that_never_answers_does_not_hold_up_the_requests_queued_behind_it() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = first_request_hangs(archive, prefix);
+    let fetcher = HttpFetcher::new().with_header_timeout(HEADER_WAIT);
+    let barrier = std::sync::Barrier::new(2);
+    let started = Instant::now();
+    let results: Vec<_> = std::thread::scope(|s| {
+        let both: Vec<_> = (0..2)
+            .map(|_| {
+                s.spawn(|| {
+                    barrier.wait();
+                    fetch_from(&server, &fetcher, prefix)
+                })
+            })
+            .collect();
+        both.into_iter().map(|h| h.join().expect("join")).collect()
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(results.iter().filter(|r| r.is_err()).count(), 1);
+    assert!(
+        started.elapsed() >= HEADER_WAIT + GAP,
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(12),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(server.count(), 2);
+}
+
+#[test]
+fn without_a_header_timeout_a_silent_host_holds_its_turn_until_the_attempt_ends() {
+    let archive = archive();
+    let prefix = cut(&archive);
+    let server = first_request_hangs(archive, prefix);
+    let fetcher = HttpFetcher::new().with_timeout(HEADER_WAIT + Duration::from_secs(1));
+    assert_fails_with(fetch_from(&server, &fetcher, prefix), "timed out");
+    assert_eq!(
+        fetch_from(&server, &HttpFetcher::new(), prefix).expect("fetch"),
+        member()
+    );
+    let gaps = arrival_gaps(&server);
+    assert!(
+        gaps[0] >= HEADER_WAIT + Duration::from_secs(1) + GAP,
+        "{gaps:?}"
+    );
+}
