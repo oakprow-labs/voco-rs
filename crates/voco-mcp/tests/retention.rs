@@ -5,7 +5,7 @@ use serde_json::json;
 
 const TURN_EVENTS: u64 = 4;
 
-async fn finished_turn(client: &mut common::Client) -> String {
+async fn finished_turn(client: &mut common::TestClient) -> String {
     let session = client.start_session().await;
     client
         .ok("send_text", json!({"session_id": session, "text": "hello"}))
@@ -15,7 +15,7 @@ async fn finished_turn(client: &mut common::Client) -> String {
     session
 }
 
-async fn cancel(client: &mut common::Client, session: &str) {
+async fn cancel(client: &mut common::TestClient, session: &str) {
     client.ok("cancel", json!({"session_id": session})).await;
 }
 
@@ -95,9 +95,10 @@ async fn a_cancelled_session_read_partway_stays_readable() {
 
     for cursor in [1, 1, TURN_EVENTS - 1, TURN_EVENTS - 1] {
         let page = client.events(&session, cursor).await;
+        assert_eq!(page["next_cursor"], json!(TURN_EVENTS));
         assert_eq!(
-            page["events"].as_array().map(|events| events.len() as u64),
-            Some(TURN_EVENTS - cursor)
+            page["events"].as_array().map(Vec::len),
+            usize::try_from(TURN_EVENTS - cursor).ok()
         );
     }
     let again = client.events(&session, 0).await;
