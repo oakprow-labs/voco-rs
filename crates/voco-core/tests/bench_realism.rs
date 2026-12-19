@@ -88,6 +88,7 @@ fn a_speculation_at_exactly_the_cap_still_starts() -> Result<(), Error> {
     assert_eq!(started(&run)?, 1);
     assert_eq!(run.traces[0].mark(Mark::SpeechEnd), Some(ms(800)));
     assert_eq!(run.traces[0].mark(Mark::SpeculationStart), Some(ms(1000)));
+    assert_eq!(run.traces[0].mark(Mark::EndpointDecision), Some(ms(1100)));
     Ok(())
 }
 
@@ -176,5 +177,27 @@ fn a_multi_final_turn_sends_the_same_requests_in_both_modes() -> Result<(), Erro
     run(&[two_finals()], &on, &options)?;
     assert_eq!(final_requests(&off), vec!["what time", "is it"]);
     assert_eq!(final_requests(&on), final_requests(&off));
+    Ok(())
+}
+
+#[test]
+fn missing_times_repeat_the_last_and_earlier_ones_are_not_reordered() -> Result<(), Error> {
+    let short = long_turn(0).event_times(vec![ms(0), ms(0), ms(800)]);
+    let run_short = run(&[short], &ScriptedMid::new(reply), &speculating(1000))?;
+    assert_eq!(run_short.traces[0].mark(Mark::SpeechEnd), Some(ms(800)));
+    assert_eq!(started(&run_short)?, 1);
+
+    let backwards = long_turn(0).event_times(vec![ms(0), ms(900), ms(800), ms(800)]);
+    let run_back = run(&[backwards], &ScriptedMid::new(reply), &speculating(1100))?;
+    assert_eq!(run_back.traces[0].mark(Mark::SpeechEnd), Some(ms(900)));
+    assert_eq!(started(&run_back)?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_late_event_after_the_stop_delays_the_speculation_past_the_cap() -> Result<(), Error> {
+    let late = long_turn(0).event_times(vec![ms(0), ms(0), ms(800), ms(1500)]);
+    let run = run(&[late], &ScriptedMid::new(reply), &speculating(1000))?;
+    assert_eq!(started(&run)?, 0);
     Ok(())
 }
