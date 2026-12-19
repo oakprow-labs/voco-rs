@@ -608,3 +608,56 @@ async fn dropping_the_host_ends_its_runs_and_stops_accepting() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_text_line_over_the_one_mib_child_limit_is_accepted() {
+    guarded(async {
+        let host = WebSocketHost::tts(LOOPBACK, Fake::default(), HostOptions::default())
+            .await
+            .unwrap();
+        let tts = AdapterTts::start(launch(&host), options()).await.unwrap();
+        let delta = "a".repeat((1 << 20) + 1);
+        let input = tts_input(vec![TtsInput::Text { delta }, TtsInput::Flush]);
+        let events: Vec<_> = tts.run(input, CancelToken::new()).collect().await;
+        let TtsOutput::Audio { frame, .. } = &events[0].as_ref().unwrap().kind else {
+            panic!("expected audio, got {events:?}");
+        };
+        assert_eq!(frame.samples.len(), (1 << 20) + 1);
+        assert_eq!(events.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_message_after_end_fails_the_run() {
+    guarded(async {
+        let fake = Fake::holding();
+        let host = WebSocketHost::tts(LOOPBACK, fake.clone(), HostOptions::default())
+            .await
+            .unwrap();
+        let mut raw = Raw::ready(host.local_addr(), "tts").await;
+        raw.send(json!({"v": 1, "type": "end"})).await;
+        raw.send(json!({"v": 1, "type": "flush", "turn_id": 1, "seq": 0}))
+            .await;
+        let error = raw.recv().await.expect("an error line");
+        assert_eq!(error["type"], "error");
+        assert!(error["message"].as_str().unwrap().contains("after end"));
+        fake.wait_dropped().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_clean_close_before_end_ends_the_run() {
+    guarded(async {
+        let fake = Fake::holding();
+        let host = WebSocketHost::stt(LOOPBACK, fake.clone(), HostOptions::default())
+            .await
+            .unwrap();
+        let mut raw = Raw::ready(host.local_addr(), "stt").await;
+        raw.ws.close(None).await.unwrap();
+        assert!(fake.wait_dropped().await < Duration::from_secs(2));
+        assert!(fake.probe.cancelled.load(Ordering::SeqCst));
+    })
+    .await;
+}
