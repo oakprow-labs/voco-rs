@@ -489,34 +489,17 @@ to the runtime.
 
 **Source.** M8b part 2 (PR #36).
 
-### The benchmark never reaches `max_speech_duration`
-
-**Limit.** `run_benchmark_with` applies a turn's STT events at the turn's
-start, so a turn is never long enough to hit `max_speech_duration`; that cap
-is only covered by the `Conversation` tests.
-
-**When it matters.** For a benchmark of long turns, where the skip changes
-the latency with speculation on.
-
-**Options.** Replay STT events at their scripted times (recommended, with the
-hardware label below); add a benchmark-only duration field to `BenchTurn`.
-
-**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
-
-### Benchmark speculation counts and multi-final turns
+### Benchmark speculation counts
 
 **Limit.** The fakes take no time, so a speculation's whole output is read
 when it starts: `wasted_tokens` counts every delta of a discarded
-speculation, more than a real stream cut short would. A turn with several
-finals is sent as one request (finals joined with spaces) with speculation
-on, but final by final without it.
+speculation, more than a real stream cut short would.
 
-**When it matters.** When comparing `wasted_tokens`, or the two modes, on
-scripts with several finals per turn.
+**When it matters.** When comparing `wasted_tokens` on a script where a
+speculation is discarded.
 
 **Options.** Pace the fake Mid's output with the clock and cut it at the
-cancel (recommended, with real backends); send finals one by one in both
-modes.
+cancel (recommended, with real backends).
 
 **Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
 
