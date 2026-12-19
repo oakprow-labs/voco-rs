@@ -209,14 +209,16 @@ pub async fn run_benchmark_with(
             clock,
             tracer: &mut tracer,
         };
+        let offsets = event_offsets(&bench_turn.event_times, bench_turn.script.len());
         let text = match (&options.speculation, stats.as_mut()) {
             (Some(config), Some(stats)) => {
                 let (text, turn_stats) =
-                    replay_speculative(&mut turn, &bench_turn.script, mid, tts, config).await?;
+                    replay_speculative(&mut turn, &bench_turn.script, &offsets, mid, tts, config)
+                        .await?;
                 stats.add(turn_stats);
                 text
             }
-            _ => replay(&mut turn, &bench_turn.script, mid, tts).await?,
+            _ => replay(&mut turn, &bench_turn.script, &offsets, mid, tts).await?,
         };
         agent_text.push(text);
     }
@@ -230,27 +232,43 @@ pub async fn run_benchmark_with(
     })
 }
 
+fn event_offsets(times: &[Duration], len: usize) -> Vec<Duration> {
+    let mut latest = Duration::ZERO;
+    (0..len)
+        .map(|index| {
+            latest = latest.max(times.get(index).copied().unwrap_or(latest));
+            latest
+        })
+        .collect()
+}
+
 async fn replay(
     turn: &mut Turn<'_>,
     script: &[SttEvent],
+    offsets: &[Duration],
     mid: &dyn Mid,
     tts: &dyn Tts,
 ) -> Result<String, Error> {
     turn.tracer.begin(turn.id)?;
     let stt = ScriptedStt::new(turn.id, script.to_vec());
     let mut heard = stt.run(stream::empty().boxed(), CancelToken::new());
-    let mut stopped = false;
+    let start = turn.clock.now();
+    let mut stopped_at = None;
     let mut finals = Vec::new();
-    while let Some(event) = heard.next().await {
+    for offset in offsets {
+        let Some(event) = heard.next().await else {
+            break;
+        };
         match event?.kind {
-            SttEvent::SpeechStopped => stopped = true,
+            SttEvent::SpeechStopped => stopped_at = Some(*offset),
             SttEvent::Final { text, .. } => finals.push(text),
             _ => {}
         }
     }
-    if !stopped {
+    let Some(stopped_at) = stopped_at else {
         return Ok(String::new());
-    }
+    };
+    turn.clock.set(start + stopped_at);
     turn.mark(Mark::SpeechEnd)?;
     turn.mark_after(turn.delays.endpointing, Mark::EndpointDecision)?;
     if finals.is_empty() {
@@ -381,6 +399,7 @@ impl SpeculativeTurn<'_, '_> {
 async fn replay_speculative(
     turn: &mut Turn<'_>,
     script: &[SttEvent],
+    offsets: &[Duration],
     mid: &dyn Mid,
     tts: &dyn Tts,
     config: &SpeculationConfig,
@@ -397,46 +416,56 @@ async fn replay_speculative(
     };
     let stt = ScriptedStt::new(id, script.to_vec());
     let mut heard = stt.run(stream::empty().boxed(), CancelToken::new());
-    let mut stopped = false;
+    let mut stopped_at = None;
+    let mut last = start;
     let mut finals = Vec::new();
-    while let Some(event) = heard.next().await {
+    for offset in offsets {
+        let Some(event) = heard.next().await else {
+            break;
+        };
         let event = event?.kind;
+        last = start + *offset;
         match &event {
-            SttEvent::SpeechStopped => stopped = true,
+            SttEvent::SpeechStopped => stopped_at = Some(last),
             SttEvent::Final { text, .. } => finals.push(text.clone()),
             _ => {}
         }
-        let step = replay.conversation.stt_event(start, &event)?;
-        replay.apply(start, step, mid).await?;
+        let step = replay.conversation.stt_event(last, &event)?;
+        replay.apply(last, step, mid).await?;
     }
-    if !stopped {
+    let Some(speech_end) = stopped_at else {
         return replay.abandon();
-    }
-    replay.marks.push((start, Mark::SpeechEnd));
+    };
+    replay.marks.push((speech_end, Mark::SpeechEnd));
     if config.min_silence <= delays.endpointing {
-        let at = start + config.min_silence;
+        let at = (speech_end + config.min_silence).max(last);
         let step = replay.conversation.tick(at)?;
         replay.apply(at, step, mid).await?;
     }
-    let endpoint = start + delays.endpointing;
+    let endpoint = speech_end + delays.endpointing;
     replay.marks.push((endpoint, Mark::EndpointDecision));
     if finals.is_empty() {
         return replay.abandon();
     }
     let final_at = endpoint + delays.stt_final;
+    let joined = finals.join(" ");
     replay.marks.push((final_at, Mark::SttFinal));
-    let step = replay
-        .conversation
-        .end_of_turn(final_at, &finals.join(" "))?;
+    let step = replay.conversation.end_of_turn(final_at, &joined)?;
 
     let (requested_at, tts_input) = match (step.promoted, replay.live.as_ref()) {
         (Some(_), Some(live)) => (live.started_at, step.tts_input),
         _ => {
-            let input = step
-                .mid_input
-                .into_iter()
-                .zip(0..)
-                .map(move |(kind, seq)| Event::new(id, seq, kind));
+            let input = finals.into_iter().zip(0..).map(move |(text, seq)| {
+                Event::new(
+                    id,
+                    seq,
+                    MidInput::UserText {
+                        kind: TextKind::Final,
+                        text,
+                        speculative: false,
+                    },
+                )
+            });
             let mut answer = mid.run(stream::iter(input).boxed(), CancelToken::new());
             let mut tts_input = Vec::new();
             while let Some(event) = answer.next().await {
