@@ -73,10 +73,7 @@ impl Launch for WebSocketLaunch {
                 .map_err(|_| failed(&format_args!("timed out after {wait:?}")))?
                 .map_err(|e| failed(&e))?;
             let (sink, stream) = socket.split();
-            Ok(Channel::new(
-                MessageReader::new(stream),
-                MessageWriter::new(sink),
-            ))
+            Ok(Channel::new(MessageReader::new(stream), MessageWriter::new(sink)).unlimited())
         }
         .boxed()
     }

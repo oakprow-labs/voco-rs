@@ -51,6 +51,10 @@ pub fn sample(name: &str) -> ChildCommand {
     ChildCommand::new(python()).arg("-B").arg(sample_path(name))
 }
 
+pub fn fixture_path(name: &str) -> PathBuf {
+    crate_path(&["tests", "fixtures", name])
+}
+
 pub fn faulty(role: &str, fault: &str) -> ChildCommand {
     ChildCommand::new(python())
         .arg("-B")
@@ -137,6 +141,15 @@ impl PeerReader {
             .map(|b| f32::from_le_bytes(*b))
             .collect();
         Some((message, Some(samples)))
+    }
+
+    pub async fn raw_line(&mut self) -> Option<String> {
+        let mut line = String::new();
+        if self.0.read_line(&mut line).await.ok()? == 0 {
+            return None;
+        }
+        line.pop();
+        Some(line)
     }
 
     pub async fn until(&mut self, kind: &str) -> Option<Value> {
