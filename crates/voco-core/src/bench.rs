@@ -68,12 +68,24 @@ pub struct BenchTurn {
     pub script: Vec<SttEvent>,
     /// How long each stage takes on this turn.
     pub delays: StageDelays,
+    /// When each script event happens, as an offset from the start of the turn. Provisional.
+    pub event_times: Vec<Duration>,
 }
 
 impl BenchTurn {
     /// Creates a turn from a speech-to-text script and its stage delays.
     pub fn new(script: Vec<SttEvent>, delays: StageDelays) -> Self {
-        Self { script, delays }
+        Self {
+            script,
+            delays,
+            event_times: Vec::new(),
+        }
+    }
+
+    /// Sets [`BenchTurn::event_times`].
+    pub fn event_times(mut self, times: Vec<Duration>) -> Self {
+        self.event_times = times;
+        self
     }
 }
 
