@@ -3,14 +3,25 @@ use std::sync::Arc;
 use futures::stream::{self, BoxStream};
 use futures::{StreamExt, future::ready};
 use voco_core::{
-    AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput,
-    Stt, SttEvent, Tts, TtsInput, TtsOutput,
+    AudioFrame, CancelTarget, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput,
+    MidOutput, Stt, SttEvent, TextKind, Tts, TtsInput, TtsOutput,
 };
 
 use crate::launch::Launch;
 use crate::options::AdapterOptions;
 use crate::run::{self, Mark, Outgoing};
-use crate::wire;
+use crate::wire::{self, Decode};
+
+/// Starts the backend once to read its capabilities from the handshake.
+async fn probe<T: Decode>(
+    launcher: impl Launch,
+    options: &AdapterOptions,
+) -> Result<(Arc<dyn Launch>, Capabilities), Error> {
+    let launcher: Arc<dyn Launch> = Arc::new(launcher);
+    let (connection, capabilities) = run::connect::<T>(&*launcher, options).await?;
+    connection.close(options.exit_grace).await;
+    Ok((launcher, capabilities))
+}
 
 /// An [`Stt`] backend in a child process. Each `run` starts a fresh child.
 pub struct AdapterStt {
@@ -22,9 +33,7 @@ pub struct AdapterStt {
 impl AdapterStt {
     /// Starts the backend once to read its capabilities from the handshake.
     pub async fn start(launcher: impl Launch, options: AdapterOptions) -> Result<Self, Error> {
-        let launcher: Arc<dyn Launch> = Arc::new(launcher);
-        let (connection, capabilities) = run::connect::<SttEvent>(&*launcher, &options).await?;
-        connection.close(options.exit_grace).await;
+        let (launcher, capabilities) = probe::<SttEvent>(launcher, &options).await?;
         Ok(Self {
             launcher,
             options,
@@ -72,9 +81,7 @@ pub struct AdapterTts {
 impl AdapterTts {
     /// Starts the backend once to read its capabilities from the handshake.
     pub async fn start(launcher: impl Launch, options: AdapterOptions) -> Result<Self, Error> {
-        let launcher: Arc<dyn Launch> = Arc::new(launcher);
-        let (connection, capabilities) = run::connect::<TtsOutput>(&*launcher, &options).await?;
-        connection.close(options.exit_grace).await;
+        let (launcher, capabilities) = probe::<TtsOutput>(launcher, &options).await?;
         Ok(Self {
             launcher,
             options,
@@ -128,15 +135,78 @@ impl Tts for AdapterTts {
 }
 
 /// A [`Mid`] backend in a child process. Each `run` starts a fresh child.
+///
+/// Any [`MidInput::Cancel`] ends the run after its `cancel` message, as the
+/// request to stop a turn or a speculation, like the in-process Mids.
 pub struct AdapterMid {
+    launcher: Arc<dyn Launch>,
+    options: AdapterOptions,
     capabilities: Capabilities,
 }
 
 impl AdapterMid {
     /// Starts the backend once to read its capabilities from the handshake.
-    pub async fn start(_launcher: impl Launch, _options: AdapterOptions) -> Result<Self, Error> {
-        Err(Error::Backend("adapter: Mid is not implemented".into()))
+    pub async fn start(launcher: impl Launch, options: AdapterOptions) -> Result<Self, Error> {
+        let (launcher, capabilities) = probe::<MidOutput>(launcher, &options).await?;
+        Ok(Self {
+            launcher,
+            options,
+            capabilities,
+        })
     }
+}
+
+fn mid_message(event: Event<MidInput>, next_audio: &mut u64) -> Option<Outgoing> {
+    let (turn_id, seq) = (event.turn_id, event.seq);
+    let (line, samples, turn, mark) = match event.kind {
+        MidInput::UserText {
+            kind,
+            text,
+            speculative,
+        } => {
+            let partial = match kind {
+                TextKind::Partial => true,
+                TextKind::Final => false,
+                _ => return None,
+            };
+            (
+                wire::user_text(turn_id, seq, partial, &text, speculative),
+                None,
+                turn_id,
+                Mark::Plain,
+            )
+        }
+        MidInput::UserAudio { frame } => {
+            let line = wire::user_audio(turn_id, seq, *next_audio, &frame);
+            *next_audio += 1;
+            (line, Some(frame.samples), turn_id, Mark::Plain)
+        }
+        MidInput::Interrupted { heard_text } => (
+            wire::interrupted(turn_id, seq, &heard_text),
+            None,
+            turn_id,
+            Mark::Plain,
+        ),
+        MidInput::ToolResult(result) => (
+            wire::tool_result(turn_id, seq, &result),
+            None,
+            turn_id,
+            Mark::Plain,
+        ),
+        MidInput::Cancel(CancelTarget::Turn(turn)) => {
+            (wire::cancel(Some(turn)), None, turn, Mark::Cancel)
+        }
+        MidInput::Cancel(CancelTarget::Spec(spec)) => {
+            (wire::cancel_spec(spec), None, turn_id, Mark::Cancel)
+        }
+        _ => return None,
+    };
+    Some(Outgoing {
+        line,
+        samples,
+        turn: Some(turn),
+        mark,
+    })
 }
 
 impl Mid for AdapterMid {
@@ -146,9 +216,19 @@ impl Mid for AdapterMid {
 
     fn run(
         &self,
-        _input: BoxStream<'static, Event<MidInput>>,
-        _cancel: CancelToken,
+        input: BoxStream<'static, Event<MidInput>>,
+        cancel: CancelToken,
     ) -> EventStream<MidOutput> {
-        stream::empty().boxed()
+        let mut next_audio = 0;
+        let input = input
+            .filter_map(move |event| ready(mid_message(event, &mut next_audio)))
+            .boxed();
+        run::run(
+            self.launcher.clone(),
+            self.options.clone(),
+            input,
+            true,
+            cancel,
+        )
     }
 }
