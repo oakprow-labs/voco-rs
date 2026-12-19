@@ -449,9 +449,12 @@ async fn await_headers<T>(wait: Option<Duration>, request: impl Future<Output = 
 }
 
 fn host_key(uri: &Uri) -> String {
-    uri.authority()
-        .map(|a| a.as_str().to_ascii_lowercase())
-        .unwrap_or_default()
+    let (Some(scheme), Some(host)) = (uri.scheme_str(), uri.host()) else {
+        return String::new();
+    };
+    let default_port = if scheme == "http" { 80 } else { 443 };
+    let port = uri.port_u16().unwrap_or(default_port);
+    format!("{scheme}://{}:{port}", host.to_ascii_lowercase())
 }
 
 type Gate = Arc<AsyncMutex<Option<Instant>>>;
