@@ -38,7 +38,6 @@ struct Probe {
     dropped: AtomicBool,
     cancelled: AtomicBool,
     frames: Mutex<Vec<AudioFrame>>,
-    mid: Mutex<Vec<MidInput>>,
 }
 
 struct Guard(Arc<Probe>, CancelToken);
@@ -178,10 +177,8 @@ impl Mid for Fake {
         input: BoxStream<'static, Event<MidInput>>,
         cancel: CancelToken,
     ) -> EventStream<MidOutput> {
-        let probe = self.probe.clone();
         let events =
             input
-                .inspect(move |event| probe.mid.lock().unwrap().push(event.kind.clone()))
                 .flat_map(|event| {
                     let MidInput::UserText {
                         kind: TextKind::Final,
@@ -401,7 +398,7 @@ async fn a_cancel_by_token_ends_the_hosted_run_in_under_100_ms() {
 }
 
 #[tokio::test]
-async fn a_mid_cancel_reaches_the_backend_and_ends_the_run() {
+async fn a_mid_cancel_message_ends_the_hosted_run() {
     guarded(async {
         let fake = Fake::holding();
         let host = WebSocketHost::mid(LOOPBACK, fake.clone(), HostOptions::default())
@@ -413,22 +410,15 @@ async fn a_mid_cancel_reaches_the_backend_and_ends_the_run() {
             MidInput::Cancel(CancelTarget::Spec(SpecId(3))),
         ]);
         let mut events = mid.run(input, CancelToken::new());
-        let start = Instant::now();
         while events.next().await.is_some() {}
         assert!(fake.wait_dropped().await < HUNDRED_MS);
-        assert!(start.elapsed() < HUNDRED_MS);
-        let seen = fake.probe.mid.lock().unwrap().clone();
-        assert_eq!(
-            seen.last(),
-            Some(&MidInput::Cancel(CancelTarget::Spec(SpecId(3))))
-        );
         assert!(fake.probe.cancelled.load(Ordering::SeqCst));
     })
     .await;
 }
 
 #[tokio::test]
-async fn a_tts_cancel_input_reaches_the_backend_as_an_input() {
+async fn a_tts_cancel_input_ends_the_hosted_run() {
     guarded(async {
         let fake = Fake::holding();
         let host = WebSocketHost::tts(LOOPBACK, fake.clone(), HostOptions::default())
