@@ -51,6 +51,10 @@ pub fn sample(name: &str) -> ChildCommand {
     ChildCommand::new(python()).arg("-B").arg(sample_path(name))
 }
 
+pub fn fixture_path(name: &str) -> PathBuf {
+    crate_path(&["tests", "fixtures", name])
+}
+
 pub fn faulty(role: &str, fault: &str) -> ChildCommand {
     ChildCommand::new(python())
         .arg("-B")

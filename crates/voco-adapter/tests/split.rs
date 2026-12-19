@@ -8,7 +8,7 @@ use std::time::Duration;
 use common::{Peer, PeerIo, tts_caps};
 use futures::{StreamExt, stream};
 use serde_json::{Value, json};
-use voco_adapter::{AdapterOptions, AdapterTts};
+use voco_adapter::{AdapterOptions, AdapterTts, ChildCommand};
 use voco_core::{CancelToken, Event, Tts, TtsInput, TtsOutput, TurnId};
 use voco_wire::MAX_LINE_BYTES;
 
@@ -239,4 +239,43 @@ async fn a_delta_of_control_characters_splits_within_the_limit() {
     assert!(sent.texts.len() >= 3);
     assert_eq!(deltas(&sent.texts).concat(), delta);
     assert_done_after(&sent);
+}
+
+#[tokio::test]
+async fn a_child_process_gets_a_long_delta_as_several_lines() {
+    let delta: String = "päivää, 😀 \"quoted\" "
+        .chars()
+        .cycle()
+        .take(1_500_000)
+        .collect();
+    let command = ChildCommand::new(common::python())
+        .arg("-B")
+        .arg(common::fixture_path("limited.py"));
+    let tts = AdapterTts::start(command, options()).await.unwrap();
+    let events = vec![
+        Event::new(
+            TurnId(7),
+            0,
+            TtsInput::Text {
+                delta: delta.clone(),
+            },
+        ),
+        Event::new(TurnId(7), 1, TtsInput::Flush),
+    ];
+    let outputs: Vec<_> = tokio::time::timeout(
+        GUARD,
+        tts.run(stream::iter(events).boxed(), CancelToken::new())
+            .collect(),
+    )
+    .await
+    .expect("the run must not hang");
+    let outputs: Vec<_> = outputs.into_iter().map(|e| e.unwrap()).collect();
+    let TtsOutput::Audio {
+        covers_text_range, ..
+    } = &outputs[0].kind
+    else {
+        panic!("expected audio, got {outputs:?}");
+    };
+    assert_eq!(*covers_text_range, 0..delta.len());
+    assert_eq!(outputs[1].kind, TtsOutput::Done);
 }
