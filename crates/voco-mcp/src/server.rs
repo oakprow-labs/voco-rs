@@ -158,6 +158,15 @@ impl McpServer {
         result
     }
 
+    fn forget(&self, id: &str) {
+        self.inner
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sessions
+            .remove(id);
+    }
+
     fn session(&self, id: &str) -> Option<SharedSession> {
         let registry = self
             .inner
@@ -277,6 +286,9 @@ impl McpServer {
             };
             let waiting = page.events.is_empty() && page.state == State::Responding;
             if !waiting || Instant::now() >= deadline {
+                if page.state == State::Cancelled && page.events.is_empty() {
+                    self.forget(&args.session_id);
+                }
                 return Ok(page_result(page));
             }
             if !matches!(
@@ -290,7 +302,8 @@ impl McpServer {
 
     #[tool(
         description = "Cancel a session: stop its running turn and its audio at once. \
-                       The session takes no more text; its events stay readable."
+                       The session takes no more text; its events stay readable \
+                       until a read has reached their end, which removes the session."
     )]
     async fn cancel(
         &self,
