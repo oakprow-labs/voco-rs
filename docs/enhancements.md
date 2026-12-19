@@ -258,41 +258,6 @@ unpublished is cheap); document the limit and leave it.
 
 **Source.** PR #85.
 
-### No idle limit on the wait for response headers
-
-**Limit.** `HttpFetcher`'s idle timeout bounds only the gaps between body
-frames. A host that accepts the connection and never sends response headers
-is cut only by the per-attempt timeout (60 s).
-
-**When it matters.** If a host we fetch from hangs before its headers, each
-attempt waits the full minute before it is retried.
-
-**Options.** A separate header timeout, shorter than the attempt timeout,
-behind its own additive setter (recommended); count the header wait against
-the idle timeout too (rejected in PR #48: it mixes "slow to answer" with "no
-body data").
-
-**Source.** PR #48.
-
-### A host that never answers holds up its queue
-
-**Limit.** An archive request keeps its host's turn until the response
-headers arrive or the attempt fails, so the next request's 5 s run from a
-time the server has certainly seen. A host that accepts the connection and
-never sends headers holds the turn for the whole attempt timeout (60 s), and
-other requests to that host wait behind it, their own attempt timeouts
-running while they queue.
-
-**When it matters.** Several archive clips from one host fetched at once,
-from a host that hangs before its headers.
-
-**Options.** Give up the turn after a short header wait and stamp that time
-(recommended, with the header timeout of "No idle limit on the wait for
-response headers"); start the attempt timeout only once the turn is held;
-keep it (current).
-
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
-
 ### The archive pacing key is the URL authority as written
 
 **Limit.** Requests are paced per lowercased URL authority, which includes
