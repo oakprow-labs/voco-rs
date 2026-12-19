@@ -61,6 +61,7 @@ impl Stt for AdapterStt {
                 turn: None,
                 mark: Mark::Plain,
                 long_text: None,
+                unsplittable: None,
             })
             .boxed();
         run::run(
@@ -120,6 +121,7 @@ fn tts_message(event: Event<TtsInput>) -> Option<Outgoing> {
         turn: Some(turn),
         mark,
         long_text,
+        unsplittable: None,
     })
 }
 
@@ -168,6 +170,7 @@ impl AdapterMid {
 
 fn mid_message(event: Event<MidInput>, next_audio: &mut u64) -> Option<Outgoing> {
     let (turn_id, seq) = (event.turn_id, event.seq);
+    let mut unsplittable = None;
     let (line, samples, turn, mark) = match event.kind {
         MidInput::UserText {
             kind,
@@ -179,6 +182,7 @@ fn mid_message(event: Event<MidInput>, next_audio: &mut u64) -> Option<Outgoing>
                 TextKind::Final => false,
                 _ => return None,
             };
+            unsplittable = Some("user_text");
             (
                 wire::user_text(turn_id, seq, partial, &text, speculative),
                 None,
@@ -191,18 +195,24 @@ fn mid_message(event: Event<MidInput>, next_audio: &mut u64) -> Option<Outgoing>
             *next_audio += 1;
             (line, Some(frame.samples), turn_id, Mark::Plain)
         }
-        MidInput::Interrupted { heard_text } => (
-            wire::interrupted(turn_id, seq, &heard_text),
-            None,
-            turn_id,
-            Mark::Plain,
-        ),
-        MidInput::ToolResult(result) => (
-            wire::tool_result(turn_id, seq, &result),
-            None,
-            turn_id,
-            Mark::Plain,
-        ),
+        MidInput::Interrupted { heard_text } => {
+            unsplittable = Some("interrupted");
+            (
+                wire::interrupted(turn_id, seq, &heard_text),
+                None,
+                turn_id,
+                Mark::Plain,
+            )
+        }
+        MidInput::ToolResult(result) => {
+            unsplittable = Some("tool_result");
+            (
+                wire::tool_result(turn_id, seq, &result),
+                None,
+                turn_id,
+                Mark::Plain,
+            )
+        }
         MidInput::Cancel(CancelTarget::Turn(turn)) => {
             (wire::cancel(Some(turn)), None, turn, Mark::Cancel)
         }
@@ -217,6 +227,7 @@ fn mid_message(event: Event<MidInput>, next_audio: &mut u64) -> Option<Outgoing>
         turn: Some(turn),
         mark,
         long_text: None,
+        unsplittable,
     })
 }
 

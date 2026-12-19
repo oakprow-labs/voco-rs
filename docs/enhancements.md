@@ -601,25 +601,6 @@ text or more (escaping can double it), far above per-token deltas.
 
 **Source.** Freeze stress test of 0.1.0 (batch 2); [api-m3b-wire.md](api-m3b-wire.md).
 
-### Out-of-process adapter: a long Mid input line is not split
-
-**Limit.** `AdapterTts` splits a `TtsInput::Text` delta whose line is over
-`MAX_LINE_BYTES` into several `text` lines for a child process. The other
-parent lines have no such split: a `user_text`, `interrupted` or `tool_result`
-line over 1 MiB (a long tool output, for example) is written as one line, and
-a child whose reader uses the same limit rejects it.
-
-**When it matters.** For a Mid backend in a child process and a producer that
-sends a tool result or a user text of a megabyte or more.
-
-**Options.** Report a line over the limit as an error on the parent side, so
-the run fails with a clear message instead of the child's (recommended, as it
-needs no change to the messages); split the text into several messages, which
-changes what a Mid sees as one input and needs a rule for each type; leave it
-(today).
-
-**Source.** PR #100; [api-m9a.md](api-m9a.md).
-
 ### Out-of-process adapter: a closed stdin is noticed only at the next write
 
 **Limit.** A child that closes its stdin but keeps its stdout open is
