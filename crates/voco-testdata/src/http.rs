@@ -449,9 +449,12 @@ async fn await_headers<T>(wait: Option<Duration>, request: impl Future<Output = 
 }
 
 fn host_key(uri: &Uri) -> String {
-    uri.authority()
-        .map(|a| a.as_str().to_ascii_lowercase())
-        .unwrap_or_default()
+    let (Some(scheme), Some(host)) = (uri.scheme_str(), uri.host()) else {
+        return String::new();
+    };
+    let default_port = if scheme == "http" { 80 } else { 443 };
+    let port = uri.port_u16().unwrap_or(default_port);
+    format!("{scheme}://{}:{port}", host.to_ascii_lowercase())
 }
 
 type Gate = Arc<AsyncMutex<Option<Instant>>>;
@@ -1073,6 +1076,62 @@ mod tests {
             drop(pacer.turn("a").await);
             let started = Instant::now();
             drop(pacer.turn("b").await);
+            assert_eq!(started.elapsed(), Duration::ZERO);
+        });
+    }
+
+    fn key(url: &str) -> String {
+        host_key(&url.parse::<Uri>().expect("uri"))
+    }
+
+    #[test]
+    fn equivalent_authorities_share_one_key() {
+        for (a, b) in [
+            ("https://h", "https://h:443"),
+            ("http://h", "http://h:80"),
+            ("https://H.Example", "https://h.example"),
+            ("https://user@h", "https://h"),
+            ("https://user:pw@h:443/x?y", "https://h/z"),
+            ("http://[::1]", "http://[::1]:80"),
+        ] {
+            assert_eq!(key(a), key(b), "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn different_hosts_ports_or_schemes_keep_their_own_key() {
+        for (a, b) in [
+            ("https://h", "https://h:444"),
+            ("https://h:442", "https://h:443"),
+            ("https://h", "https://g"),
+            ("https://h", "http://h"),
+            ("http://h", "http://h:443"),
+            ("https://h:80", "http://h:80"),
+            ("http://[::1]", "http://[::2]"),
+        ] {
+            assert_ne!(key(a), key(b), "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn equivalent_authorities_are_paced_through_one_gate() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn(&key("https://h")).await);
+            let sent = Instant::now();
+            drop(pacer.turn(&key("https://user@H:443")).await);
+            assert_eq!(sent.elapsed(), GAP);
+        });
+    }
+
+    #[test]
+    fn different_ports_and_schemes_are_paced_apart() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn(&key("https://h")).await);
+            let started = Instant::now();
+            drop(pacer.turn(&key("https://h:8443")).await);
+            drop(pacer.turn(&key("http://h")).await);
             assert_eq!(started.elapsed(), Duration::ZERO);
         });
     }

@@ -258,25 +258,6 @@ unpublished is cheap); document the limit and leave it.
 
 **Source.** PR #85.
 
-### The archive pacing key is the URL authority as written
-
-**Limit.** Requests are paced per lowercased URL authority, which includes
-any userinfo and an explicit port. `https://www.openslr.org` and
-`https://www.openslr.org:443`, or `http://user@h` and `http://h`, are paced
-separately.
-
-**When it matters.** Only if a redirect `Location` or a manifest URL names
-the same archive host in another form; the bundled archive URL is fixed and
-a test holds archive clips to `https://www.openslr.org`. Low.
-
-**Options.** Key on the lowercased host plus the port, with the scheme's
-default port filled in and userinfo dropped (recommended, a few lines in
-`host_key`); key on the host alone, which would also pace two services on
-different ports of one machine together; keep the authority string
-(current).
-
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
-
 ## Latency benchmark: text Mids only
 
 **Limit.** `run_benchmark` replays scripted turns through the fake backends
