@@ -337,15 +337,16 @@ async fn write_loop(
             }
             continue;
         };
-        if let Some(kind) = out.unsplittable.filter(|_| split_text) {
-            if out.line.len() > MAX_LINE_BYTES {
-                let message = format!(
-                    "a {kind} message of {} bytes is over the limit of {MAX_LINE_BYTES} bytes a child reads",
-                    out.line.len()
-                );
-                let _ = state.notes.unbounded_send(Note::TooLong(message));
-                break;
-            }
+        if let Some(kind) = out.unsplittable
+            && split_text
+            && out.line.len() > MAX_LINE_BYTES
+        {
+            let message = format!(
+                "a {kind} message of {} bytes is over the limit of {MAX_LINE_BYTES} bytes a child reads",
+                out.line.len()
+            );
+            let _ = state.notes.unbounded_send(Note::TooLong(message));
+            break;
         }
         last_turn = out.turn.or(last_turn);
         let note = match out.mark {
