@@ -149,10 +149,10 @@ impl Session {
             return;
         };
         let message = "the turn stopped unexpectedly".to_owned();
-        self.record(
-            &Event::new(id, seq, MidOutput::Error { message }),
-            GateOf::Mid,
-        );
+        let error = Event::new(id, seq, MidOutput::Error { message });
+        if !self.record(&error, GateOf::Mid) && seq == u64::MAX {
+            self.push(&error);
+        }
         self.finish_turn(id);
     }
 
