@@ -647,7 +647,7 @@ needs no change to the messages); split the text into several messages, which
 changes what a Mid sees as one input and needs a rule for each type; leave it
 (today).
 
-**Source.** PR #PRNUM; [api-m9a.md](api-m9a.md).
+**Source.** PR #100; [api-m9a.md](api-m9a.md).
 
 ### Out-of-process adapter: a closed stdin is noticed only at the next write
 
