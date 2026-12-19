@@ -3,8 +3,8 @@ use std::sync::Arc;
 use futures::stream::{self, BoxStream};
 use futures::{StreamExt, future::ready};
 use voco_core::{
-    AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Stt, SttEvent, Tts, TtsInput,
-    TtsOutput,
+    AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput,
+    Stt, SttEvent, Tts, TtsInput, TtsOutput,
 };
 
 use crate::launch::Launch;
@@ -124,5 +124,31 @@ impl Tts for AdapterTts {
             true,
             cancel,
         )
+    }
+}
+
+/// A [`Mid`] backend in a child process. Each `run` starts a fresh child.
+pub struct AdapterMid {
+    capabilities: Capabilities,
+}
+
+impl AdapterMid {
+    /// Starts the backend once to read its capabilities from the handshake.
+    pub async fn start(_launcher: impl Launch, _options: AdapterOptions) -> Result<Self, Error> {
+        Err(Error::Backend("adapter: Mid is not implemented".into()))
+    }
+}
+
+impl Mid for AdapterMid {
+    fn capabilities(&self) -> Capabilities {
+        self.capabilities.clone()
+    }
+
+    fn run(
+        &self,
+        _input: BoxStream<'static, Event<MidInput>>,
+        _cancel: CancelToken,
+    ) -> EventStream<MidOutput> {
+        stream::empty().boxed()
     }
 }

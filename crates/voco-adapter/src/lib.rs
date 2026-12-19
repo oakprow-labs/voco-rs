@@ -17,5 +17,5 @@ mod wire;
 
 pub use launch::{Channel, ChildCommand, Launch};
 pub use options::AdapterOptions;
-pub use stages::{AdapterStt, AdapterTts};
+pub use stages::{AdapterMid, AdapterStt, AdapterTts};
 pub use websocket::WebSocketLaunch;

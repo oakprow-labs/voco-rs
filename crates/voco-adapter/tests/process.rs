@@ -10,10 +10,10 @@ use common::{faulty, python, sample, sample_path};
 use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use voco_adapter::{AdapterOptions, AdapterStt, AdapterTts, ChildCommand};
+use voco_adapter::{AdapterMid, AdapterOptions, AdapterStt, AdapterTts, ChildCommand};
 use voco_core::{
-    AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Stt, SttEvent, Tts, TtsInput,
-    TtsOutput, TurnId,
+    AudioFrame, CancelTarget, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput,
+    MidOutput, Stt, SttEvent, TextKind, Tts, TtsInput, TtsOutput, TurnId, Usage,
 };
 
 const GUARD: Duration = Duration::from_secs(20);
@@ -984,4 +984,223 @@ async fn a_child_that_closes_its_input_at_once_times_out_after_the_failed_write(
         begun.elapsed()
     );
     pid.assert_reaped(Duration::from_secs(5)).await;
+}
+
+fn mid_text(kind: TextKind, text: &str) -> MidInput {
+    MidInput::UserText {
+        kind,
+        text: text.into(),
+        speculative: false,
+    }
+}
+
+fn mid_input(
+    text: &str,
+    then: BoxStream<'static, Event<MidInput>>,
+) -> BoxStream<'static, Event<MidInput>> {
+    stream::iter(vec![
+        Event::new(TurnId(4), 0, mid_text(TextKind::Partial, "ignored")),
+        Event::new(TurnId(4), 1, mid_text(TextKind::Final, text)),
+    ])
+    .chain(then)
+    .boxed()
+}
+
+#[tokio::test]
+async fn the_sample_mid_runs_as_a_subprocess() {
+    let mid = AdapterMid::start(sample("mid.py"), options())
+        .await
+        .unwrap();
+    assert_eq!(
+        mid.capabilities(),
+        Capabilities::default().takes_text(true).emits_text(true)
+    );
+    let events = collect(mid.run(
+        mid_input("h\u{e9}llo w\u{f6}rld", stream::empty().boxed()),
+        CancelToken::new(),
+    ))
+    .await;
+    let events: Vec<Event<MidOutput>> = events.into_iter().map(Result::unwrap).collect();
+    let texts = ["echo: ", "h\u{e9}llo ", "w\u{f6}rld"];
+    let mut expected: Vec<_> = texts
+        .iter()
+        .zip(0..)
+        .map(|(text, seq)| {
+            Event::new(
+                TurnId(4),
+                seq,
+                MidOutput::TextDelta {
+                    text: (*text).into(),
+                },
+            )
+        })
+        .collect();
+    expected.push(Event::new(
+        TurnId(4),
+        3,
+        MidOutput::Done {
+            usage: Usage::new(2, 3),
+        },
+    ));
+    assert_eq!(events, expected);
+}
+
+async fn mid_text_then_cancel(cancel_by_input: bool) {
+    let trace = Trace::new(if cancel_by_input {
+        "mid-by-input"
+    } else {
+        "mid-by-token"
+    });
+    let mid = AdapterMid::start(
+        sample("mid.py").env("VOCO_SAMPLE_TRACE", &trace.0),
+        options(),
+    )
+    .await
+    .unwrap();
+    trace.clear();
+    let (input_tx, input_rx) = futures::channel::mpsc::unbounded();
+    let cancel = CancelToken::new();
+    let mut events = mid.run(
+        mid_input(&"w ".repeat(500), input_rx.boxed()),
+        cancel.clone(),
+    );
+    for _ in 0..3 {
+        let event = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+        assert!(matches!(
+            event,
+            Some(Ok(Event {
+                kind: MidOutput::TextDelta { .. },
+                ..
+            }))
+        ));
+    }
+    let cancelled = Instant::now();
+    let cancelled_at = unix_seconds(SystemTime::now());
+    if cancel_by_input {
+        input_tx
+            .unbounded_send(Event::new(
+                TurnId(4),
+                2,
+                MidInput::Cancel(CancelTarget::Turn(TurnId(4))),
+            ))
+            .unwrap();
+    } else {
+        cancel.cancel();
+    }
+    let rest = collect(events).await;
+    let silent = cancelled.elapsed();
+    assert!(
+        rest.iter().all(|e| matches!(
+            e,
+            Ok(Event {
+                kind: MidOutput::TextDelta { .. },
+                ..
+            })
+        )),
+        "{rest:?}"
+    );
+    assert!(
+        silent < CANCEL_BOUND,
+        "text ran {silent:?} after the cancel"
+    );
+    let lines = trace.wait_for("exit", Duration::from_secs(2)).await;
+    let seen: f64 = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("cancel "))
+        .unwrap_or_else(|| panic!("the child never saw a cancel: {lines:?}"))
+        .parse()
+        .unwrap();
+    assert!(
+        seen - cancelled_at < CANCEL_BOUND.as_secs_f64(),
+        "the child stopped {:.3} s after the cancel",
+        seen - cancelled_at
+    );
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("exit"),
+        "the child must exit by itself, not be killed: {lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_token_stops_the_sample_mid_within_100_ms() {
+    mid_text_then_cancel(false).await;
+}
+
+#[tokio::test]
+async fn a_cancel_input_stops_the_sample_mid_within_100_ms() {
+    mid_text_then_cancel(true).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_mid_child_is_reaped() {
+    let pid = PidFile::new("mid-cancelled");
+    let mid = AdapterMid::start(pid.command("mid", "ignore_cancel"), options())
+        .await
+        .unwrap();
+    let cancel = CancelToken::new();
+    let mut events = mid.run(mid_input("x", stream::pending().boxed()), cancel.clone());
+    let _ = tokio::time::timeout(GUARD, events.next()).await.unwrap();
+    cancel.cancel();
+    let _ = collect(events).await;
+    pid.assert_reaped(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn a_mid_child_killed_mid_turn_returns_an_error_and_is_reaped() {
+    let pid = PidFile::new("mid-killed");
+    let mid = AdapterMid::start(pid.command("mid", "die_mid_turn"), options())
+        .await
+        .unwrap();
+    let begun = Instant::now();
+    let events = collect(mid.run(
+        mid_input("x", stream::pending().boxed()),
+        CancelToken::new(),
+    ))
+    .await;
+    assert!(begun.elapsed() < Duration::from_secs(10));
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events[0].is_ok(), "{events:?}");
+    let message = backend_message(&events[1]);
+    assert!(message.contains("closed its output"), "{message}");
+    pid.assert_reaped(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn a_mid_child_that_hangs_after_the_input_ends_times_out_and_is_reaped() {
+    let pid = PidFile::new("mid-hang");
+    let mid = AdapterMid::start(
+        pid.command("mid", "hang_after_end"),
+        options().reply_timeout(Duration::from_millis(300)),
+    )
+    .await
+    .unwrap();
+    let events = collect(mid.run(stream::empty().boxed(), CancelToken::new())).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(backend_message(&events[0]).contains("timed out"));
+    pid.assert_reaped(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn a_child_with_the_wrong_role_is_refused() {
+    for name in ["stt.py", "tts.py"] {
+        let message =
+            backend_message(&AdapterMid::start(sample(name), options()).await.map(|_| ()));
+        assert!(message.contains("expected role mid"), "{name}: {message}");
+    }
+}
+
+const MID_HELLO: &str = r#"{"v":1,"type":"hello","role":"mid"}"#;
+const MID_TEXT: &str = r#"{"v":1,"type":"user_text","turn_id":4,"seq":0,"text_kind":"final","text":"a b","speculative":false}"#;
+
+#[tokio::test]
+async fn the_sample_mid_exits_with_status_0_after_end_and_after_cancel_with_stdin_open() {
+    for lines in [
+        vec![MID_HELLO, MID_TEXT, END],
+        vec![MID_HELLO, MID_TEXT, CANCEL],
+        vec![MID_HELLO, END],
+    ] {
+        let status = sample_exit_status("mid.py", &lines).await;
+        assert!(status.success(), "{lines:?}: {status:?}");
+    }
 }
