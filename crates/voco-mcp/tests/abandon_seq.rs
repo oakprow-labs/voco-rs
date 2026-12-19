@@ -55,10 +55,12 @@ impl Tts for CrashingTts {
 
     fn run(
         &self,
-        _input: BoxStream<'static, Event<TtsInput>>,
+        input: BoxStream<'static, Event<TtsInput>>,
         _cancel: CancelToken,
     ) -> EventStream<TtsOutput> {
-        stream::poll_fn(|_| resume_unwind(Box::new("the tts crashed"))).boxed()
+        input
+            .map(|_| resume_unwind(Box::new("the tts crashed")))
+            .boxed()
     }
 }
 
