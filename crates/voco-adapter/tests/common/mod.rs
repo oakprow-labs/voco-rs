@@ -139,6 +139,15 @@ impl PeerReader {
         Some((message, Some(samples)))
     }
 
+    pub async fn raw_line(&mut self) -> Option<String> {
+        let mut line = String::new();
+        if self.0.read_line(&mut line).await.ok()? == 0 {
+            return None;
+        }
+        line.pop();
+        Some(line)
+    }
+
     pub async fn until(&mut self, kind: &str) -> Option<Value> {
         loop {
             let (message, _) = self.recv().await?;
