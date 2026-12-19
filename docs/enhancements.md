@@ -382,19 +382,6 @@ Mid with the promotion.
 
 ## Agent integrations
 
-### Cancelled MCP sessions are kept
-
-**Limit.** A cancelled session stays in the server with its events so a
-client can still read them; nothing removes it until the server exits.
-
-**When it matters.** A long-running server that starts and cancels many
-sessions.
-
-**Options.** Drop a cancelled session once its events are read to the end, or
-after a timeout (recommended); a cap on retained sessions, oldest first.
-
-**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
-
 ### TTS errors are not recorded in MCP sessions
 
 **Limit.** An `Err` from the TTS stream ends the turn without an event: the
