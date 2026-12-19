@@ -427,6 +427,16 @@ async fn a_turn_cancel_input_ends_the_text_and_is_forwarded() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_turn_cancel_input_names_the_turn_it_targets_not_the_event_turn() {
+    guarded(async {
+        let cancel = MidInput::Cancel(CancelTarget::Turn(TurnId(9)));
+        let (_, _, message) = text_then_cancel(Some(cancel)).await;
+        assert_eq!(message, json!({"v": 1, "type": "cancel", "turn_id": 9}));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_spec_cancel_input_ends_the_text_and_names_the_speculation() {
     guarded(async {
         let cancel = MidInput::Cancel(CancelTarget::Spec(SpecId(3)));
