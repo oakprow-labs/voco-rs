@@ -8,6 +8,7 @@
 //! `docs/api-m9a.md`. [`WebSocketLaunch`] carries the same messages over a
 //! WebSocket instead.
 
+mod host;
 mod launch;
 mod options;
 mod run;
@@ -15,6 +16,7 @@ mod stages;
 mod websocket;
 mod wire;
 
+pub use host::{HostOptions, WebSocketHost};
 pub use launch::{Channel, ChildCommand, Launch};
 pub use options::AdapterOptions;
 pub use stages::{AdapterMid, AdapterStt, AdapterTts};

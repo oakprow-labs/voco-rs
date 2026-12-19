@@ -35,6 +35,28 @@ pub(crate) fn hello(role: Role) -> String {
     )
 }
 
+pub(crate) fn hello_reply(role: Role, caps: &Capabilities) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"hello","role":"{}","capabilities":{{"takes_text":{},"takes_audio":{},"emits_text":{},"emits_audio":{},"can_speculate":{},"native_turn_taking":{},"sample_rates":{:?},"needs_gpu":{}}}}}"#,
+        role.name(),
+        caps.takes_text,
+        caps.takes_audio,
+        caps.emits_text,
+        caps.emits_audio,
+        caps.can_speculate,
+        caps.native_turn_taking,
+        caps.sample_rates,
+        caps.needs_gpu
+    )
+}
+
+pub(crate) fn error(message: &str) -> String {
+    format!(
+        r#"{{"v":{WIRE_VERSION},"type":"error","message":{}}}"#,
+        Value::from(message)
+    )
+}
+
 pub(crate) fn end() -> String {
     format!(r#"{{"v":{WIRE_VERSION},"type":"end"}}"#)
 }
@@ -148,21 +170,29 @@ pub(crate) trait Decode: Sized + Send + 'static {
 pub(crate) struct Reader {
     inner: BufReader<BoxReader>,
     next_audio: u64,
+    max_line: u64,
 }
 
 impl Reader {
     pub(crate) fn new(reader: BoxReader) -> Self {
+        Self::with_line_limit(reader, MAX_LINE)
+    }
+
+    pub(crate) fn with_line_limit(reader: BoxReader, max_line: u64) -> Self {
         Self {
             inner: BufReader::new(reader),
             next_audio: 0,
+            max_line,
         }
     }
 
-    /// The next message, or `None` once the child has closed its output.
-    pub(crate) async fn next<T: Decode>(&mut self) -> Result<Option<Incoming<T>>, String> {
+    /// The next message as a JSON object with a supported `v`, or `None` once
+    /// the peer has closed its output.
+    pub(crate) async fn message(&mut self) -> Result<Option<Map<String, Value>>, String> {
         let mut line = Vec::new();
+        let max_line = self.max_line;
         let read = (&mut self.inner)
-            .take(MAX_LINE + 1)
+            .take(max_line + 1)
             .read_until(b'\n', &mut line)
             .await
             .map_err(|e| format!("reading from the child: {e}"))?;
@@ -170,8 +200,8 @@ impl Reader {
             return Ok(None);
         }
         if line.last() != Some(&b'\n') {
-            return Err(if read as u64 > MAX_LINE {
-                format!("malformed message: a line is longer than {MAX_LINE} bytes")
+            return Err(if read as u64 > max_line {
+                format!("malformed message: a line is longer than {max_line} bytes")
             } else {
                 "malformed message: the output ended inside a line".into()
             });
@@ -182,10 +212,17 @@ impl Reader {
             return Err("malformed message: not a JSON object".into());
         };
         match message.get("v").and_then(Value::as_u64) {
-            Some(v) if v == u64::from(WIRE_VERSION) => {}
-            Some(v) => return Err(format!("unsupported wire version {v}")),
-            None => return Err("message has no wire version".into()),
+            Some(v) if v == u64::from(WIRE_VERSION) => Ok(Some(message)),
+            Some(v) => Err(format!("unsupported wire version {v}")),
+            None => Err("message has no wire version".into()),
         }
+    }
+
+    /// The next message, or `None` once the child has closed its output.
+    pub(crate) async fn next<T: Decode>(&mut self) -> Result<Option<Incoming<T>>, String> {
+        let Some(message) = self.message().await? else {
+            return Ok(None);
+        };
         if let Some(kind) = message.get("type") {
             return control(kind, &message).map(Some);
         }
@@ -216,7 +253,7 @@ impl Reader {
         Ok(Event::new(turn_id, seq, T::decode(kind, audio)?))
     }
 
-    async fn audio(&mut self, audio: &Map<String, Value>) -> Result<AudioFrame, String> {
+    pub(crate) async fn audio(&mut self, audio: &Map<String, Value>) -> Result<AudioFrame, String> {
         let id = uint(audio, "id")?;
         if id != self.next_audio {
             return Err(format!("audio id {id}, expected {}", self.next_audio));
@@ -284,19 +321,19 @@ fn capabilities(value: Option<&Value>) -> Result<Capabilities, String> {
         .needs_gpu(flag("needs_gpu")))
 }
 
-fn uint(object: &Map<String, Value>, field: &str) -> Result<u64, String> {
+pub(crate) fn uint(object: &Map<String, Value>, field: &str) -> Result<u64, String> {
     object
         .get(field)
         .and_then(Value::as_u64)
         .ok_or_else(|| format!("malformed message: {field} is not an unsigned integer"))
 }
 
-fn index(object: &Map<String, Value>, field: &str) -> Result<usize, String> {
+pub(crate) fn index(object: &Map<String, Value>, field: &str) -> Result<usize, String> {
     usize::try_from(uint(object, field)?)
         .map_err(|_| format!("malformed message: {field} out of range"))
 }
 
-fn string(object: &Map<String, Value>, field: &str) -> Result<String, String> {
+pub(crate) fn string(object: &Map<String, Value>, field: &str) -> Result<String, String> {
     object
         .get(field)
         .and_then(Value::as_str)
