@@ -62,6 +62,9 @@ pub(crate) struct Outgoing {
     pub(crate) turn: Option<TurnId>,
     pub(crate) mark: Mark,
     pub(crate) long_text: Option<LongText>,
+    /// The message type of a line that cannot be split, so a child that
+    /// limits its lines is told of an over-long one by the parent's error.
+    pub(crate) unsplittable: Option<&'static str>,
 }
 
 impl Outgoing {
@@ -199,6 +202,7 @@ async fn write(writer: &mut BoxWriter, line: &str, samples: Option<&[f32]>) -> R
 type Message<T> = Result<Option<Incoming<T>>, String>;
 
 enum Note {
+    TooLong(String),
     Flushed,
     Ended,
     Cancelled,
@@ -333,6 +337,16 @@ async fn write_loop(
             }
             continue;
         };
+        if let Some(kind) = out.unsplittable.filter(|_| split_text) {
+            if out.line.len() > MAX_LINE_BYTES {
+                let message = format!(
+                    "a {kind} message of {} bytes is over the limit of {MAX_LINE_BYTES} bytes a child reads",
+                    out.line.len()
+                );
+                let _ = state.notes.unbounded_send(Note::TooLong(message));
+                break;
+            }
+        }
         last_turn = out.turn.or(last_turn);
         let note = match out.mark {
             Mark::Plain => None,
@@ -535,6 +549,7 @@ impl<T: Decode> Running<T> {
                         self.ended = true;
                         continue;
                     }
+                    Some(Note::TooLong(message)) => return self.fail(message).await,
                     Some(Note::WriteFailed) => {
                         self.start_waiting();
                         self.write_failed = true;
