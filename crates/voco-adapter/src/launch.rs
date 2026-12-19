@@ -16,6 +16,7 @@ pub struct Channel {
     pub(crate) reader: BoxReader,
     pub(crate) writer: BoxWriter,
     pub(crate) child: Option<Child>,
+    pub(crate) line_limited: bool,
 }
 
 impl Channel {
@@ -29,7 +30,15 @@ impl Channel {
             reader: Box::new(reader),
             writer: Box::new(writer),
             child: None,
+            line_limited: true,
         }
+    }
+
+    /// Marks a peer that takes lines of any length, so long text is sent as
+    /// one line.
+    pub(crate) fn unlimited(mut self) -> Self {
+        self.line_limited = false;
+        self
     }
 }
 
@@ -106,6 +115,7 @@ impl ChildCommand {
             reader: Box::new(stdout),
             writer: Box::new(stdin),
             child: Some(child),
+            line_limited: true,
         })
     }
 }

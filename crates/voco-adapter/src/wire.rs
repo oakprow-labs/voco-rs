@@ -141,6 +141,34 @@ pub(crate) fn text(turn: TurnId, seq: u64, delta: &str) -> String {
     )
 }
 
+/// The bytes `c` takes inside a JSON string once escaped.
+fn escaped_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if c < ' ' => 6,
+        c => c.len_utf8(),
+    }
+}
+
+/// The `text` lines that carry `delta` when no line may be over `max_line`
+/// bytes before the newline (a line of exactly `max_line` is allowed). A
+/// character is never split, and every line has the same `turn` and `seq`.
+pub(crate) fn text_lines(turn: TurnId, seq: u64, delta: &str, max_line: usize) -> Vec<String> {
+    let room = max_line.saturating_sub(text(turn, seq, "").len());
+    let mut lines = Vec::new();
+    let (mut start, mut used) = (0, 0);
+    for (at, c) in delta.char_indices() {
+        let width = escaped_len(c);
+        if used + width > room && at > start {
+            lines.push(text(turn, seq, &delta[start..at]));
+            (start, used) = (at, 0);
+        }
+        used += width;
+    }
+    lines.push(text(turn, seq, &delta[start..]));
+    lines
+}
+
 pub(crate) fn flush(turn: TurnId, seq: u64) -> String {
     format!(
         r#"{{"v":{WIRE_VERSION},"type":"flush","turn_id":{},"seq":{seq}}}"#,

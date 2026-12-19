@@ -6,10 +6,11 @@ use voco_core::{
     AudioFrame, CancelTarget, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput,
     MidOutput, Stt, SttEvent, TextKind, Tts, TtsInput, TtsOutput,
 };
+use voco_wire::MAX_LINE_BYTES;
 
 use crate::launch::Launch;
 use crate::options::AdapterOptions;
-use crate::run::{self, Mark, Outgoing};
+use crate::run::{self, LongText, Mark, Outgoing};
 use crate::wire::{self, Decode};
 
 /// Starts the backend once to read its capabilities from the handshake.
@@ -59,6 +60,7 @@ impl Stt for AdapterStt {
                 samples: Some(frame.samples),
                 turn: None,
                 mark: Mark::Plain,
+                long_text: None,
             })
             .boxed();
         run::run(
@@ -91,12 +93,19 @@ impl AdapterTts {
 }
 
 fn tts_message(event: Event<TtsInput>) -> Option<Outgoing> {
+    let mut long_text = None;
     let (line, turn, mark) = match &event.kind {
-        TtsInput::Text { delta } => (
-            wire::text(event.turn_id, event.seq, delta),
-            event.turn_id,
-            Mark::Plain,
-        ),
+        TtsInput::Text { delta } => {
+            let line = wire::text(event.turn_id, event.seq, delta);
+            if line.len() > MAX_LINE_BYTES {
+                long_text = Some(LongText {
+                    turn: event.turn_id,
+                    seq: event.seq,
+                    delta: delta.clone(),
+                });
+            }
+            (line, event.turn_id, Mark::Plain)
+        }
         TtsInput::Flush => (
             wire::flush(event.turn_id, event.seq),
             event.turn_id,
@@ -110,6 +119,7 @@ fn tts_message(event: Event<TtsInput>) -> Option<Outgoing> {
         samples: None,
         turn: Some(turn),
         mark,
+        long_text,
     })
 }
 
@@ -206,6 +216,7 @@ fn mid_message(event: Event<MidInput>, next_audio: &mut u64) -> Option<Outgoing>
         samples,
         turn: Some(turn),
         mark,
+        long_text: None,
     })
 }
 
