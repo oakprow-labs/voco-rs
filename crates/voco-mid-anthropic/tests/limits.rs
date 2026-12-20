@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use voco_core::{Event, MidOutput};
-use voco_mid_anthropic::{AnthropicConfig, AnthropicMid};
+use voco_mid_anthropic::AnthropicConfig;
 use voco_test_sse::Step;
 
 const LIMIT: usize = 1 << 20;
@@ -97,11 +97,6 @@ async fn an_event_over_the_limit_ends_the_run_with_an_error() {
 }
 
 const SMALL: usize = 2000;
-
-fn mid_with_cap(server: &voco_test_sse::FakeServer, cap: usize) -> AnthropicMid {
-    AnthropicMid::new(AnthropicConfig::new(server.url(), "test-model").max_event_bytes(cap))
-        .expect("build")
-}
 
 #[test]
 fn the_default_cap_is_one_mib() {
