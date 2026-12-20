@@ -96,6 +96,30 @@ pub enum CustomEvent {
     /// A speech-to-text transcript, named `voco.transcript` in the JSON.
     #[serde(rename = "voco.transcript")]
     Transcript(Transcript),
+    /// How much of a turn's speech has been played, named `voco.playback` in the JSON.
+    #[serde(rename = "voco.playback")]
+    Playback(Playback),
+}
+
+/// The payload of a `voco.playback` event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Playback {
+    /// Number of the voco turn whose speech is playing; `turnId` in the JSON.
+    pub turn_id: u64,
+    /// Text-to-speech sample frames played so far; `playedFrames` in the JSON.
+    pub played_frames: u64,
+}
+
+impl Playback {
+    /// Builds a progress report: `played_frames` frames of turn `turn_id` have played.
+    pub fn new(turn_id: u64, played_frames: u64) -> Self {
+        Self {
+            turn_id,
+            played_frames,
+        }
+    }
 }
 
 /// The payload of a `voco.transcript` event.

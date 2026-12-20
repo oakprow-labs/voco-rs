@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 
-use voco_core::{Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
+use voco_core::{Event, MidOutput, PlayedUpTo, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
 
 use crate::{AguiEvent, CustomEvent, RunOutcome, TextRole, TokenUsage, Transcript};
 
@@ -116,6 +116,11 @@ impl AguiMapper {
             event.turn_id.0,
         ))));
         out
+    }
+
+    /// Maps a report of how far playback of `turn` has reached.
+    pub fn playback(&mut self, _turn: TurnId, _played: PlayedUpTo) -> Vec<AguiEvent> {
+        Vec::new()
     }
 
     /// Ends the run of `turn` as successful and returns the closing events. Returns nothing if `turn` is not the open run.
