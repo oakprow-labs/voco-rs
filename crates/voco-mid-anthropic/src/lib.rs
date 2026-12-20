@@ -16,6 +16,8 @@ use run::{Client, Item, Protocol, Request};
 pub const DEFAULT_API_VERSION: &str = "2026-10-21";
 /// The `max_tokens` value sent unless [`AnthropicConfig::max_tokens`] sets another.
 pub const DEFAULT_MAX_TOKENS: u32 = 1024;
+/// The `max_event_bytes` value used unless [`AnthropicConfig::max_event_bytes`] sets another: 1 MiB.
+pub const DEFAULT_MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// Settings for an [`AnthropicMid`]. Start from [`AnthropicConfig::new`] and chain the setters.
 #[derive(Clone, Debug)]
@@ -39,6 +41,8 @@ pub struct AnthropicConfig {
     pub history: Vec<HistoryEntry>,
     /// Tool definitions sent as given, in this order, before the system prompt. Each is a Messages API `tools` entry.
     pub tools: Vec<Value>,
+    /// The longest SSE line and the longest SSE event (its `data` values joined with `\n`) accepted, in bytes. A stream past either ends the run with [`MidOutput::Error`].
+    pub max_event_bytes: usize,
 }
 
 impl AnthropicConfig {
@@ -54,6 +58,7 @@ impl AnthropicConfig {
             can_speculate: false,
             history: Vec::new(),
             tools: Vec::new(),
+            max_event_bytes: DEFAULT_MAX_EVENT_BYTES,
         }
     }
 
@@ -92,6 +97,12 @@ impl AnthropicConfig {
     /// Sets the earlier turns sent before the user text. With history or tools, the request carries one cache breakpoint on the last block before the user text.
     pub fn history(mut self, history: impl IntoIterator<Item = HistoryEntry>) -> Self {
         self.history = history.into_iter().collect();
+        self
+    }
+
+    /// Sets the longest SSE line and event accepted, in bytes ([`DEFAULT_MAX_EVENT_BYTES`] by default). Zero ends every run that sends any `data`.
+    pub fn max_event_bytes(mut self, bytes: usize) -> Self {
+        self.max_event_bytes = bytes;
         self
     }
 
