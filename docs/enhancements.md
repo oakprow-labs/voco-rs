@@ -581,3 +581,20 @@ caller's input is quiet; the run then ends at the next input, or by cancel.
 pipes); leave it at the next write (recommended).
 
 **Source.** Freeze stress test of 0.1.0 (batch 2).
+
+### MCP server: a line that is not valid JSON gets no -32700 reply
+
+**Limit.** JSON-RPC 2.0 asks for a parse error (-32700, null id) for a
+malformed request. The MCP transport library drops a line that is not valid
+JSON without replying, so `voco-mcp` sends nothing and the session goes on.
+`tests/protocol.rs` pins that behaviour.
+
+**When it matters.** A client that waits for the error to learn that its line
+was bad; it times out instead.
+
+**Options.** Put a line-validating reader and writer shim around the
+transport in `McpServer::serve`, sharing the output stream with the library
+(recommended when a client needs it; more than a small change); leave it
+(the recommended default today).
+
+**Source.** [PR #PRNUM](https://github.com/oakprow-labs/voco-rs/pull/PRNUM); the MCP and JSON-RPC 2.0 public specifications.

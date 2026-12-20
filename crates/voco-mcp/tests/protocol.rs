@@ -137,20 +137,17 @@ async fn bad_params_are_error_32602() {
     assert_eq!(error_code(&unknown_tool), -32602, "{unknown_tool}");
 }
 
+// JSON-RPC 2.0 asks for a -32700 reply with a null id here. The rmcp transport
+// drops a line that is not valid JSON without replying (docs/enhancements.md),
+// so this pins what the server does today: no reply, and the session goes on.
 #[tokio::test]
-#[ignore = "rmcp drops unparsable lines without replying; see docs/decisions"]
-async fn malformed_json_is_error_32700_with_a_null_id_and_the_server_goes_on() {
+async fn a_malformed_line_gets_no_reply_today_and_the_server_goes_on() {
     let mut wire = Wire::initialized().await;
     wire.send_raw("{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": ")
         .await;
-    let reply = wire.next().await;
-
-    assert_eq!(reply["jsonrpc"], json!("2.0"));
-    assert_eq!(reply["id"], Value::Null);
-    assert_eq!(error_code(&reply), -32700, "{reply}");
 
     let ping = wire.request(json!(2), "ping", json!({})).await;
-    assert_eq!(ping["id"], json!(2));
+    assert_eq!(ping["id"], json!(2), "a reply to the malformed line: {ping}");
     assert!(ping["result"].is_object(), "{ping}");
 }
 
