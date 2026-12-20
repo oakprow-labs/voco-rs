@@ -88,7 +88,7 @@ from 60%, Partial below that, Missing at 0.
 | Audio engine | Mostly works | Playback counter, resampling and a ten-minute loopback on the fake device. The `cpal` backend has not run on hardware |
 | VAD | Mostly works | Silence endpointing and `earshot`. Its training data is undocumented, and loud hiss scores as speech |
 | Test data | Works | Manifest, checksums, readers and our own download client. The real clips are fetched only in the nightly job |
-| Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against scripted servers, never a real API |
+| Middles | Works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
 | Speech backends | Missing | No speech-to-text or text-to-speech backend: M6 is not started |
