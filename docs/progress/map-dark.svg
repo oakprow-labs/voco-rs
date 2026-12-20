@@ -44,7 +44,7 @@
 <rect x="374.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Swift and Kotlin wrappers: missing</title></rect>
 <text x="455.0" y="43.0" font-size="11.5" font-weight="600" fill="#e6edf3">Agent integrations</text><text x="670.0" y="43.0" font-size="11.5" text-anchor="end" fill="#e6edf3">33%</text>
 <rect x="453.0" y="48.0" width="146.0" height="74.5" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>MCP server for voice sessions, against fake backends: unchecked</title></rect>
-<rect x="453.0" y="122.5" width="146.0" height="74.5" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>AG-UI event mapping, against fake backends: unchecked</title></rect>
+<rect x="453.0" y="122.5" width="146.0" height="74.5" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>AG-UI event mapping, with partial transcripts and playback progress as CUSTOM events, against fake backends: unchecked</title></rect>
 <rect x="599.0" y="48.0" width="73.0" height="149.0" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Adapters for LangGraph, the OpenAI Agents SDK and the Vercel AI SDK: missing</title></rect>
 <text x="680.0" y="43.0" font-size="11.5" font-weight="600" fill="#e6edf3">Speech backends</text><text x="895.0" y="43.0" font-size="11.5" text-anchor="end" fill="#e6edf3">0%</text>
 <rect x="678.0" y="48.0" width="146.0" height="74.5" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>First STT backend (sherpa-onnx): missing</title></rect>
@@ -52,14 +52,18 @@
 <rect x="824.0" y="48.0" width="73.0" height="149.0" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Fallback STT (whisper.cpp), docs and NOTICE for CC-BY models: missing</title></rect>
 <text x="455.0" y="213.0" font-size="11.5" font-weight="600" fill="#e6edf3">Demo app</text><text x="670.0" y="213.0" font-size="11.5" text-anchor="end" fill="#e6edf3">0%</text>
 <rect x="453.0" y="218.0" width="219.0" height="149.0" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Tauri demo app: missing</title></rect>
-<text x="455.0" y="383.0" font-size="11.5" font-weight="600" fill="#e6edf3">Full duplex</text><text x="670.0" y="383.0" font-size="11.5" text-anchor="end" fill="#e6edf3">75%</text>
-<rect x="453.0" y="388.0" width="62.6" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Heard text and history cut at the played sample on barge-in: verified</title></rect>
-<rect x="453.0" y="462.5" width="62.6" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Far-end tap from the audio engine: verified</title></rect>
-<rect x="515.6" y="388.0" width="62.6" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Reframer between the engine and the echo canceller: verified</title></rect>
-<rect x="515.6" y="462.5" width="62.6" height="74.5" rx="2" fill="#e3892b" stroke="#0d1117" stroke-width="2"><title>Echo canceller: only the `Aec` trait and a pass-through fake; no real canceller: partial</title></rect>
-<rect x="578.1" y="388.0" width="93.9" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Overlap handling: a cough and &quot;mm-hm&quot; resume, a real utterance interrupts: verified</title></rect>
-<rect x="578.1" y="437.7" width="93.9" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Speculative generation on a scripted middle: a hit promotes, a changed final restarts, a long turn skips: verified</title></rect>
-<rect x="578.1" y="487.3" width="93.9" height="49.7" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Speculative TTS in a private buffer, the cache-friendly prompt order, the speculator in the async engine: missing</title></rect>
+<text x="455.0" y="383.0" font-size="11.5" font-weight="600" fill="#e6edf3">Full duplex</text><text x="670.0" y="383.0" font-size="11.5" text-anchor="end" fill="#e6edf3">77%</text>
+<rect x="453.0" y="388.0" width="59.7" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Heard text and history cut at the played sample on barge-in: verified</title></rect>
+<rect x="453.0" y="437.7" width="59.7" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Far-end tap from the audio engine: verified</title></rect>
+<rect x="453.0" y="487.3" width="59.7" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Reframer between the engine and the echo canceller: verified</title></rect>
+<rect x="512.7" y="388.0" width="59.7" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Echo canceller: the `Aec` trait and a pass-through fake: verified</title></rect>
+<rect x="512.7" y="437.7" width="59.7" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Echo canceller backend `SonoraAec` (feature `sonora`, off by default): a delayed, attenuated synthetic echo is reduced by the stated ERLE at 16 and 48 kHz, and near-end-only input keeps its gain: verified</title></rect>
+<rect x="512.7" y="487.3" width="59.7" height="49.7" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Echo canceller double talk: a near-end voice over the echo: missing</title></rect>
+<rect x="572.5" y="388.0" width="49.8" height="59.6" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Overlap handling: a cough and &quot;mm-hm&quot; resume, a real utterance interrupts: verified</title></rect>
+<rect x="622.2" y="388.0" width="49.8" height="59.6" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Speculative generation on a scripted middle: a hit promotes, a changed final restarts, a long turn skips: verified</title></rect>
+<rect x="572.5" y="447.6" width="66.4" height="44.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Speculative TTS in a private buffer: released on promotion, dropped on discard, exact waste counted: verified</title></rect>
+<rect x="572.5" y="492.3" width="66.4" height="44.7" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>Cache-friendly request order in both Mids (tools, system, history, user text last; a speculative and a final request equal before the text), against a scripted server: unchecked</title></rect>
+<rect x="638.8" y="447.6" width="33.2" height="89.4" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>The speculator in the async engine, and speculative TTS through `Conversation`: missing</title></rect>
 <text x="680.0" y="213.0" font-size="11.5" font-weight="600" fill="#e6edf3">Turn end and latency</text><text x="895.0" y="213.0" font-size="11.5" text-anchor="end" fill="#e6edf3">43%</text>
 <rect x="678.0" y="218.0" width="62.6" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>End-of-turn hold logic, at, under and over each bound: verified</title></rect>
 <rect x="678.0" y="292.5" width="62.6" height="74.5" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Smart Turn model backend (waits on owner questions 8 and 11): missing</title></rect>
@@ -68,11 +72,14 @@
 <rect x="803.1" y="218.0" width="93.9" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Replay benchmark, on scripted delays: verified</title></rect>
 <rect x="803.1" y="267.7" width="93.9" height="49.7" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>p50 and p90 on named hardware, with and without speculation: missing</title></rect>
 <rect x="803.1" y="317.3" width="93.9" height="49.7" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Kyutai STT and TTS backends: missing</title></rect>
-<text x="680.0" y="383.0" font-size="11.5" font-weight="600" fill="#e6edf3">Adapter and transport</text><text x="895.0" y="383.0" font-size="11.5" text-anchor="end" fill="#e6edf3">58%</text>
-<rect x="678.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Child-process adapter over stdio: Python sample STT and TTS run as subprocesses: verified</title></rect>
-<rect x="678.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Cancel stops a sample TTS within 100 ms: verified</title></rect>
-<rect x="751.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>A killed child does not hang the turn: verified</title></rect>
-<rect x="824.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>WebSocket adapter transport, against a scripted in-process peer: unchecked</title></rect>
-<rect x="751.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>WebSocket client transport: missing</title></rect>
-<rect x="824.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Realtime-style speech-to-speech compatibility crate, and Opus: missing</title></rect>
+<text x="680.0" y="383.0" font-size="11.5" font-weight="600" fill="#e6edf3">Adapter and transport</text><text x="895.0" y="383.0" font-size="11.5" text-anchor="end" fill="#e6edf3">67%</text>
+<rect x="678.0" y="388.0" width="73.0" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Child-process adapter over stdio: Python sample STT and TTS run as subprocesses: verified</title></rect>
+<rect x="678.0" y="437.7" width="73.0" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Cancel stops a sample TTS within 100 ms: verified</title></rect>
+<rect x="678.0" y="487.3" width="73.0" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>A killed child does not hang the turn: verified</title></rect>
+<rect x="751.0" y="388.0" width="73.0" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Out-of-process Mid (`AdapterMid`): the Python sample Mid runs as a subprocess; cancel stops it within 100 ms; a killed child does not hang the turn: verified</title></rect>
+<rect x="824.0" y="388.0" width="73.0" height="49.7" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>A long text delta reaches a child that enforces the line limit as several lines, none cut mid-character: verified</title></rect>
+<rect x="751.0" y="437.7" width="73.0" height="49.7" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>WebSocket adapter transport (`ws://` only) for STT, TTS and Mid, against a scripted in-process peer: unchecked</title></rect>
+<rect x="751.0" y="487.3" width="73.0" height="49.7" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>WebSocket host (`WebSocketHost`) serving an STT, TTS or Mid backend, driven by the adapters and a raw client on loopback: unchecked</title></rect>
+<rect x="824.0" y="437.7" width="73.0" height="49.7" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>WebSocket client transport: missing</title></rect>
+<rect x="824.0" y="487.3" width="73.0" height="49.7" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>Realtime-style speech-to-speech compatibility crate, and Opus: missing</title></rect>
 </svg>
