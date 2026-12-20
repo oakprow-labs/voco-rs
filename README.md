@@ -188,4 +188,4 @@ API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
 
 ---
 
-Oakprow™ is the open-source and software arm of [Tiphys Labs™](https://github.com/tiphyslabs). See [TRADEMARKS.md](TRADEMARKS.md).
+Oakprow™ is the software arm of [Tiphys Labs™](https://github.com/tiphyslabs). See [TRADEMARKS.md](TRADEMARKS.md).
