@@ -24,12 +24,12 @@
 <rect x="149.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#cf3a35" stroke="#0d1117" stroke-width="2"><title>Loud white noise is not scored as speech (earshot issue 9; the test is ignored): broken</title></rect>
 <rect x="76.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Frames with NaN or infinite samples are refused: verified</title></rect>
 <rect x="149.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#565d66" stroke="#0d1117" stroke-width="2"><title>An open VAD trained on data we disclose, to replace `earshot`: missing</title></rect>
-<text x="230.0" y="43.0" font-size="11.5" font-weight="600" fill="#e6edf3">Test data</text><text x="445.0" y="43.0" font-size="11.5" text-anchor="end" fill="#e6edf3">83%</text>
+<text x="230.0" y="43.0" font-size="11.5" font-weight="600" fill="#e6edf3">Test data</text><text x="445.0" y="43.0" font-size="11.5" text-anchor="end" fill="#e6edf3">92%</text>
 <rect x="228.0" y="48.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>SHA-256 checksums, against the standard test vector: verified</title></rect>
 <rect x="228.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Generated clips: length, speech and noise: verified</title></rect>
 <rect x="301.0" y="48.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>WAV and FLAC readers: verified</title></rect>
 <rect x="374.0" y="48.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Manifest and cache layout, licence allow-list: verified</title></rect>
-<rect x="301.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>Our own download client (redirects, ranges, caps), against a local scripted server only: unchecked</title></rect>
+<rect x="301.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#0d1117" stroke-width="2"><title>Our own download client (redirects, ranges, caps), against a local scripted server and an independent stdlib Python server: verified</title></rect>
 <rect x="374.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job): unchecked</title></rect>
 <text x="230.0" y="213.0" font-size="11.5" font-weight="600" fill="#e6edf3">Middles</text><text x="445.0" y="213.0" font-size="11.5" text-anchor="end" fill="#e6edf3">67%</text>
 <rect x="228.0" y="218.0" width="146.0" height="74.5" rx="2" fill="#7fc98f" stroke="#0d1117" stroke-width="2"><title>Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API: unchecked</title></rect>
