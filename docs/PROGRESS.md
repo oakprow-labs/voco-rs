@@ -38,7 +38,7 @@ treemap each area has the same space and its features share it equally. An
 area is Works from 85%, Mostly works from 60%, Missing at 0 and Partial
 otherwise.
 
-Overall score: 53%.
+Overall score: 54%.
 
 ## Features
 
