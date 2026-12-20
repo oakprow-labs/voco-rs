@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use serde_json::{Value, json};
 use voco_agui::{AguiEvent, AguiMapper, CustomEvent, Playback, Transcript};
-use voco_core::{Event, PlayedUpTo, SttEvent, TurnId, Usage};
+use voco_core::{PlayedUpTo, TurnId, Usage};
 
 fn values(events: Vec<AguiEvent>) -> Vec<Value> {
     json(&events)
