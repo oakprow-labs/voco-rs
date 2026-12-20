@@ -142,24 +142,6 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [PR #11](https://github.com/oakprow-labs/voco-rs/pull/11); [api-m3.md](api-m3.md).
 
-### The counter can lead the speaker by a full buffer
-
-**Limit.** The played-frame counter leads what the speaker has emitted by up
-to one device buffer, inclusive: right after a tick fires, the lead is
-exactly `buffer_frames`. The M3 note said "less than one device buffer", and
-the test `the_counter_leads_the_speaker_by_less_than_one_buffer` keeps that
-name while it asserts `<=`. M3's acceptance check ("within one buffer") and
-the loopback tests use `<=`, so the behaviour is as intended.
-
-**When it matters.** Only to a reader who takes the old wording or the test
-name as `<`.
-
-**Options.** Rename the test to say "at most one buffer" (recommended; the
-note now says "up to one device buffer"); leave the name.
-
-**Source.** 0.1.0 freeze stress test (audio engine shard);
-[api-m3.md](api-m3.md), "Counter"; `crates/voco-audio/tests/engine.rs`.
-
 ### 4B: an open VAD model trained on data we disclose
 
 **Limit.** The `earshot` backend's weights don't say what data they were trained on. The research found no ready-made detector that passes the licence rule with permissive code, permissive weights, and training data that is both documented and permissively licensed. Silero, MarbleNet, pyannote and SpeechBrain each use, or may use, non-commercial, share-alike, research-only or paid data, or name none. FireRedVAD and earshot don't name theirs.
