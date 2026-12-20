@@ -104,7 +104,7 @@ Overall score: 55%.
 | Adapter and transport | A killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:366` |
 | Adapter and transport | Out-of-process Mid (`AdapterMid`): the Python sample Mid runs as a subprocess; cancel stops it within 100 ms; a killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:1010` |
 | Adapter and transport | A long text delta reaches a child that enforces the line limit as several lines, none cut mid-character | M9a | verified | `crates/voco-adapter/tests/split.rs:245` |
-| Adapter and transport | WebSocket adapter transport (`ws://` only) for STT, TTS and Mid, against a scripted in-process peer | M9a | unchecked | `crates/voco-adapter/tests/websocket.rs:202` |
+| Adapter and transport | WebSocket adapter transport (`ws://` only) for STT, TTS and Mid, against a scripted in-process peer and an independent RFC 6455 server in the Python standard library (handshake, masking, fragmentation, ping/pong, length-form boundaries match; the client sends no Close frame, see [enhancements.md](enhancements.md#websocket-client-no-close-frame-is-sent-and-a-peers-close-is-not-answered)) | M9a | unchecked | `crates/voco-adapter/tests/websocket.rs:202`, `crates/voco-adapter/tests/ws_stdlib_peer.rs:209` |
 | Adapter and transport | WebSocket host (`WebSocketHost`) serving an STT, TTS or Mid backend, driven by the adapters and a raw client on loopback | M9a | unchecked | `crates/voco-adapter/tests/host.rs:306` |
 | Adapter and transport | WebSocket client transport | M10 | missing | none: not started |
 | Adapter and transport | Realtime-style speech-to-speech compatibility crate, and Opus | M10 | missing | none: not started |

@@ -598,3 +598,22 @@ transport in `McpServer::serve`, sharing the output stream with the library
 (the recommended default today).
 
 **Source.** [PR #113](https://github.com/oakprow-labs/voco-rs/pull/113); the MCP and JSON-RPC 2.0 public specifications.
+
+### WebSocket client: no Close frame is sent, and a peer's Close is not answered
+
+**Limit.** An independent RFC 6455 server (`crates/voco-adapter/tests/fixtures/ws_peer.py`) sees the
+adapter end every connection with a TCP close and no Close frame, including after the server sent
+its own Close frame (RFC 6455 section 5.5.1 says the endpoint receiving a Close frame MUST send one
+in reply, and section 7.1.2 has the initiator send one). The run itself ends correctly and
+the events are right; a strict peer logs an abnormal closure (1006). The handshake, masking, frame
+lengths, fragmentation and ping/pong all match the RFC.
+
+**When it matters.** A backend that treats a missing Close as an error or that waits for the
+reply before it frees its session.
+
+**Options.** Flush the queued Close reply when the reader sees the peer's Close, and send a Close
+frame from `MessageWriter::poll_shutdown` before the sink is dropped (recommended; a small change in
+`crates/voco-adapter/src/websocket.rs`, then add the test that expects a Close frame in
+`ws_stdlib_peer.rs`); leave it.
+
+**Source.** 117.
