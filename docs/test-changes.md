@@ -111,3 +111,15 @@ the new limit at, and one over, its edge.
 (`crates/voco-audio/tests/engine.rs`) is now
 `the_counter_leads_the_speaker_by_at_most_one_buffer`. Only the name changed:
 the body asserts `lead <= BUFFER` as before, which is what the name now says.
+
+## AG-UI partial transcripts
+
+Two tests in `crates/voco-agui/tests/transcript.rs` asserted that an Stt
+partial produces nothing, which the new `voco.transcript` with `final: false`
+reverses. `partials_and_other_stt_events_produce_nothing_and_open_no_run` is
+now `other_stt_events_produce_nothing_and_open_no_run`: its two partial cases
+are removed, the other four events and assertions are unchanged.
+`partial_of_a_new_turn_does_not_cancel_the_open_run` is removed. Their
+replacements are in `tests/partials.rs`: a partial of a new turn opens its run
+(cancelling the open one), an empty partial emits nothing and does not cancel
+the open run, and the cases for partials are otherwise those of the final.

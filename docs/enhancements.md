@@ -376,32 +376,28 @@ M3b wire format has no TTS error variant.
 
 **Source.** M5a part 1.
 
-### AG-UI carries no audio, partial-transcript or heard-text events
+### AG-UI carries no audio or heard-text events
 
-**Limit.** `voco-agui` maps text, tool calls, the run lifecycle and final Stt
-transcripts (`CUSTOM` `voco.transcript`). Audio frames, playback progress,
-partial transcripts and the heard text after an interruption are not mapped;
-an interrupted turn's message keeps the full generated text, not what was
-played.
+**Limit.** `voco-agui` maps text, tool calls, the run lifecycle, Stt
+transcripts, partial and final (`CUSTOM` `voco.transcript`), and playback
+progress (`CUSTOM` `voco.playback`). Audio frames and the heard text after an
+interruption are not mapped; an interrupted turn's message keeps the full
+generated text, not what was played.
 
-**When it matters.** A UI that shows the user's words as they are spoken, a
-speaking indicator, or the reply cut at the point the user interrupted (M7,
-M8).
+**When it matters.** A UI that shows the reply cut at the point the user
+interrupted (M7, M8).
 
-**Options.** A namespaced `CUSTOM` event `voco.playback` beside the standard
-ones, and a `MESSAGES_SNAPSHOT` restating the assistant message as heard
-after a cancel (recommended: both are additive); `voco.transcript` with
-`final: false` for partials, once revisions have a rule a consumer can
-follow; user messages as `TEXT_MESSAGE_START` with `role` `user` from Stt
-finals.
+**Options.** A `MESSAGES_SNAPSHOT` restating the assistant message as heard
+after a cancel (recommended: additive); user messages as
+`TEXT_MESSAGE_START` with `role` `user` from Stt finals.
 
 **Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped"; narrowed by
-the M5a final-transcript follow-up.
+the M5a final-transcript follow-up and the partials and playback follow-up.
 
 ### AG-UI events with an unknown `CUSTOM` name do not deserialise
 
 **Limit.** `AguiEvent` reads only the `CUSTOM` names voco emits
-(`voco.transcript`); any other name fails to deserialise, as an unknown
+(`voco.transcript`, `voco.playback`); any other name fails to deserialise, as an unknown
 outcome does.
 
 **When it matters.** A consumer that reads a stream mixing voco's events with
@@ -567,27 +563,3 @@ caller's input is quiet; the run then ends at the next input, or by cancel.
 pipes); leave it at the next write (recommended).
 
 **Source.** Freeze stress test of 0.1.0 (batch 2).
-
-## Mid crates
-
-### SSE lines and events are capped at a fixed 1 MiB
-
-**Limit.** The SSE parsers of `voco-mid-anthropic` and
-`voco-mid-openai-compat` end the run with `MidOutput::Error` when a line is over
-1 MiB (bytes before its `\n`, counting a `\r`) or an event's joined `data` is
-over 1 MiB. The caps are private constants in each crate's `src/sse.rs`; no
-config setter changes them. Provider events are single text deltas of a few
-hundred bytes, so 1 MiB is the author's own headroom, not a figure from a
-provider's documentation.
-
-**When it matters.** When a provider or proxy sends one event over 1 MiB, for
-example a large tool-call argument or a whole response in one event once the
-crates handle those: the run ends with an error though the stream is valid.
-
-**Options.** A `max_event_bytes` setter on `AnthropicConfig` and
-`OpenAiCompatConfig`, defaulting to 1 MiB (recommended when the crates take
-tool calls); raise the fixed constant; no cap, which brings back unbounded
-memory on a stream that never ends a line or an event.
-
-**Source.** 0.1.0 freeze stress test (mid shard); `src/sse.rs` in both crates;
-[api-m5.md](api-m5.md), "SSE".
