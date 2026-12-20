@@ -105,13 +105,6 @@ as its far case. Upsampling now stops at 2560 phases, so that case is 3 to
 `upsampling_of_up_to_2560_phases_is_accepted_and_one_over_is_invalid`, covers
 the new limit at, and one over, its edge.
 
-## Audio engine: one test renamed
-
-`the_counter_leads_the_speaker_by_less_than_one_buffer`
-(`crates/voco-audio/tests/engine.rs`) is now
-`the_counter_leads_the_speaker_by_at_most_one_buffer`. Only the name changed:
-the body asserts `lead <= BUFFER` as before, which is what the name now says.
-
 ## AG-UI partial transcripts
 
 Two tests in `crates/voco-agui/tests/transcript.rs` asserted that an Stt

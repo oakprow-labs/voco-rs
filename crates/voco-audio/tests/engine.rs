@@ -89,7 +89,7 @@ fn the_fake_does_not_count_padding_as_played() {
 }
 
 #[test]
-fn the_counter_leads_the_speaker_by_at_most_one_buffer() {
+fn the_counter_leads_the_speaker_by_less_than_one_buffer() {
     let mut device = FakeDevice::new(config());
     let engine = AudioEngine::start(&mut device, EngineConfig::default()).unwrap();
     let playback = engine.playback();
