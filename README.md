@@ -51,11 +51,13 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 voco-rs is pre-alpha. What works today, on fake backends and a fake audio
 device: turns, the event bus and cancellation, the audio engine, voice activity
 detection, barge-in with exact heard text, overlap handling, speculative
-generation, a latency benchmark and an out-of-process adapter. Coded but
-checked only against fakes and scripted servers: the Anthropic and
-OpenAI-compatible middles, the wire format and C ABI, and the MCP and AG-UI
-integrations. Not yet: any speech-to-text or text-to-speech backend, an echo
-canceller, language bindings, the demo app and a WebSocket transport.
+generation, a latency benchmark, an echo canceller backend (optional,
+`sonora`) and an out-of-process adapter over stdio. Coded but checked only
+against fakes and scripted servers: the Anthropic and OpenAI-compatible
+middles, the wire format and C ABI, the MCP and AG-UI integrations, and the
+WebSocket adapter transport and host. Not yet: any speech-to-text or
+text-to-speech backend, language bindings, the demo app, a client-facing
+WebSocket and the speculator in the async engine.
 
 Current focus: the first speech backends (M6), alongside the remaining
 bindings and agent-framework adapters.
@@ -88,12 +90,12 @@ from 60%, Partial below that, Missing at 0.
 | Test data | Works | Manifest, checksums, readers and our own download client. The real clips are fetched only in the nightly job |
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against scripted servers, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
-| Agent integrations | Partial | An MCP server and AG-UI mapping, on fake backends. No framework adapter yet |
+| Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
 | Speech backends | Missing | No speech-to-text or text-to-speech backend: M6 is not started |
 | Demo app | Missing | M6a waits on the first backends |
-| Full duplex | Mostly works | Barge-in, far-end tap, overlap handling and speculation on fakes. No real echo canceller; speculative TTS is not built |
+| Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
-| Adapter and transport | Partial | Python sample STT and TTS run as child processes with cancel, and a WebSocket transport works against a scripted peer. No client-facing WebSocket, Opus or speech-to-speech crate yet |
+| Adapter and transport | Mostly works | Python sample STT, TTS and Mid run as child processes with cancel, and a WebSocket transport and host work on loopback against scripted peers. No client-facing WebSocket, Opus or speech-to-speech crate yet |
 
 [docs/PROGRESS.md](docs/PROGRESS.md) gives the evidence for every tile and how
 the score is weighted.
