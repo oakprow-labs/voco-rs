@@ -5,7 +5,7 @@ README's status table, score badge and progress map summarise this page.
 Milestone ticks are in [plan.md](plan.md) and release-by-release progress is in
 [STATUS.md](STATUS.md).
 
-The states were read from commit `046b2fa` of `gpullela/dev`. A verified or
+The states were read from commit `a3b0d47` of `work/nightly-2026-12-20`. A verified or
 unchecked row cites the test it rests on; a partial, broken or missing row
 cites the document that says what is open. Where no test measures a feature, it
 is marked down, not guessed. Test helpers are not rows of their own.
@@ -67,7 +67,7 @@ Overall score: 53%.
 | Test data | Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job) | M4b | unchecked | `crates/voco-testdata/tests/bundled_real_fetch.rs:32` |
 | Middles | Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API | M5 | unchecked | `crates/voco-mid-anthropic/tests/stream.rs:23` |
 | Middles | OpenAI-compatible streaming middle, against a scripted SSE server, never a real provider | M5 | unchecked | `crates/voco-mid-openai-compat/tests/stream.rs:22` |
-| Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8` |
+| Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8`, `crates/voco-mid-openai-compat/tests/cancel_buffered.rs:8` |
 | Bindings | Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser | M3b | verified | `crates/voco-wire/tests/variants.rs:166` |
 | Bindings | C ABI over a scripted conversation (provisional), checked against the same golden log | M3b | unchecked | `crates/voco-capi/tests/abi.rs:53` |
 | Bindings | Python package | M3b | missing | none: not started |
@@ -75,7 +75,7 @@ Overall score: 53%.
 | Bindings | WASM build | M3b | missing | none: not started |
 | Bindings | Swift and Kotlin wrappers | M3b | missing | none: not started |
 | Agent integrations | MCP server for voice sessions, against fake backends | M5a | unchecked | `crates/voco-mcp/tests/sessions.rs:42` |
-| Agent integrations | AG-UI event mapping, against fake backends | M5a | unchecked | `crates/voco-agui/tests/mapping.rs:42` |
+| Agent integrations | AG-UI event mapping, with partial transcripts and playback progress as CUSTOM events, against fake backends | M5a | unchecked | `crates/voco-agui/tests/mapping.rs:42`, `crates/voco-agui/tests/partials.rs:37` |
 | Agent integrations | Adapters for LangGraph, the OpenAI Agents SDK and the Vercel AI SDK | M5a | missing | none: not started |
 | Speech backends | First STT backend (sherpa-onnx) | M6 | missing | none: not started |
 | Speech backends | First TTS backend (Kokoro) | M6 | missing | none: not started |
@@ -84,10 +84,14 @@ Overall score: 53%.
 | Full duplex | Heard text and history cut at the played sample on barge-in | M7 | verified | `crates/voco-core/tests/full_duplex.rs:213` |
 | Full duplex | Far-end tap from the audio engine | M7 | verified | `crates/voco-audio/tests/far_end.rs:61` |
 | Full duplex | Reframer between the engine and the echo canceller | M7 | verified | `crates/voco-aec/tests/reframe.rs:81` |
-| Full duplex | Echo canceller: only the `Aec` trait and a pass-through fake; no real canceller | M7 | partial | `crates/voco-aec/tests/aec.rs:36` |
+| Full duplex | Echo canceller: the `Aec` trait and a pass-through fake | M7 | verified | `crates/voco-aec/tests/aec.rs:36` |
+| Full duplex | Echo canceller backend `SonoraAec` (feature `sonora`, off by default): a delayed, attenuated synthetic echo is reduced by the stated ERLE at 16 and 48 kHz, and near-end-only input keeps its gain | M7 | verified | `crates/voco-aec/tests/sonora.rs:119` |
+| Full duplex | Echo canceller double talk: a near-end voice over the echo | M7 | missing | none: no test requires it; see enhancements.md, "Double talk with the sonora backend is unmeasured" |
 | Full duplex | Overlap handling: a cough and "mm-hm" resume, a real utterance interrupts | M8 | verified | `crates/voco-core/tests/overlap_acceptance.rs:220` |
 | Full duplex | Speculative generation on a scripted middle: a hit promotes, a changed final restarts, a long turn skips | M8b | verified | `crates/voco-core/tests/speculation_acceptance.rs:291` |
-| Full duplex | Speculative TTS in a private buffer, the cache-friendly prompt order, the speculator in the async engine | M8b | missing | none: listed under "Not in M8b" in api-m8b.md |
+| Full duplex | Speculative TTS in a private buffer: released on promotion, dropped on discard, exact waste counted | M8b | verified | `crates/voco-core/tests/speculative_tts.rs:132` |
+| Full duplex | Cache-friendly request order in both Mids (tools, system, history, user text last; a speculative and a final request equal before the text), against a scripted server | M8b | unchecked | `crates/voco-mid-anthropic/tests/prefix.rs:46` |
+| Full duplex | The speculator in the async engine, and speculative TTS through `Conversation` | M8b | missing | none: listed under "Not in M8b" in api-m8b.md and in enhancements.md |
 | Turn end and latency | End-of-turn hold logic, at, under and over each bound | M8a | verified | `crates/voco-vad/tests/turn_end.rs:156` |
 | Turn end and latency | Smart Turn model backend (waits on owner questions 8 and 11) | M8a | missing | none: see api-m8a.md |
 | Turn end and latency | False cut-offs and recall on a labelled clip set, against silence-only | M8a | missing | none: not started |
@@ -98,6 +102,9 @@ Overall score: 53%.
 | Adapter and transport | Child-process adapter over stdio: Python sample STT and TTS run as subprocesses | M9a | verified | `crates/voco-adapter/tests/process.rs:227` |
 | Adapter and transport | Cancel stops a sample TTS within 100 ms | M9a | verified | `crates/voco-adapter/tests/process.rs:342` |
 | Adapter and transport | A killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:366` |
-| Adapter and transport | WebSocket adapter transport, against a scripted in-process peer | M9a | unchecked | `crates/voco-adapter/tests/websocket.rs:200` |
+| Adapter and transport | Out-of-process Mid (`AdapterMid`): the Python sample Mid runs as a subprocess; cancel stops it within 100 ms; a killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:1010` |
+| Adapter and transport | A long text delta reaches a child that enforces the line limit as several lines, none cut mid-character | M9a | verified | `crates/voco-adapter/tests/split.rs:245` |
+| Adapter and transport | WebSocket adapter transport (`ws://` only) for STT, TTS and Mid, against a scripted in-process peer | M9a | unchecked | `crates/voco-adapter/tests/websocket.rs:202` |
+| Adapter and transport | WebSocket host (`WebSocketHost`) serving an STT, TTS or Mid backend, driven by the adapters and a raw client on loopback | M9a | unchecked | `crates/voco-adapter/tests/host.rs:306` |
 | Adapter and transport | WebSocket client transport | M10 | missing | none: not started |
 | Adapter and transport | Realtime-style speech-to-speech compatibility crate, and Opus | M10 | missing | none: not started |
