@@ -2,10 +2,11 @@
 <title>Progress map: one tile per feature of docs/PROGRESS.md, by state</title>
 <rect width="900" height="540" fill="#ffffff"/>
 <rect x="6.0" y="9" width="12" height="12" rx="2" fill="#1f8a3b"/><text x="23.0" y="19.5" font-size="12" fill="#1f2328">verified</text>
-<rect x="105.0" y="9" width="12" height="12" rx="2" fill="#a8dcb3"/><text x="122.0" y="19.5" font-size="12" fill="#1f2328">unchecked</text>
-<rect x="212.0" y="9" width="12" height="12" rx="2" fill="#e3892b"/><text x="229.0" y="19.5" font-size="12" fill="#1f2328">partial</text>
-<rect x="303.0" y="9" width="12" height="12" rx="2" fill="#cf3a35"/><text x="320.0" y="19.5" font-size="12" fill="#1f2328">broken</text>
-<rect x="386.0" y="9" width="12" height="12" rx="2" fill="#c4c9cf"/><text x="403.0" y="19.5" font-size="12" fill="#1f2328">missing</text>
+<rect x="105.0" y="9" width="12" height="12" rx="2" fill="#62bd78"/><text x="122.0" y="19.5" font-size="12" fill="#1f2328">peer-checked</text>
+<rect x="236.0" y="9" width="12" height="12" rx="2" fill="#a8dcb3"/><text x="253.0" y="19.5" font-size="12" fill="#1f2328">unchecked</text>
+<rect x="343.0" y="9" width="12" height="12" rx="2" fill="#e3892b"/><text x="360.0" y="19.5" font-size="12" fill="#1f2328">partial</text>
+<rect x="434.0" y="9" width="12" height="12" rx="2" fill="#cf3a35"/><text x="451.0" y="19.5" font-size="12" fill="#1f2328">broken</text>
+<rect x="517.0" y="9" width="12" height="12" rx="2" fill="#c4c9cf"/><text x="534.0" y="19.5" font-size="12" fill="#1f2328">missing</text>
 <text x="5.0" y="43.0" font-size="11.5" font-weight="600" fill="#1f2328">Core and turns</text><text x="220.0" y="43.0" font-size="11.5" text-anchor="end" fill="#1f2328">100%</text>
 <rect x="3.0" y="48.0" width="87.6" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>`Stt`, `Mid` and `Tts` traits, `Capabilities` and the scripted fakes: verified</title></rect>
 <rect x="3.0" y="122.5" width="87.6" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>Conversation harness: a text middle gets STT and TTS inserted, an audio one does not: verified</title></rect>
@@ -24,20 +25,20 @@
 <rect x="149.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#cf3a35" stroke="#ffffff" stroke-width="2"><title>Loud white noise is not scored as speech (earshot issue 9; the test is ignored): broken</title></rect>
 <rect x="76.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>Frames with NaN or infinite samples are refused: verified</title></rect>
 <rect x="149.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#c4c9cf" stroke="#ffffff" stroke-width="2"><title>An open VAD trained on data we disclose, to replace `earshot`: missing</title></rect>
-<text x="230.0" y="43.0" font-size="11.5" font-weight="600" fill="#1f2328">Test data</text><text x="445.0" y="43.0" font-size="11.5" text-anchor="end" fill="#1f2328">92%</text>
+<text x="230.0" y="43.0" font-size="11.5" font-weight="600" fill="#1f2328">Test data</text><text x="445.0" y="43.0" font-size="11.5" text-anchor="end" fill="#1f2328">88%</text>
 <rect x="228.0" y="48.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>SHA-256 checksums, against the standard test vector: verified</title></rect>
 <rect x="228.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>Generated clips: length, speech and noise: verified</title></rect>
 <rect x="301.0" y="48.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>WAV and FLAC readers: verified</title></rect>
 <rect x="374.0" y="48.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>Manifest and cache layout, licence allow-list: verified</title></rect>
-<rect x="301.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>Our own download client (redirects, ranges, caps), against a local scripted server and an independent stdlib Python server: verified</title></rect>
+<rect x="301.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#62bd78" stroke="#ffffff" stroke-width="2"><title>Our own download client (redirects, ranges, caps), against a local scripted server and an independent stdlib Python server: peer-checked</title></rect>
 <rect x="374.0" y="122.5" width="73.0" height="74.5" rx="2" fill="#a8dcb3" stroke="#ffffff" stroke-width="2"><title>Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job): unchecked</title></rect>
-<text x="230.0" y="213.0" font-size="11.5" font-weight="600" fill="#1f2328">Middles</text><text x="445.0" y="213.0" font-size="11.5" text-anchor="end" fill="#1f2328">67%</text>
-<rect x="228.0" y="218.0" width="146.0" height="74.5" rx="2" fill="#a8dcb3" stroke="#ffffff" stroke-width="2"><title>Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API: unchecked</title></rect>
-<rect x="228.0" y="292.5" width="146.0" height="74.5" rx="2" fill="#a8dcb3" stroke="#ffffff" stroke-width="2"><title>OpenAI-compatible streaming middle, against a scripted SSE server, never a real provider: unchecked</title></rect>
+<text x="230.0" y="213.0" font-size="11.5" font-weight="600" fill="#1f2328">Middles</text><text x="445.0" y="213.0" font-size="11.5" text-anchor="end" fill="#1f2328">83%</text>
+<rect x="228.0" y="218.0" width="146.0" height="74.5" rx="2" fill="#62bd78" stroke="#ffffff" stroke-width="2"><title>Anthropic streaming middle: request shape, deltas, usage, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never the real API: peer-checked</title></rect>
+<rect x="228.0" y="292.5" width="146.0" height="74.5" rx="2" fill="#62bd78" stroke="#ffffff" stroke-width="2"><title>OpenAI-compatible streaming middle, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never a real provider: peer-checked</title></rect>
 <rect x="374.0" y="218.0" width="73.0" height="149.0" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>Cancelling a streaming middle drops the rest of its frame: verified</title></rect>
-<text x="230.0" y="383.0" font-size="11.5" font-weight="600" fill="#1f2328">Bindings</text><text x="445.0" y="383.0" font-size="11.5" text-anchor="end" fill="#1f2328">33%</text>
-<rect x="228.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser: verified</title></rect>
-<rect x="228.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#1f8a3b" stroke="#ffffff" stroke-width="2"><title>C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file: verified</title></rect>
+<text x="230.0" y="383.0" font-size="11.5" font-weight="600" fill="#1f2328">Bindings</text><text x="445.0" y="383.0" font-size="11.5" text-anchor="end" fill="#1f2328">25%</text>
+<rect x="228.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#62bd78" stroke="#ffffff" stroke-width="2"><title>Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser: peer-checked</title></rect>
+<rect x="228.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#62bd78" stroke="#ffffff" stroke-width="2"><title>C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file: peer-checked</title></rect>
 <rect x="301.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#c4c9cf" stroke="#ffffff" stroke-width="2"><title>Python package: missing</title></rect>
 <rect x="374.0" y="388.0" width="73.0" height="74.5" rx="2" fill="#c4c9cf" stroke="#ffffff" stroke-width="2"><title>Node package: missing</title></rect>
 <rect x="301.0" y="462.5" width="73.0" height="74.5" rx="2" fill="#c4c9cf" stroke="#ffffff" stroke-width="2"><title>WASM build: missing</title></rect>

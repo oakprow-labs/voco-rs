@@ -15,19 +15,24 @@ is marked down, not guessed. Test helpers are not rows of their own.
 | State | Colour | Meaning |
 |---|---|---|
 | verified | dark green | A test under a crate's `tests/` checks it against a reference independent of the code under test: values worked by hand, a standard test vector, a labelled clip, or a real child process. |
-| unchecked | pale green | The code exists, but its tests only check voco-rs against itself, or against a fake standing in for the outside system the feature talks to: a scripted provider server, a fake speech backend in place of a real one, or its own golden log. A fake that only feeds input to voco-rs's own logic, checked against values worked out independently, does not make a row unchecked. |
+| peer-checked | mid green | A test checks it against an independent reference we wrote ourselves (a stdlib Python peer, parser or ctypes caller), not a standard test vector, hand-worked values or a real third-party program. A shared misreading by the same authors could pass both sides. |
+| unchecked | pale green | The code exists, but its tests only check voco-rs against itself, or against a fake standing in for the outside system the feature talks to: a scripted provider server, a fake speech backend in place of a real one, or its own golden log. A fake that only feeds input to voco-rs's own logic, checked against values worked out independently, does not make a row unchecked. Nor does a stand-in written in another language from the vendor's public documents, which checks the request itself and whose expected output is written by hand: it is an independent reference, though still not the real service. |
 | partial | orange | Part of the planned scope is coded; the rest waits on open work named in the Evidence column. |
 | broken | red | A test or [known-limits.md](known-limits.md) records wrong answers. |
 | missing | grey | No code yet. |
 
 No test has called a real provider API, run the `cpal` backend on hardware, or
 run a real speech-to-text or text-to-speech model, because none of those
-backends exist or have been validated yet. So the middles, the bindings and
-the agent integrations are unchecked at best, however many tests they have.
+backends exist or have been validated yet. So the agent integrations are
+unchecked at best, however many tests they have, and the middles, the C ABI,
+the wire variants and the download client are peer-checked at best: their
+reference is a stdlib Python peer, parser or caller we wrote, not the real API
+or a third-party program. A row lifts to verified once a real provider or other
+third-party reference checks it.
 
 ## Score
 
-Weights: verified 1, unchecked ½, partial ¼, broken and missing 0. An area's
+Weights: verified 1, peer-checked ¾, unchecked ½, partial ¼, broken and missing 0. An area's
 score is the mean weight of its features, and the overall score is the mean
 of the areas, so every area counts the same however many rows it has. A test
 in `crates/voco-core/tests/progress_map.rs` works the score, the treemaps and
@@ -63,13 +68,13 @@ Overall score: 55%.
 | Test data | Generated clips: length, speech and noise | M4a | verified | `crates/voco-testdata/tests/synth.rs:15` |
 | Test data | WAV and FLAC readers | M4a | verified | `crates/voco-testdata/tests/flac.rs:24` |
 | Test data | Manifest and cache layout, licence allow-list | M4a, M4b | verified | `crates/voco-testdata/tests/bundled.rs:20` |
-| Test data | Our own download client (redirects, ranges, caps), against a local scripted server and an independent stdlib Python server | M4b | verified | `crates/voco-testdata/tests/http_stdlib_server.rs:168` |
+| Test data | Our own download client (redirects, ranges, caps), against a local scripted server and an independent stdlib Python server | M4b | peer-checked | `crates/voco-testdata/tests/http_stdlib_server.rs:168` |
 | Test data | Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job) | M4b | unchecked | `crates/voco-testdata/tests/bundled_real_fetch.rs:32` |
-| Middles | Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API | M5 | unchecked | `crates/voco-mid-anthropic/tests/stream.rs:23` |
-| Middles | OpenAI-compatible streaming middle, against a scripted SSE server, never a real provider | M5 | unchecked | `crates/voco-mid-openai-compat/tests/stream.rs:22` |
+| Middles | Anthropic streaming middle: request shape, deltas, usage, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never the real API | M5 | peer-checked | `crates/voco-mid-anthropic/tests/stdlib_peer.rs:99` |
+| Middles | OpenAI-compatible streaming middle, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never a real provider | M5 | peer-checked | `crates/voco-mid-openai-compat/tests/stdlib_peer.rs:98` |
 | Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8`, `crates/voco-mid-openai-compat/tests/cancel_buffered.rs:8` |
-| Bindings | Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser | M3b | verified | `crates/voco-wire/tests/variants.rs:166` |
-| Bindings | C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file | M3b | verified | `crates/voco-capi/tests/ctypes_peer.rs:132` |
+| Bindings | Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser | M3b | peer-checked | `crates/voco-wire/tests/variants.rs:166` |
+| Bindings | C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file | M3b | peer-checked | `crates/voco-capi/tests/ctypes_peer.rs:132` |
 | Bindings | Python package | M3b | missing | none: not started |
 | Bindings | Node package | M3b | missing | none: not started |
 | Bindings | WASM build | M3b | missing | none: not started |
