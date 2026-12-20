@@ -67,7 +67,7 @@ Overall score: 52%.
 | Test data | Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job) | M4b | unchecked | `crates/voco-testdata/tests/bundled_real_fetch.rs:32` |
 | Middles | Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API | M5 | unchecked | `crates/voco-mid-anthropic/tests/stream.rs:23` |
 | Middles | OpenAI-compatible streaming middle, against a scripted SSE server, never a real provider | M5 | unchecked | `crates/voco-mid-openai-compat/tests/stream.rs:22` |
-| Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8` |
+| Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8`, `crates/voco-mid-openai-compat/tests/cancel_buffered.rs:8` |
 | Bindings | Versioned JSON wire format, checked against its own golden log | M3b | unchecked | `crates/voco-wire/tests/golden.rs:35` |
 | Bindings | C ABI over a scripted conversation (provisional), checked against the same golden log | M3b | unchecked | `crates/voco-capi/tests/abi.rs:53` |
 | Bindings | Python package | M3b | missing | none: not started |
