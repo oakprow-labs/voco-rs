@@ -77,8 +77,10 @@ bindings and agent-framework adapters.
 
 Each tile is one feature of [docs/PROGRESS.md](docs/PROGRESS.md), and each
 area gets the same space, as it does in the score. Dark green is verified
-against an independent reference, pale green coded but checked only against
-voco-rs itself or a fake of the outside system it talks to, orange partial, red known wrong answers, grey
+against an independent reference, mid green peer-checked against a reference we
+wrote ourselves (a stdlib Python peer, parser or caller), pale green coded but
+checked only against voco-rs itself or a fake of the outside system it talks
+to, orange partial, red known wrong answers, grey
 missing. An area's state comes from its score: Works from 85%, Mostly works
 from 60%, Partial below that, Missing at 0.
 
@@ -88,7 +90,7 @@ from 60%, Partial below that, Missing at 0.
 | Audio engine | Mostly works | Playback counter, resampling and a ten-minute loopback on the fake device. The `cpal` backend has not run on hardware |
 | VAD | Mostly works | Silence endpointing and `earshot`. Its training data is undocumented, and loud hiss scores as speech |
 | Test data | Works | Manifest, checksums, readers and our own download client. The real clips are fetched only in the nightly job |
-| Middles | Works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
+| Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
 | Speech backends | Missing | No speech-to-text or text-to-speech backend: M6 is not started |
