@@ -185,3 +185,7 @@ API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
 [M4a](docs/api-m4a.md), [M5](docs/api-m5.md), [M5a](docs/api-m5a.md),
 [M7](docs/api-m7.md), [M8](docs/api-m8.md), [M8a](docs/api-m8a.md),
 [M8b](docs/api-m8b.md), [M9](docs/api-m9.md) and [M9a](docs/api-m9a.md).
+
+---
+
+Oakprow™ is the open-source and software arm of [Tiphys Labs™](https://github.com/tiphyslabs). See [TRADEMARKS.md](TRADEMARKS.md).
