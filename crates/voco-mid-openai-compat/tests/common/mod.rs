@@ -19,6 +19,11 @@ pub fn mid(server: &FakeServer) -> OpenAiCompatMid {
     OpenAiCompatMid::new(config).expect("build")
 }
 
+pub fn mid_with_cap(server: &FakeServer, cap: usize) -> OpenAiCompatMid {
+    OpenAiCompatMid::new(OpenAiCompatConfig::new(server.url(), "test-model").max_event_bytes(cap))
+        .expect("build")
+}
+
 pub fn user_text(text: &str) -> Event<MidInput> {
     Event::new(
         TurnId(7),
