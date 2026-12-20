@@ -597,4 +597,4 @@ transport in `McpServer::serve`, sharing the output stream with the library
 (recommended when a client needs it; more than a small change); leave it
 (the recommended default today).
 
-**Source.** [PR #PRNUM](https://github.com/oakprow-labs/voco-rs/pull/PRNUM); the MCP and JSON-RPC 2.0 public specifications.
+**Source.** [PR #113](https://github.com/oakprow-labs/voco-rs/pull/113); the MCP and JSON-RPC 2.0 public specifications.
