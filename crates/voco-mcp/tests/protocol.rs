@@ -147,7 +147,11 @@ async fn a_malformed_line_gets_no_reply_today_and_the_server_goes_on() {
         .await;
 
     let ping = wire.request(json!(2), "ping", json!({})).await;
-    assert_eq!(ping["id"], json!(2), "a reply to the malformed line: {ping}");
+    assert_eq!(
+        ping["id"],
+        json!(2),
+        "a reply to the malformed line: {ping}"
+    );
     assert!(ping["result"].is_object(), "{ping}");
 }
 
