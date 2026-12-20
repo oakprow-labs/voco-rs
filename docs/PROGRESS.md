@@ -38,7 +38,7 @@ treemap each area has the same space and its features share it equally. An
 area is Works from 85%, Mostly works from 60%, Missing at 0 and Partial
 otherwise.
 
-Overall score: 52%.
+Overall score: 53%.
 
 ## Features
 
@@ -63,7 +63,7 @@ Overall score: 52%.
 | Test data | Generated clips: length, speech and noise | M4a | verified | `crates/voco-testdata/tests/synth.rs:15` |
 | Test data | WAV and FLAC readers | M4a | verified | `crates/voco-testdata/tests/flac.rs:24` |
 | Test data | Manifest and cache layout, licence allow-list | M4a, M4b | verified | `crates/voco-testdata/tests/bundled.rs:20` |
-| Test data | Our own download client (redirects, ranges, caps), against a local scripted server only | M4b | unchecked | `crates/voco-testdata/tests/http_fetch.rs:111` |
+| Test data | Our own download client (redirects, ranges, caps), against a local scripted server and an independent stdlib Python server | M4b | verified | `crates/voco-testdata/tests/http_stdlib_server.rs:168` |
 | Test data | Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job) | M4b | unchecked | `crates/voco-testdata/tests/bundled_real_fetch.rs:32` |
 | Middles | Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API | M5 | unchecked | `crates/voco-mid-anthropic/tests/stream.rs:23` |
 | Middles | OpenAI-compatible streaming middle, against a scripted SSE server, never a real provider | M5 | unchecked | `crates/voco-mid-openai-compat/tests/stream.rs:22` |
