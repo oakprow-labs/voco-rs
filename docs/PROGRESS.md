@@ -68,13 +68,13 @@ Overall score: 54%.
 | Middles | Anthropic streaming middle: request shape, deltas, usage, against a scripted SSE server, never the real API | M5 | unchecked | `crates/voco-mid-anthropic/tests/stream.rs:23` |
 | Middles | OpenAI-compatible streaming middle, against a scripted SSE server, never a real provider | M5 | unchecked | `crates/voco-mid-openai-compat/tests/stream.rs:22` |
 | Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8`, `crates/voco-mid-openai-compat/tests/cancel_buffered.rs:8` |
-| Bindings | Versioned JSON wire format, checked against its own golden log | M3b | unchecked | `crates/voco-wire/tests/golden.rs:35` |
+| Bindings | Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser | M3b | verified | `crates/voco-wire/tests/variants.rs:166` |
 | Bindings | C ABI over a scripted conversation (provisional), checked against the same golden log | M3b | unchecked | `crates/voco-capi/tests/abi.rs:53` |
 | Bindings | Python package | M3b | missing | none: not started |
 | Bindings | Node package | M3b | missing | none: not started |
 | Bindings | WASM build | M3b | missing | none: not started |
 | Bindings | Swift and Kotlin wrappers | M3b | missing | none: not started |
-| Agent integrations | MCP server for voice sessions, against fake backends | M5a | unchecked | `crates/voco-mcp/tests/sessions.rs:42` |
+| Agent integrations | MCP server for voice sessions, against fake backends | M5a | unchecked | `crates/voco-mcp/tests/sessions.rs:42`, `crates/voco-mcp/tests/protocol.rs:91` |
 | Agent integrations | AG-UI event mapping, with partial transcripts and playback progress as CUSTOM events, against fake backends | M5a | unchecked | `crates/voco-agui/tests/mapping.rs:42`, `crates/voco-agui/tests/partials.rs:37` |
 | Agent integrations | Adapters for LangGraph, the OpenAI Agents SDK and the Vercel AI SDK | M5a | missing | none: not started |
 | Speech backends | First STT backend (sherpa-onnx) | M6 | missing | none: not started |
