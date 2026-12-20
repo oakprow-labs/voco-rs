@@ -74,7 +74,7 @@ Overall score: 52%.
 | Bindings | Node package | M3b | missing | none: not started |
 | Bindings | WASM build | M3b | missing | none: not started |
 | Bindings | Swift and Kotlin wrappers | M3b | missing | none: not started |
-| Agent integrations | MCP server for voice sessions, against fake backends | M5a | unchecked | `crates/voco-mcp/tests/sessions.rs:42` |
+| Agent integrations | MCP server for voice sessions, against fake backends | M5a | unchecked | `crates/voco-mcp/tests/protocol.rs:89` |
 | Agent integrations | AG-UI event mapping, against fake backends | M5a | unchecked | `crates/voco-agui/tests/mapping.rs:42` |
 | Agent integrations | Adapters for LangGraph, the OpenAI Agents SDK and the Vercel AI SDK | M5a | missing | none: not started |
 | Speech backends | First STT backend (sherpa-onnx) | M6 | missing | none: not started |
