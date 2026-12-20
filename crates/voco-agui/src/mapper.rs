@@ -1,8 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
-use voco_core::{Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
+use voco_core::{Event, MidOutput, PlayedUpTo, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
 
-use crate::{AguiEvent, CustomEvent, RunOutcome, TextRole, TokenUsage, Transcript};
+use crate::{AguiEvent, CustomEvent, Playback, RunOutcome, TextRole, TokenUsage, Transcript};
 
 const MID_ERROR_CODE: &str = "mid_error";
 
@@ -101,21 +101,23 @@ impl AguiMapper {
         out
     }
 
-    /// Maps one event from the speech to text stage and returns the events to emit. A non-empty final transcript becomes a transcript custom event; other events and empty transcripts produce nothing.
+    /// Maps one event from the speech to text stage and returns the events to emit. A non-empty partial or final transcript becomes a transcript custom event, with `final` false for a partial; other events and empty transcripts produce nothing.
     pub fn stt(&mut self, event: &Event<SttEvent>) -> Vec<AguiEvent> {
-        let mut out = Vec::new();
-        let SttEvent::Final { text, .. } = &event.kind else {
-            return out;
+        let (text, is_final) = match &event.kind {
+            SttEvent::Final { text, .. } => (text, true),
+            SttEvent::Partial { text, .. } => (text, false),
+            _ => return Vec::new(),
         };
-        if text.is_empty() || !self.enter(event.turn_id, &mut out) {
-            return out;
+        if text.is_empty() {
+            return Vec::new();
         }
-        out.push(AguiEvent::Custom(CustomEvent::Transcript(Transcript::new(
-            text.clone(),
-            true,
-            event.turn_id.0,
-        ))));
-        out
+        let transcript = Transcript::new(text.clone(), is_final, event.turn_id.0);
+        self.custom(event.turn_id, CustomEvent::Transcript(transcript))
+    }
+
+    /// Maps a report of how far playback of `turn` has reached, in text-to-speech frames, to a playback custom event. Every report is sent, including zero; it follows the same lifecycle rules as a transcript.
+    pub fn playback(&mut self, turn: TurnId, played: PlayedUpTo) -> Vec<AguiEvent> {
+        self.custom(turn, CustomEvent::Playback(Playback::new(turn.0, played.0)))
     }
 
     /// Ends the run of `turn` as successful and returns the closing events. Returns nothing if `turn` is not the open run.
@@ -126,6 +128,14 @@ impl AguiMapper {
     /// Ends the run of `turn` as cancelled and returns the closing events. Returns nothing if `turn` is not the open run.
     pub fn cancel_turn(&mut self, turn: TurnId) -> Vec<AguiEvent> {
         self.end(turn, RunOutcome::Cancelled)
+    }
+
+    fn custom(&mut self, turn: TurnId, event: CustomEvent) -> Vec<AguiEvent> {
+        let mut out = Vec::new();
+        if self.enter(turn, &mut out) {
+            out.push(AguiEvent::Custom(event));
+        }
+        out
     }
 
     fn close(&mut self, turn: TurnId) {

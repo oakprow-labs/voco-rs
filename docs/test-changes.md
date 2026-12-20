@@ -104,3 +104,15 @@ as its far case. Upsampling now stops at 2560 phases, so that case is 3 to
 2560. The assertion is unchanged. A new test,
 `upsampling_of_up_to_2560_phases_is_accepted_and_one_over_is_invalid`, covers
 the new limit at, and one over, its edge.
+
+## AG-UI partial transcripts
+
+Two tests in `crates/voco-agui/tests/transcript.rs` asserted that an Stt
+partial produces nothing, which the new `voco.transcript` with `final: false`
+reverses. `partials_and_other_stt_events_produce_nothing_and_open_no_run` is
+now `other_stt_events_produce_nothing_and_open_no_run`: its two partial cases
+are removed, the other four events and assertions are unchanged.
+`partial_of_a_new_turn_does_not_cancel_the_open_run` is removed. Their
+replacements are in `tests/partials.rs`: a partial of a new turn opens its run
+(cancelling the open one), an empty partial emits nothing and does not cancel
+the open run, and the cases for partials are otherwise those of the final.
