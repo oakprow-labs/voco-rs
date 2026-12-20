@@ -7,7 +7,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use voco_core::{AudioFrame, Event, MidOutput, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
-use voco_wire::Encoder;
+use voco_wire::{Encoder, WireError, WireKind};
 
 const HEAD_STT: &str = r#"{"v":1,"stage":"stt","turn_id":7,"seq":3,"kind":"#;
 const HEAD_MID: &str = r#"{"v":1,"stage":"mid","turn_id":7,"seq":3,"kind":"#;
@@ -63,7 +63,7 @@ fn python_lines(script: &str, lines: &[String]) -> Option<Vec<String>> {
     );
     Some(
         String::from_utf8(out.stdout)
-            .unwrap()
+            .ok()?
             .lines()
             .map(str::to_owned)
             .collect(),
@@ -74,46 +74,63 @@ fn frame() -> AudioFrame {
     AudioFrame::new(vec![0.25; 4], 8_000)
 }
 
-fn e<T>(kind: T) -> Event<T> {
-    Event::new(TurnId(7), 3, kind)
+fn json<T: WireKind>(enc: &mut Encoder, kind: T) -> Result<String, WireError> {
+    Ok(enc.encode(&Event::new(TurnId(7), 3, kind))?.json)
 }
 
-fn ten_events() -> Vec<String> {
-    let mut enc = Encoder::new();
-    let line = |json: Result<voco_wire::Encoded, voco_wire::WireError>| json.unwrap().json;
-    vec![
-        line(enc.encode(&e(SttEvent::Partial {
-            text: "hi".into(),
-            stable_prefix_len: 1,
-        }))),
-        line(enc.encode(&e(SttEvent::Final {
-            text: "hi".into(),
-            start_ms: 10,
-            end_ms: 20,
-        }))),
-        line(enc.encode(&e(SttEvent::Revision { replaces_from: 4 }))),
-        line(enc.encode(&e(SttEvent::SpeechStarted))),
-        line(enc.encode(&e(SttEvent::SpeechStopped))),
-        line(enc.encode(&e(SttEvent::EndOfTurnHint { p: 0.5 }))),
-        line(enc.encode(&e(MidOutput::TextDelta { text: "yo".into() }))),
-        line(enc.encode(&e(MidOutput::AudioFrame { frame: frame() }))),
-        line(enc.encode(&e(MidOutput::ToolCall(ToolCall::new(
-            "c1".into(),
-            "weather".into(),
-            r#"{"city":"Oslo"}"#.into(),
-        ))))),
-        line(enc.encode(&e(MidOutput::Done {
-            usage: Usage::new(12, 34),
-        }))),
-        line(enc.encode(&e(MidOutput::Error {
-            message: "boom".into(),
-        }))),
-        line(enc.encode(&e(TtsOutput::Audio {
-            frame: frame(),
-            covers_text_range: 2..9,
-        }))),
-        line(enc.encode(&e(TtsOutput::Done))),
-    ]
+fn ten_events() -> Result<Vec<String>, WireError> {
+    let enc = &mut Encoder::new();
+    Ok(vec![
+        json(
+            enc,
+            SttEvent::Partial {
+                text: "hi".into(),
+                stable_prefix_len: 1,
+            },
+        )?,
+        json(
+            enc,
+            SttEvent::Final {
+                text: "hi".into(),
+                start_ms: 10,
+                end_ms: 20,
+            },
+        )?,
+        json(enc, SttEvent::Revision { replaces_from: 4 })?,
+        json(enc, SttEvent::SpeechStarted)?,
+        json(enc, SttEvent::SpeechStopped)?,
+        json(enc, SttEvent::EndOfTurnHint { p: 0.5 })?,
+        json(enc, MidOutput::TextDelta { text: "yo".into() })?,
+        json(enc, MidOutput::AudioFrame { frame: frame() })?,
+        json(
+            enc,
+            MidOutput::ToolCall(ToolCall::new(
+                "c1".into(),
+                "weather".into(),
+                r#"{"city":"Oslo"}"#.into(),
+            )),
+        )?,
+        json(
+            enc,
+            MidOutput::Done {
+                usage: Usage::new(12, 34),
+            },
+        )?,
+        json(
+            enc,
+            MidOutput::Error {
+                message: "boom".into(),
+            },
+        )?,
+        json(
+            enc,
+            TtsOutput::Audio {
+                frame: frame(),
+                covers_text_range: 2..9,
+            },
+        )?,
+        json(enc, TtsOutput::Done)?,
+    ])
 }
 
 fn expected_lines() -> Vec<String> {
@@ -140,12 +157,13 @@ fn expected_lines() -> Vec<String> {
 }
 
 #[test]
-fn every_v1_variant_matches_its_hand_written_line() {
-    assert_eq!(ten_events(), expected_lines());
+fn every_v1_variant_matches_its_hand_written_line() -> Result<(), WireError> {
+    assert_eq!(ten_events()?, expected_lines());
+    Ok(())
 }
 
 #[test]
-fn an_independent_parser_finds_the_documented_fields() {
+fn an_independent_parser_finds_the_documented_fields() -> Result<(), WireError> {
     let head = |stage: &str, ty: &str, kind: &str, audio: &str, range: &str| {
         format!(
             "v=1 stage={stage} turn=7 seq=3 type={ty} top=kind,seq,stage,turn_id,v kind={kind} audio={audio} range={range}"
@@ -184,13 +202,14 @@ fn an_independent_parser_finds_the_documented_fields() {
         ),
         head("tts", "done", "type", "-", "null"),
     ];
-    if let Some(parsed) = python_lines(DESCRIBE, &ten_events()) {
+    if let Some(parsed) = python_lines(DESCRIBE, &ten_events()?) {
         assert_eq!(parsed, expected);
     }
+    Ok(())
 }
 
 #[test]
-fn escaped_text_survives_an_independent_parser() {
+fn escaped_text_survives_an_independent_parser() -> Result<(), WireError> {
     let texts = [
         "a\"b",
         "a\\b",
@@ -198,19 +217,11 @@ fn escaped_text_survives_an_independent_parser() {
         "\u{2028}\u{2029}",
         "\u{7f}é😀\u{10ffff}",
     ];
-    let mut enc = Encoder::new();
-    let lines: Vec<String> = texts
+    let enc = &mut Encoder::new();
+    let lines = texts
         .iter()
-        .map(|t| {
-            enc.encode(&Event::new(
-                TurnId(7),
-                3,
-                MidOutput::TextDelta { text: (*t).into() },
-            ))
-            .unwrap()
-            .json
-        })
-        .collect();
+        .map(|t| json(enc, MidOutput::TextDelta { text: (*t).into() }))
+        .collect::<Result<Vec<_>, _>>()?;
     assert!(lines.iter().all(|l| !l.contains('\n') && !l.contains('\r')));
     let expected: Vec<String> = texts
         .iter()
@@ -224,21 +235,19 @@ fn escaped_text_survives_an_independent_parser() {
     if let Some(parsed) = python_lines(TEXT_CODE_POINTS, &lines) {
         assert_eq!(parsed, expected);
     }
+    Ok(())
 }
 
 #[test]
-fn non_finite_p_is_null_and_finite_p_is_a_number() {
-    let mut enc = Encoder::new();
+fn non_finite_p_is_null_and_finite_p_is_a_number() -> Result<(), WireError> {
+    let enc = &mut Encoder::new();
     let ps = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, 0.0, 1.0];
-    let lines: Vec<String> = ps
+    let lines = ps
         .iter()
-        .map(|&p| {
-            enc.encode(&Event::new(TurnId(7), 3, SttEvent::EndOfTurnHint { p }))
-                .unwrap()
-                .json
-        })
-        .collect();
+        .map(|&p| json(enc, SttEvent::EndOfTurnHint { p }))
+        .collect::<Result<Vec<_>, _>>()?;
     if let Some(parsed) = python_lines(P_VALUE, &lines) {
         assert_eq!(parsed, ["None", "None", "None", "0.5", "0", "1"]);
     }
+    Ok(())
 }
