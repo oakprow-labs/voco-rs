@@ -81,6 +81,7 @@ struct Run<P> {
     input: Option<Input>,
     cancel: CancelToken,
     speculate: bool,
+    max_event_bytes: usize,
     turn: TurnId,
     seq: u64,
     state: State,
@@ -93,6 +94,7 @@ pub(crate) fn run<P: Protocol>(
     input: Input,
     cancel: CancelToken,
     speculate: bool,
+    max_event_bytes: usize,
     build: impl FnOnce(String) -> Request + Send + 'static,
     protocol: P,
 ) -> EventStream<MidOutput> {
@@ -103,6 +105,7 @@ pub(crate) fn run<P: Protocol>(
         input: Some(input),
         cancel,
         speculate,
+        max_event_bytes,
         turn: TurnId(0),
         seq: 0,
         state: State::Waiting,
@@ -182,7 +185,7 @@ impl<P: Protocol> Run<P> {
                 let status = response.status();
                 let body = response.into_body();
                 if status.is_success() {
-                    self.state = State::Streaming(body, SseParser::default());
+                    self.state = State::Streaming(body, SseParser::new(self.max_event_bytes));
                 } else {
                     self.reject(status.as_u16(), body).await;
                 }

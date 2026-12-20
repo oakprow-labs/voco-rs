@@ -161,11 +161,9 @@ fn one_space_final_transcript_is_sent() {
 }
 
 #[test]
-fn partials_and_other_stt_events_produce_nothing_and_open_no_run() {
+fn other_stt_events_produce_nothing_and_open_no_run() {
     let mut m = mapper();
     let others = [
-        stt_partial(0, 0, "wha"),
-        stt_partial(0, 1, ""),
         Event::new(TurnId(0), 2, SttEvent::SpeechStarted),
         Event::new(TurnId(0), 3, SttEvent::SpeechStopped),
         Event::new(TurnId(0), 4, SttEvent::Revision { replaces_from: 0 }),
@@ -178,14 +176,6 @@ fn partials_and_other_stt_events_produce_nothing_and_open_no_run() {
     for event in &others {
         assert_eq!(values(m.stt(event)), none(), "{event:?}");
     }
-}
-
-#[test]
-fn partial_of_a_new_turn_does_not_cancel_the_open_run() {
-    let mut m = mapper();
-    m.mid(&text(0, 0, "a"));
-    assert_eq!(values(m.stt(&stt_partial(1, 0, "wait"))), none());
-    assert_eq!(values(m.mid(&text(0, 1, "b"))), vec![content(0, "b")]);
 }
 
 #[test]

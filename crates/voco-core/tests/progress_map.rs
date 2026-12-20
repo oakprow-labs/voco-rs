@@ -26,14 +26,16 @@ const HEADER: f64 = 18.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum State {
     Verified,
+    PeerChecked,
     Unchecked,
     Partial,
     Broken,
     Missing,
 }
 
-const STATES: [State; 5] = [
+const STATES: [State; 6] = [
     State::Verified,
+    State::PeerChecked,
     State::Unchecked,
     State::Partial,
     State::Broken,
@@ -48,6 +50,7 @@ impl State {
     fn word(self) -> &'static str {
         match self {
             Self::Verified => "verified",
+            Self::PeerChecked => "peer-checked",
             Self::Unchecked => "unchecked",
             Self::Partial => "partial",
             Self::Broken => "broken",
@@ -58,6 +61,8 @@ impl State {
     fn colour(self, theme: Theme) -> &'static str {
         match (self, theme) {
             (Self::Verified, _) => "#1f8a3b",
+            (Self::PeerChecked, Theme::Dark) => "#4aa862",
+            (Self::PeerChecked, Theme::Light) => "#62bd78",
             (Self::Unchecked, Theme::Dark) => "#7fc98f",
             (Self::Unchecked, Theme::Light) => "#a8dcb3",
             (Self::Partial, _) => "#e3892b",
@@ -70,6 +75,7 @@ impl State {
     fn weight_in_quarters(self) -> u32 {
         match self {
             Self::Verified => 4,
+            Self::PeerChecked => 3,
             Self::Unchecked => 2,
             Self::Partial => 1,
             Self::Broken | Self::Missing => 0,
@@ -523,6 +529,7 @@ fn one(area: &str, state: State) -> Feature {
 fn score_weights_each_state() {
     let only = |state| score(&[one("a", state)]);
     assert_eq!(only(State::Verified), 100);
+    assert_eq!(only(State::PeerChecked), 75);
     assert_eq!(only(State::Unchecked), 50);
     assert_eq!(only(State::Partial), 25);
     assert_eq!(only(State::Broken), 0);
@@ -537,6 +544,24 @@ fn score_weights_each_state() {
         one("a", State::Missing),
     ];
     assert_eq!(score(&three), 8);
+}
+
+#[test]
+fn peer_checked_sits_between_verified_and_unchecked() {
+    assert_eq!(State::parse("peer-checked"), Some(State::PeerChecked));
+    assert_eq!(STATES[1], State::PeerChecked);
+    let weights: Vec<u32> = STATES.iter().map(|s| s.weight_in_quarters()).collect();
+    assert_eq!(weights, [4, 3, 2, 1, 0, 0]);
+    for theme in [Theme::Dark, Theme::Light] {
+        let colours: Vec<&str> = STATES.iter().map(|s| s.colour(theme)).collect();
+        for (i, a) in colours.iter().enumerate() {
+            assert!(!colours[i + 1..].contains(a), "{a} is used twice");
+        }
+    }
+    assert_eq!(
+        score(&[one("a", State::PeerChecked), one("b", State::Verified)]),
+        88
+    );
 }
 
 #[test]

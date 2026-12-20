@@ -382,19 +382,6 @@ Mid with the promotion.
 
 ## Agent integrations
 
-### Cancelled MCP sessions are kept
-
-**Limit.** A cancelled session stays in the server with its events so a
-client can still read them; nothing removes it until the server exits.
-
-**When it matters.** A long-running server that starts and cancels many
-sessions.
-
-**Options.** Drop a cancelled session once its events are read to the end, or
-after a timeout (recommended); a cap on retained sessions, oldest first.
-
-**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
-
 ### TTS errors are not recorded in MCP sessions
 
 **Limit.** An `Err` from the TTS stream ends the turn without an event: the
@@ -407,32 +394,28 @@ M3b wire format has no TTS error variant.
 
 **Source.** M5a part 1.
 
-### AG-UI carries no audio, partial-transcript or heard-text events
+### AG-UI carries no audio or heard-text events
 
-**Limit.** `voco-agui` maps text, tool calls, the run lifecycle and final Stt
-transcripts (`CUSTOM` `voco.transcript`). Audio frames, playback progress,
-partial transcripts and the heard text after an interruption are not mapped;
-an interrupted turn's message keeps the full generated text, not what was
-played.
+**Limit.** `voco-agui` maps text, tool calls, the run lifecycle, Stt
+transcripts, partial and final (`CUSTOM` `voco.transcript`), and playback
+progress (`CUSTOM` `voco.playback`). Audio frames and the heard text after an
+interruption are not mapped; an interrupted turn's message keeps the full
+generated text, not what was played.
 
-**When it matters.** A UI that shows the user's words as they are spoken, a
-speaking indicator, or the reply cut at the point the user interrupted (M7,
-M8).
+**When it matters.** A UI that shows the reply cut at the point the user
+interrupted (M7, M8).
 
-**Options.** A namespaced `CUSTOM` event `voco.playback` beside the standard
-ones, and a `MESSAGES_SNAPSHOT` restating the assistant message as heard
-after a cancel (recommended: both are additive); `voco.transcript` with
-`final: false` for partials, once revisions have a rule a consumer can
-follow; user messages as `TEXT_MESSAGE_START` with `role` `user` from Stt
-finals.
+**Options.** A `MESSAGES_SNAPSHOT` restating the assistant message as heard
+after a cancel (recommended: additive); user messages as
+`TEXT_MESSAGE_START` with `role` `user` from Stt finals.
 
 **Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped"; narrowed by
-the M5a final-transcript follow-up.
+the M5a final-transcript follow-up and the partials and playback follow-up.
 
 ### AG-UI events with an unknown `CUSTOM` name do not deserialise
 
 **Limit.** `AguiEvent` reads only the `CUSTOM` names voco emits
-(`voco.transcript`); any other name fails to deserialise, as an unknown
+(`voco.transcript`, `voco.playback`); any other name fails to deserialise, as an unknown
 outcome does.
 
 **When it matters.** A consumer that reads a stream mixing voco's events with
@@ -489,34 +472,17 @@ to the runtime.
 
 **Source.** M8b part 2 (PR #36).
 
-### The benchmark never reaches `max_speech_duration`
-
-**Limit.** `run_benchmark_with` applies a turn's STT events at the turn's
-start, so a turn is never long enough to hit `max_speech_duration`; that cap
-is only covered by the `Conversation` tests.
-
-**When it matters.** For a benchmark of long turns, where the skip changes
-the latency with speculation on.
-
-**Options.** Replay STT events at their scripted times (recommended, with the
-hardware label below); add a benchmark-only duration field to `BenchTurn`.
-
-**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
-
-### Benchmark speculation counts and multi-final turns
+### Benchmark speculation counts
 
 **Limit.** The fakes take no time, so a speculation's whole output is read
 when it starts: `wasted_tokens` counts every delta of a discarded
-speculation, more than a real stream cut short would. A turn with several
-finals is sent as one request (finals joined with spaces) with speculation
-on, but final by final without it.
+speculation, more than a real stream cut short would.
 
-**When it matters.** When comparing `wasted_tokens`, or the two modes, on
-scripts with several finals per turn.
+**When it matters.** When comparing `wasted_tokens` on a script where a
+speculation is discarded.
 
 **Options.** Pace the fake Mid's output with the clock and cut it at the
-cancel (recommended, with real backends); send finals one by one in both
-modes.
+cancel (recommended, with real backends).
 
 **Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
 
@@ -601,25 +567,6 @@ text or more (escaping can double it), far above per-token deltas.
 
 **Source.** Freeze stress test of 0.1.0 (batch 2); [api-m3b-wire.md](api-m3b-wire.md).
 
-### Out-of-process adapter: a long Mid input line is not split
-
-**Limit.** `AdapterTts` splits a `TtsInput::Text` delta whose line is over
-`MAX_LINE_BYTES` into several `text` lines for a child process. The other
-parent lines have no such split: a `user_text`, `interrupted` or `tool_result`
-line over 1 MiB (a long tool output, for example) is written as one line, and
-a child whose reader uses the same limit rejects it.
-
-**When it matters.** For a Mid backend in a child process and a producer that
-sends a tool result or a user text of a megabyte or more.
-
-**Options.** Report a line over the limit as an error on the parent side, so
-the run fails with a clear message instead of the child's (recommended, as it
-needs no change to the messages); split the text into several messages, which
-changes what a Mid sees as one input and needs a rule for each type; leave it
-(today).
-
-**Source.** PR #100; [api-m9a.md](api-m9a.md).
-
 ### Out-of-process adapter: a closed stdin is noticed only at the next write
 
 **Limit.** A child that closes its stdin but keeps its stdout open is
@@ -635,26 +582,38 @@ pipes); leave it at the next write (recommended).
 
 **Source.** Freeze stress test of 0.1.0 (batch 2).
 
-## Mid crates
+### MCP server: a line that is not valid JSON gets no -32700 reply
 
-### SSE lines and events are capped at a fixed 1 MiB
+**Limit.** JSON-RPC 2.0 asks for a parse error (-32700, null id) for a
+malformed request. The MCP transport library drops a line that is not valid
+JSON without replying, so `voco-mcp` sends nothing and the session goes on.
+`tests/protocol.rs` pins that behaviour.
 
-**Limit.** The SSE parsers of `voco-mid-anthropic` and
-`voco-mid-openai-compat` end the run with `MidOutput::Error` when a line is over
-1 MiB (bytes before its `\n`, counting a `\r`) or an event's joined `data` is
-over 1 MiB. The caps are private constants in each crate's `src/sse.rs`; no
-config setter changes them. Provider events are single text deltas of a few
-hundred bytes, so 1 MiB is the author's own headroom, not a figure from a
-provider's documentation.
+**When it matters.** A client that waits for the error to learn that its line
+was bad; it times out instead.
 
-**When it matters.** When a provider or proxy sends one event over 1 MiB, for
-example a large tool-call argument or a whole response in one event once the
-crates handle those: the run ends with an error though the stream is valid.
+**Options.** Put a line-validating reader and writer shim around the
+transport in `McpServer::serve`, sharing the output stream with the library
+(recommended when a client needs it; more than a small change); leave it
+(the recommended default today).
 
-**Options.** A `max_event_bytes` setter on `AnthropicConfig` and
-`OpenAiCompatConfig`, defaulting to 1 MiB (recommended when the crates take
-tool calls); raise the fixed constant; no cap, which brings back unbounded
-memory on a stream that never ends a line or an event.
+**Source.** [PR #113](https://github.com/oakprow-labs/voco-rs/pull/113); the MCP and JSON-RPC 2.0 public specifications.
 
-**Source.** 0.1.0 freeze stress test (mid shard); `src/sse.rs` in both crates;
-[api-m5.md](api-m5.md), "SSE".
+### WebSocket client: no Close frame is sent, and a peer's Close is not answered
+
+**Limit.** An independent RFC 6455 server (`crates/voco-adapter/tests/fixtures/ws_peer.py`) sees the
+adapter end every connection with a TCP close and no Close frame, including after the server sent
+its own Close frame (RFC 6455 section 5.5.1 says the endpoint receiving a Close frame MUST send one
+in reply, and section 7.1.2 has the initiator send one). The run itself ends correctly and
+the events are right; a strict peer logs an abnormal closure (1006). The handshake, masking, frame
+lengths, fragmentation and ping/pong all match the RFC.
+
+**When it matters.** A backend that treats a missing Close as an error or that waits for the
+reply before it frees its session.
+
+**Options.** Flush the queued Close reply when the reader sees the peer's Close, and send a Close
+frame from `MessageWriter::poll_shutdown` before the sink is dropped (recommended; a small change in
+`crates/voco-adapter/src/websocket.rs`, then add the test that expects a Close frame in
+`ws_stdlib_peer.rs`); leave it.
+
+**Source.** 117.

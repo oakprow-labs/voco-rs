@@ -19,6 +19,11 @@ pub fn mid(server: &FakeServer) -> AnthropicMid {
     AnthropicMid::new(config).expect("build")
 }
 
+pub fn mid_with_cap(server: &FakeServer, cap: usize) -> AnthropicMid {
+    AnthropicMid::new(AnthropicConfig::new(server.url(), "test-model").max_event_bytes(cap))
+        .expect("build")
+}
+
 pub fn user_text(text: &str) -> Event<MidInput> {
     Event::new(
         TurnId(7),

@@ -12,6 +12,9 @@ use voco_core::{
 
 use run::{Client, Item, Protocol, Request};
 
+/// The `max_event_bytes` value used unless [`OpenAiCompatConfig::max_event_bytes`] sets another: 1 MiB.
+pub const DEFAULT_MAX_EVENT_BYTES: usize = 1 << 20;
+
 /// Settings for an [`OpenAiCompatMid`]. Start from [`OpenAiCompatConfig::new`] and chain the setters.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -30,6 +33,8 @@ pub struct OpenAiCompatConfig {
     pub history: Vec<HistoryEntry>,
     /// Tool definitions sent as given, in this order, before everything else in the prompt. Each is a chat completions `tools` entry.
     pub tools: Vec<Value>,
+    /// The longest SSE line and the longest SSE event (its `data` values joined with `\n`) accepted, in bytes. A stream past either ends the run with [`MidOutput::Error`].
+    pub max_event_bytes: usize,
 }
 
 impl OpenAiCompatConfig {
@@ -43,6 +48,7 @@ impl OpenAiCompatConfig {
             can_speculate: false,
             history: Vec::new(),
             tools: Vec::new(),
+            max_event_bytes: DEFAULT_MAX_EVENT_BYTES,
         }
     }
 
@@ -69,6 +75,12 @@ impl OpenAiCompatConfig {
     /// Sets the earlier turns sent before the user text.
     pub fn history(mut self, history: impl IntoIterator<Item = HistoryEntry>) -> Self {
         self.history = history.into_iter().collect();
+        self
+    }
+
+    /// Sets the longest SSE line and event accepted, in bytes ([`DEFAULT_MAX_EVENT_BYTES`] by default). Zero ends every run that sends any `data`.
+    pub fn max_event_bytes(mut self, bytes: usize) -> Self {
+        self.max_event_bytes = bytes;
         self
     }
 
@@ -117,6 +129,7 @@ impl Mid for OpenAiCompatMid {
             input,
             cancel,
             self.config.can_speculate,
+            self.config.max_event_bytes,
             move |text| build_request(&config, text),
             Chunks::default(),
         )
