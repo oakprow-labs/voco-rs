@@ -1,10 +1,6 @@
-/// The longest line accepted, in bytes before its `\n`, counting any `\r`.
-pub(crate) const LINE_LIMIT: usize = 1 << 20;
-/// The longest event accepted: its `data` values joined with `\n`, in bytes.
-pub(crate) const EVENT_LIMIT: usize = 1 << 20;
-
-#[derive(Default)]
 pub(crate) struct SseParser {
+    /// The longest line accepted, in bytes before its `\n`, counting any `\r`, and the longest event: its `data` values joined with `\n`.
+    limit: usize,
     buf: Vec<u8>,
     scanned: usize,
     data: Vec<String>,
@@ -16,8 +12,16 @@ pub(crate) struct SseParser {
 
 impl SseParser {
     pub(crate) fn new(limit: usize) -> Self {
-        let _ = limit;
-        Self::default()
+        Self {
+            limit,
+            buf: Vec::new(),
+            scanned: 0,
+            data: Vec::new(),
+            data_len: 0,
+            failed: false,
+            #[cfg(test)]
+            work: 0,
+        }
     }
 
     /// Returns the events completed by `bytes`, in order. A line or an event
@@ -56,8 +60,8 @@ impl SseParser {
             self.buf.drain(..start);
             self.scanned -= start;
         }
-        if self.buf.len() > LINE_LIMIT {
-            return self.fail(events, line_too_long());
+        if self.buf.len() > self.limit {
+            return self.fail(events, self.line_too_long());
         }
         events
     }
@@ -67,8 +71,8 @@ impl SseParser {
         range: std::ops::Range<usize>,
         events: &mut Vec<Result<String, String>>,
     ) -> Result<(), String> {
-        if range.len() > LINE_LIMIT {
-            return Err(line_too_long());
+        if range.len() > self.limit {
+            return Err(self.line_too_long());
         }
         let line = String::from_utf8_lossy(&self.buf[range]);
         let line = line.strip_suffix('\r').unwrap_or(&line);
@@ -82,12 +86,16 @@ impl SseParser {
             let value = value.strip_prefix(' ').unwrap_or(value);
             let joiner = usize::from(!self.data.is_empty());
             self.data_len += joiner + value.len();
-            if self.data_len > EVENT_LIMIT {
-                return Err(format!("SSE event over {EVENT_LIMIT} bytes"));
+            if self.data_len > self.limit {
+                return Err(format!("SSE event over {} bytes", self.limit));
             }
             self.data.push(value.to_owned());
         }
         Ok(())
+    }
+
+    fn line_too_long(&self) -> String {
+        format!("SSE line over {} bytes", self.limit)
     }
 
     fn fail(
@@ -103,13 +111,19 @@ impl SseParser {
     }
 }
 
-fn line_too_long() -> String {
-    format!("SSE line over {LINE_LIMIT} bytes")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DEFAULT_MAX_EVENT_BYTES;
+
+    const LINE_LIMIT: usize = DEFAULT_MAX_EVENT_BYTES;
+    const EVENT_LIMIT: usize = DEFAULT_MAX_EVENT_BYTES;
+
+    impl Default for SseParser {
+        fn default() -> Self {
+            Self::new(DEFAULT_MAX_EVENT_BYTES)
+        }
+    }
 
     const CHUNK: usize = 4096;
 

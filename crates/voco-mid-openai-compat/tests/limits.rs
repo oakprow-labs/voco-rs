@@ -128,9 +128,10 @@ async fn a_configured_cap_passes_a_line_at_it_and_ends_the_run_one_over() {
     ));
 }
 
-fn two_line_event(total: usize) -> String {
-    let first = "a".repeat(total / 2);
-    let second = "a".repeat(total - total / 2 - 1);
+fn two_line_event(joined_len: usize) -> String {
+    let line = delta_line(&text_for_line(joined_len + 5));
+    let json = &line["data: ".len()..];
+    let (first, second) = json.split_at(json.find(',').unwrap_or(0) + 1);
     format!("data: {first}\ndata: {second}\n\n")
 }
 
@@ -139,9 +140,11 @@ async fn a_configured_cap_passes_an_event_at_it_and_ends_the_run_one_over() {
     let server = serve(vec![Step::send(&two_line_event(SMALL)), done()]).await;
     let out = collect(&mid_with_cap(&server, SMALL), "hi").await;
     assert_eq!(error_count(&out), 0, "{out:?}");
+    assert_eq!(texts(&out).len(), 1);
     let server = serve(vec![Step::send(&two_line_event(SMALL + 1)), done()]).await;
     let out = collect(&mid_with_cap(&server, SMALL), "hi").await;
     assert_eq!(error_count(&out), 1);
+    assert!(texts(&out).is_empty());
     let message = error_message(&out).unwrap_or_default();
     assert!(message.contains("SSE event over 2000 bytes"), "{message}");
 }

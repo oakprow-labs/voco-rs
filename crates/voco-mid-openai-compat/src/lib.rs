@@ -129,6 +129,7 @@ impl Mid for OpenAiCompatMid {
             input,
             cancel,
             self.config.can_speculate,
+            self.config.max_event_bytes,
             move |text| build_request(&config, text),
             Chunks::default(),
         )
