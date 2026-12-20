@@ -40,7 +40,7 @@ treemap each area has the same space and its features share it equally. An
 area is Works from 85%, Mostly works from 60%, Missing at 0 and Partial
 otherwise.
 
-Overall score: 57%.
+Overall score: 58%.
 
 ## Features
 
@@ -71,7 +71,7 @@ Overall score: 57%.
 | Middles | OpenAI-compatible streaming middle, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never a real provider | M5 | verified | `crates/voco-mid-openai-compat/tests/stdlib_peer.rs:98` |
 | Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8`, `crates/voco-mid-openai-compat/tests/cancel_buffered.rs:8` |
 | Bindings | Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser | M3b | verified | `crates/voco-wire/tests/variants.rs:166` |
-| Bindings | C ABI over a scripted conversation (provisional), checked against the same golden log | M3b | unchecked | `crates/voco-capi/tests/abi.rs:53` |
+| Bindings | C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file | M3b | verified | `crates/voco-capi/tests/ctypes_peer.rs:132` |
 | Bindings | Python package | M3b | missing | none: not started |
 | Bindings | Node package | M3b | missing | none: not started |
 | Bindings | WASM build | M3b | missing | none: not started |
@@ -106,7 +106,7 @@ Overall score: 57%.
 | Adapter and transport | A killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:366` |
 | Adapter and transport | Out-of-process Mid (`AdapterMid`): the Python sample Mid runs as a subprocess; cancel stops it within 100 ms; a killed child does not hang the turn | M9a | verified | `crates/voco-adapter/tests/process.rs:1010` |
 | Adapter and transport | A long text delta reaches a child that enforces the line limit as several lines, none cut mid-character | M9a | verified | `crates/voco-adapter/tests/split.rs:245` |
-| Adapter and transport | WebSocket adapter transport (`ws://` only) for STT, TTS and Mid, against a scripted in-process peer | M9a | unchecked | `crates/voco-adapter/tests/websocket.rs:202` |
+| Adapter and transport | WebSocket adapter transport (`ws://` only) for STT, TTS and Mid, against a scripted in-process peer and an independent RFC 6455 server in the Python standard library (handshake, masking, fragmentation, ping/pong, length-form boundaries match; the client sends no Close frame, see [enhancements.md](enhancements.md#websocket-client-no-close-frame-is-sent-and-a-peers-close-is-not-answered)) | M9a | unchecked | `crates/voco-adapter/tests/websocket.rs:202`, `crates/voco-adapter/tests/ws_stdlib_peer.rs:209` |
 | Adapter and transport | WebSocket host (`WebSocketHost`) serving an STT, TTS or Mid backend, driven by the adapters and a raw client on loopback | M9a | unchecked | `crates/voco-adapter/tests/host.rs:306` |
 | Adapter and transport | WebSocket client transport | M10 | missing | none: not started |
 | Adapter and transport | Realtime-style speech-to-speech compatibility crate, and Opus | M10 | missing | none: not started |
