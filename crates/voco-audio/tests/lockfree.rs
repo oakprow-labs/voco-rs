@@ -89,6 +89,43 @@ fn flushing_during_playback_loses_frames_only_through_the_flush_count() -> Resul
 }
 
 #[test]
+fn a_flush_racing_a_render_as_large_as_the_buffer_keeps_played_and_dropped_exact()
+-> Result<(), AudioError> {
+    const TOTAL: u64 = 100_000;
+    const CAPACITY: usize = 64;
+    let buffer = PlaybackBuffer::new(CAPACITY)?;
+    let accepted = AtomicU64::new(0);
+    let pushing_done = AtomicBool::new(false);
+    let flushed = AtomicU64::new(0);
+    thread::scope(|s| {
+        s.spawn(|| {
+            push_all(&buffer, TOTAL, &accepted);
+            pushing_done.store(true, Ordering::SeqCst);
+        });
+        s.spawn(|| {
+            while !pushing_done.load(Ordering::SeqCst) {
+                flushed.fetch_add(buffer.flush() as u64, Ordering::SeqCst);
+            }
+        });
+        let started = Instant::now();
+        let mut out = [0.0f32; CAPACITY];
+        while started.elapsed() < DEADLINE {
+            let done = pushing_done.load(Ordering::SeqCst);
+            if buffer.render(&mut out) == 0 && done {
+                break;
+            }
+        }
+    });
+    flushed.fetch_add(buffer.flush() as u64, Ordering::SeqCst);
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        buffer.played_frames() + flushed.load(Ordering::SeqCst)
+    );
+    assert!(buffer.is_empty());
+    Ok(())
+}
+
+#[test]
 fn render_keeps_going_while_the_control_side_hammers_the_buffer() -> Result<(), AudioError> {
     const RENDERS: usize = 50_000;
     let buffer = PlaybackBuffer::new(128)?;

@@ -197,6 +197,43 @@ fn flushing_twice_drops_nothing_the_second_time() -> Result<(), AudioError> {
 }
 
 #[test]
+fn flushing_a_full_buffer_drops_exactly_its_capacity_and_leaves_room_for_all_of_it()
+-> Result<(), AudioError> {
+    let b = PlaybackBuffer::new(8)?;
+    assert_eq!(b.push(&ramp(9)), 8);
+    assert_eq!(b.free(), 0);
+    assert_eq!(b.flush(), 8);
+    assert_eq!(b.free(), 8);
+    assert_eq!(b.played_frames(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_flush_after_the_last_frame_was_rendered_drops_nothing() -> Result<(), AudioError> {
+    let b = PlaybackBuffer::new(8)?;
+    b.push(&ramp(8));
+    let mut out = [0.0; 8];
+    assert_eq!(b.render(&mut out), 8);
+    assert_eq!(b.flush(), 0);
+    assert_eq!(b.played_frames(), 8);
+    assert_eq!(b.underruns(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_flush_one_frame_before_the_end_drops_that_frame_and_plays_the_rest_as_counted()
+-> Result<(), AudioError> {
+    let b = PlaybackBuffer::new(8)?;
+    b.push(&ramp(8));
+    let mut out = [0.0; 7];
+    assert_eq!(b.render(&mut out), 7);
+    assert_eq!(b.flush(), 1);
+    assert_eq!(b.played_frames(), 7);
+    assert_eq!(b.played_frames() + 1, 8);
+    Ok(())
+}
+
+#[test]
 fn flush_leaves_the_paused_state_alone() -> Result<(), AudioError> {
     let b = PlaybackBuffer::new(16)?;
     b.push(&ramp(10));
