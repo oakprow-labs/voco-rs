@@ -5,7 +5,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use futures::{FutureExt, Sink, Stream, StreamExt, ready};
+use futures::{FutureExt, Sink, SinkExt, Stream, StreamExt, ready};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::timeout;
 use tokio_tungstenite::connect_async_with_config;
@@ -31,7 +31,11 @@ pub(crate) fn config() -> WebSocketConfig {
 /// message, without its newline, and the samples of an `audio` message are
 /// one binary message right after it (none for a frame of zero samples). A
 /// cancel closes the connection after the `cancel` message, as it closes the
-/// pipes of a child. Only `ws://` addresses work; there is no TLS.
+/// pipes of a child. A connection that ends, for this or any other reason, is
+/// closed with a WebSocket Close frame, and a Close from the backend is
+/// answered with one. Both are best effort: nothing is sent once the peer has
+/// stalled for 250 ms, the transport has failed or the runtime is gone. Only
+/// `ws://` addresses work; there is no TLS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WebSocketLaunch {
@@ -79,7 +83,8 @@ impl Launch for WebSocketLaunch {
     }
 }
 
-/// How long a dropped reader keeps reading for the peer's Close frame.
+/// How long a dropped reader keeps reading for the peer's Close frame, and a
+/// dropped writer keeps trying to send its own.
 const DRAIN_BOUND: Duration = Duration::from_millis(250);
 
 pub(crate) struct MessageReader<S: DrainStream> {
@@ -180,18 +185,46 @@ impl<S: DrainStream> AsyncRead for MessageReader<S> {
     }
 }
 
-pub(crate) struct MessageWriter<S> {
-    sink: S,
+pub(crate) struct MessageWriter<S: CloseSink> {
+    sink: Option<S>,
     buffer: Vec<u8>,
     queued: VecDeque<Message>,
+    closed: bool,
 }
 
-impl<S> MessageWriter<S> {
+pub(crate) trait CloseSink: Sink<Message, Error = WsError> + Send + Unpin + 'static {}
+
+impl<S: Sink<Message, Error = WsError> + Send + Unpin + 'static> CloseSink for S {}
+
+/// A writer that is dropped before [`AsyncWrite::poll_shutdown`] has finished,
+/// as when its task is aborted, closes the socket in the background: it sends
+/// Close, or the reply to the peer's Close, and gives up after
+/// [`DRAIN_BOUND`].
+impl<S: CloseSink> Drop for MessageWriter<S> {
+    fn drop(&mut self) {
+        let (Some(mut sink), false) = (self.sink.take(), self.closed) else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn(async move {
+            let _ = timeout(DRAIN_BOUND, sink.close()).await;
+        });
+    }
+}
+
+fn gone() -> io::Error {
+    io::ErrorKind::NotConnected.into()
+}
+
+impl<S: CloseSink> MessageWriter<S> {
     pub(crate) fn new(sink: S) -> Self {
         Self {
-            sink,
+            sink: Some(sink),
             buffer: Vec::new(),
             queued: VecDeque::new(),
+            closed: false,
         }
     }
 
@@ -214,23 +247,20 @@ impl<S> MessageWriter<S> {
     }
 }
 
-impl<S: Sink<Message, Error = WsError> + Unpin> MessageWriter<S> {
+impl<S: CloseSink> MessageWriter<S> {
     fn poll_send(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let sink = self.sink.as_mut().ok_or_else(gone)?;
         while !self.queued.is_empty() {
-            ready!(Pin::new(&mut self.sink).poll_ready(cx)).map_err(io::Error::other)?;
+            ready!(sink.poll_ready_unpin(cx)).map_err(io::Error::other)?;
             if let Some(message) = self.queued.pop_front() {
-                Pin::new(&mut self.sink)
-                    .start_send(message)
-                    .map_err(io::Error::other)?;
+                sink.start_send_unpin(message).map_err(io::Error::other)?;
             }
         }
-        Pin::new(&mut self.sink)
-            .poll_flush(cx)
-            .map_err(io::Error::other)
+        sink.poll_flush_unpin(cx).map_err(io::Error::other)
     }
 }
 
-impl<S: Sink<Message, Error = WsError> + Unpin> AsyncWrite for MessageWriter<S> {
+impl<S: CloseSink> AsyncWrite for MessageWriter<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,
@@ -248,7 +278,67 @@ impl<S: Sink<Message, Error = WsError> + Unpin> AsyncWrite for MessageWriter<S> 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.buffer.clear();
         self.queued.clear();
-        ready!(Pin::new(&mut self.sink).poll_close(cx)).map_err(io::Error::other)?;
+        let sink = self.sink.as_mut().ok_or_else(gone)?;
+        ready!(sink.poll_close_unpin(cx)).map_err(io::Error::other)?;
+        self.closed = true;
         Poll::Ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    struct StalledSink(Arc<AtomicBool>);
+
+    impl Drop for StalledSink {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Sink<Message> for StalledSink {
+        type Error = WsError;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), WsError> {
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Pending
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Pending
+        }
+    }
+
+    async fn settle() {
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_writer_gives_a_stalled_peer_exactly_the_bound_to_take_the_close() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        drop(MessageWriter::new(StalledSink(dropped.clone())));
+        settle().await;
+        tokio::time::advance(DRAIN_BOUND - Duration::from_millis(1)).await;
+        settle().await;
+        assert!(!dropped.load(Ordering::SeqCst), "given up too early");
+        tokio::time::advance(Duration::from_millis(2)).await;
+        settle().await;
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "still waiting past the bound"
+        );
     }
 }

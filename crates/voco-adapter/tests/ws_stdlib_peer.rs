@@ -486,6 +486,80 @@ async fn a_handshake_answered_with_a_non_101_status_or_a_wrong_accept_is_refused
 }
 
 #[tokio::test]
+async fn a_close_from_the_peer_is_answered_with_one_close_of_the_same_code() {
+    let Some(peer) = PeerProc::start("stt", "plain", 2) else {
+        return;
+    };
+    guarded(async {
+        let events = stt_run(&peer, vec![samples(4, 0.5)]).await;
+        assert_eq!(events, vec![Ok(partial(0, "w1")), Ok(final_cafe())]);
+        let sessions = peer.sessions().await;
+        sessions[1].assert_clean();
+        assert_eq!(sessions[1].frames_with_op(8).len(), 1, "{}", sessions[1].0);
+        assert_eq!(sessions[1].0["close_code"], 1000);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_probe_the_client_ends_is_closed_with_a_close_frame() {
+    let Some(peer) = PeerProc::start("stt", "plain", 1) else {
+        return;
+    };
+    guarded(async {
+        let _stt = AdapterStt::start(peer.launch(), options()).await.unwrap();
+        let sessions = peer.sessions().await;
+        sessions[0].assert_clean();
+        assert_eq!(sessions[0].frames_with_op(8).len(), 1, "{}", sessions[0].0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_run_dropped_by_the_client_is_closed_with_a_close_frame() {
+    let Some(peer) = PeerProc::start("stt", "plain", 2) else {
+        return;
+    };
+    guarded(async {
+        let stt = AdapterStt::start(peer.launch(), options()).await.unwrap();
+        let input = stream::iter(vec![samples(4, 0.5)])
+            .chain(stream::pending())
+            .boxed();
+        let mut events = stt.run(input, CancelToken::new());
+        assert_eq!(events.next().await, Some(Ok(partial(0, "w1"))));
+        drop(events);
+        let sessions = peer.sessions().await;
+        sessions[1].assert_clean();
+        assert_eq!(sessions[1].frames_with_op(8).len(), 1, "{}", sessions[1].0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_run_sends_the_cancel_message_and_then_a_close_frame() {
+    let Some(peer) = PeerProc::start("stt", "plain", 2) else {
+        return;
+    };
+    guarded(async {
+        let stt = AdapterStt::start(peer.launch(), options()).await.unwrap();
+        let input = stream::iter(vec![samples(4, 0.5)])
+            .chain(stream::pending())
+            .boxed();
+        let cancel = CancelToken::new();
+        let mut events = stt.run(input, cancel.clone());
+        assert_eq!(events.next().await, Some(Ok(partial(0, "w1"))));
+        cancel.cancel();
+        assert_eq!(events.next().await, None);
+        let sessions = peer.sessions().await;
+        sessions[1].assert_clean();
+        assert_eq!(sessions[1].frames_with_op(8).len(), 1, "{}", sessions[1].0);
+        let last = sessions[1].messages().pop().unwrap();
+        assert_eq!(last["text"]["type"], "cancel", "{last}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_wss_url_is_refused_because_only_ws_is_served() {
     guarded(async {
         let launch = WebSocketLaunch::new("wss://127.0.0.1:9");
