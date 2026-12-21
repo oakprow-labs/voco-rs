@@ -5,7 +5,7 @@
 **A full-duplex voice pipeline for AI, written in Rust: connect the speech-to-text, LLM and text-to-speech models of your choice.**
 
 [![CI](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml)
-[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
+[![Licence: Apache-2.0 with Anti-Hypocrite Exclusion](https://img.shields.io/badge/licence-Apache--2.0%20with%20Anti--Hypocrite%20Exclusion-blue.svg)](LICENSE)
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
@@ -178,7 +178,7 @@ cargo deny check licenses bans sources
 ## Contributing and licence
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
-[SECURITY.md](SECURITY.md). voco-rs is licensed under [Apache-2.0](LICENSE).
+[SECURITY.md](SECURITY.md). voco-rs is licensed under the [Apache License 2.0 with Anti-Hypocrite Exclusion](LICENSE): plain Apache-2.0 for everyone except the Excluded Providers the LICENSE names.
 
 [docs/STATUS.md](docs/STATUS.md) is the source of truth for progress, and the
 API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
