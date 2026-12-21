@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Acoustic echo cancellation stage of the voco-rs full-duplex voice pipeline for AI agents"
+keywords = ["voice", "aec", "audio", "dsp", "ai"]
+categories = ["multimedia::audio"]
 
 [features]
 sonora = ["dep:sonora"]

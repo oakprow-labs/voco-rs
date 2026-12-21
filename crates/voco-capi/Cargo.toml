@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "C ABI over the voco-rs voice pipeline, for embedding it from other languages"
+keywords = ["voice", "ffi", "c-api", "audio", "ai"]
+categories = ["multimedia::audio", "external-ffi-bindings"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

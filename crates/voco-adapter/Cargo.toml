@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Out-of-process adapter for voco-rs backends"
+keywords = ["voice", "audio", "ai", "adapter", "agents"]
+categories = ["multimedia::audio"]
 
 [lints]
 workspace = true
