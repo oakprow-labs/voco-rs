@@ -2,7 +2,9 @@ use std::collections::{HashSet, VecDeque};
 
 use voco_core::{Event, MidOutput, PlayedUpTo, SttEvent, ToolCall, TtsOutput, TurnId, Usage};
 
-use crate::{AguiEvent, CustomEvent, Playback, RunOutcome, TextRole, TokenUsage, Transcript};
+use crate::{
+    AguiEvent, CustomEvent, Heard, Playback, RunOutcome, TextRole, TokenUsage, Transcript,
+};
 
 const MID_ERROR_CODE: &str = "mid_error";
 
@@ -118,6 +120,16 @@ impl AguiMapper {
     /// Maps a report of how far playback of `turn` has reached, in text-to-speech frames, to a playback custom event. Every report is sent, including zero; it follows the same lifecycle rules as a transcript.
     pub fn playback(&mut self, turn: TurnId, played: PlayedUpTo) -> Vec<AguiEvent> {
         self.custom(turn, CustomEvent::Playback(Playback::new(turn.0, played.0)))
+    }
+
+    /// Maps the text the user heard of an interrupted reply, such as the `heard_text` of [`MidInput::Interrupted`](voco_core::MidInput::Interrupted), to a heard custom event. Call it before [`AguiMapper::cancel_turn`] and before any event of a later turn, either of which closes the run. Empty text is sent: the user heard nothing. Returns nothing unless `turn` is the open run; it never starts or ends a run.
+    pub fn heard(&mut self, turn: TurnId, text: &str) -> Vec<AguiEvent> {
+        if self.run.as_ref().is_none_or(|run| run.turn != turn) {
+            return Vec::new();
+        }
+        vec![AguiEvent::Custom(CustomEvent::Heard(Heard::new(
+            turn.0, text,
+        )))]
     }
 
     /// Ends the run of `turn` as successful and returns the closing events. Returns nothing if `turn` is not the open run.
