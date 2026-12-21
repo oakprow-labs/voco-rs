@@ -24,9 +24,16 @@ const CANCEL_POLL: Duration = Duration::from_millis(5);
 
 /// Messages read from the child and not yet taken by the stream. The channel
 /// holds one more per sender and the reader one more in hand, so at most
-/// six frames wait: 60 ms of the sample TTS's 10 ms frames, and six times the
-/// largest frame the reader accepts (2^24 samples) at worst.
+/// six frames wait: 60 ms of the sample TTS's 10 ms frames.
+/// [`READ_AHEAD_BYTES`] bounds their size.
 const READ_AHEAD: usize = 4;
+
+/// Decoded bytes read from the child and not yet taken by the stream at which
+/// the reader stops. It reads on while they are under the cap, so the message
+/// that reaches or passes it, however large, is the last one read. Six 100 ms
+/// frames at 48 kHz are about 113 KiB, so only a child that sends far larger
+/// messages meets it.
+const READ_AHEAD_BYTES: usize = 1024 * 1024;
 
 /// Bytes of input lines a TTS run reads ahead while a write to the child is
 /// in flight. One default Linux pipe's worth (pipe(7)), so a stalled child
@@ -388,11 +395,34 @@ async fn write_loop(
     cut_off
 }
 
-/// Stops reading while the channel is full, so a child that writes faster
-/// than the stream is polled fills its pipe and blocks.
-async fn read_loop<T: Decode>(mut reader: Reader, mut messages: Sender<Message<T>>) {
+/// Stops reading while the channel is full or [`READ_AHEAD_BYTES`] are held,
+/// so a child that writes faster than the stream is polled fills its pipe and
+/// blocks. `taken` gives the size of each event the stream has taken, and ends
+/// when the run does.
+async fn read_loop<T: Decode>(
+    mut reader: Reader,
+    mut messages: Sender<Message<T>>,
+    mut taken: UnboundedReceiver<usize>,
+) {
+    let mut held = 0;
     loop {
+        loop {
+            let bytes = if held >= READ_AHEAD_BYTES {
+                taken.next().await
+            } else if let Some(bytes) = taken.next().now_or_never() {
+                bytes
+            } else {
+                break;
+            };
+            match bytes {
+                Some(bytes) => held -= bytes,
+                None => return,
+            }
+        }
         let message = reader.next::<T>().await;
+        if let Ok(Some(Incoming::Event(event))) = &message {
+            held += event.kind.bytes();
+        }
         let last = !matches!(message, Ok(Some(_)));
         if messages.send(message).await.is_err() || last {
             return;
@@ -402,6 +432,7 @@ async fn read_loop<T: Decode>(mut reader: Reader, mut messages: Sender<Message<T
 
 struct Running<T> {
     messages: Receiver<Message<T>>,
+    taken: UnboundedSender<usize>,
     notes: UnboundedReceiver<Note>,
     cancel: CancelToken,
     options: AdapterOptions,
@@ -488,6 +519,7 @@ async fn start<T: Decode>(
     };
     let (note_sender, notes) = unbounded();
     let (message_sender, messages) = channel(READ_AHEAD);
+    let (taken, taken_receiver) = unbounded();
     let writer = tokio::spawn(write_loop(
         connection.writer,
         input,
@@ -496,9 +528,10 @@ async fn start<T: Decode>(
         cancel.clone(),
         note_sender,
     ));
-    let reader = tokio::spawn(read_loop(connection.reader, message_sender));
+    let reader = tokio::spawn(read_loop(connection.reader, message_sender, taken_receiver));
     Ok(Some(Running {
         messages,
+        taken,
         notes,
         cancel,
         options,
@@ -569,6 +602,7 @@ impl<T: Decode> Running<T> {
             let late = deadline.is_some_and(|deadline| deadline_reached(Instant::now(), deadline));
             match message {
                 Some(Ok(Some(Incoming::Event(event)))) => {
+                    let _ = self.taken.unbounded_send(event.kind.bytes());
                     if late {
                         return self.fail(self.timed_out()).await;
                     }
