@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "An MCP server that exposes voco-rs voice sessions to AI agents as tools"
+keywords = ["mcp", "voice", "agents", "ai", "audio"]
+categories = ["command-line-utilities", "multimedia::audio"]
 
 [lints]
 workspace = true

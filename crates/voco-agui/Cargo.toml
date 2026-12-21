@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "AG-UI events mapped from the voco-rs voice pipeline event bus"
+keywords = ["voice", "ai", "agents", "ag-ui", "events"]
+categories = ["multimedia::audio"]
 
 [lints]
 workspace = true

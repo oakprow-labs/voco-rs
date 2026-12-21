@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Versioned JSON wire format for voco-rs events"
+keywords = ["voice", "ai", "json", "protocol", "events"]
+categories = ["multimedia::audio"]
 
 [lints]
 workspace = true
