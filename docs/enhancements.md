@@ -394,28 +394,45 @@ M3b wire format has no TTS error variant.
 
 **Source.** M5a part 1.
 
-### AG-UI carries no audio or heard-text events
+### AG-UI carries no audio or user-message events
 
 **Limit.** `voco-agui` maps text, tool calls, the run lifecycle, Stt
-transcripts, partial and final (`CUSTOM` `voco.transcript`), and playback
-progress (`CUSTOM` `voco.playback`). Audio frames and the heard text after an
-interruption are not mapped; an interrupted turn's message keeps the full
-generated text, not what was played.
+transcripts, partial and final (`CUSTOM` `voco.transcript`), playback progress
+(`CUSTOM` `voco.playback`) and the heard text of an interrupted reply (`CUSTOM`
+`voco.heard`). Audio frames and user messages are not mapped, and the AG-UI
+message itself keeps the full generated text: a client has to apply
+`voco.heard` to show what was played.
 
-**When it matters.** A UI that shows the reply cut at the point the user
-interrupted (M7, M8).
+**When it matters.** A UI that plays audio from the AG-UI stream, or a client
+that keeps its history from AG-UI messages only (M7, M8).
 
-**Options.** A `MESSAGES_SNAPSHOT` restating the assistant message as heard
-after a cancel (recommended: additive); user messages as
-`TEXT_MESSAGE_START` with `role` `user` from Stt finals.
+**Options.** User messages as `TEXT_MESSAGE_START` with `role` `user` from Stt
+finals (recommended: additive); audio as `CUSTOM` events. A
+`MESSAGES_SNAPSHOT` holding only the assistant message is not an option: it is
+the complete history, so a client removes the messages missing from it.
 
 **Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped"; narrowed by
-the M5a final-transcript follow-up and the partials and playback follow-up.
+the M5a final-transcript, partials and playback, and heard-text follow-ups.
+
+### AG-UI drops heard text once the run has closed
+
+**Limit.** A run closes when Mid `done` and Tts `done` have both been seen,
+which can be before playback ends. `AguiMapper::heard` (like `playback`) emits
+nothing after that.
+
+**When it matters.** A barge-in during playback, by a caller that passes Tts
+`done` to the mapper as soon as synthesis ends (M7, M8).
+
+**Options.** The caller passes Tts `done` when playback ends (works today,
+recommended); the mapper takes an explicit end-of-playback call and holds the
+run open until then.
+
+**Source.** The heard-text follow-up, [api-m5a.md](api-m5a.md).
 
 ### AG-UI events with an unknown `CUSTOM` name do not deserialise
 
 **Limit.** `AguiEvent` reads only the `CUSTOM` names voco emits
-(`voco.transcript`, `voco.playback`); any other name fails to deserialise, as an unknown
+(`voco.transcript`, `voco.playback`, `voco.heard`); any other name fails to deserialise, as an unknown
 outcome does.
 
 **When it matters.** A consumer that reads a stream mixing voco's events with
