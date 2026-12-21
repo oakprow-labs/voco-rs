@@ -41,6 +41,7 @@ class Conn:
     def __init__(self, sock):
         self.sock = sock
         self.buf = b""
+        self.close_sent = False
         self.report = {
             "violations": [],
             "key": None,
@@ -158,6 +159,11 @@ class Conn:
             elif op == 8:
                 code = struct.unpack(">H", payload[:2])[0] if len(payload) >= 2 else None
                 self.report["close_code"] = code
+                if not self.close_sent:
+                    try:
+                        self.send(8, payload)
+                    except OSError:
+                        pass
                 return None
             elif op in (1, 2):
                 if kind is not None:
@@ -193,6 +199,7 @@ class Conn:
         else:
             head += bytes([127]) + struct.pack(">Q", n)
         self.sock.sendall(head + payload)
+        self.close_sent = self.close_sent or op == 8
 
     def text(self, obj):
         self.send(1, (obj if isinstance(obj, str) else json.dumps(obj)).encode())

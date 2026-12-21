@@ -252,3 +252,61 @@ impl<S: Sink<Message, Error = WsError> + Unpin> AsyncWrite for MessageWriter<S> 
         Poll::Ready(Ok(()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    struct StalledSink(Arc<AtomicBool>);
+
+    impl Drop for StalledSink {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Sink<Message> for StalledSink {
+        type Error = WsError;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), WsError> {
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Pending
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), WsError>> {
+            Poll::Pending
+        }
+    }
+
+    async fn settle() {
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_writer_gives_a_stalled_peer_exactly_the_bound_to_take_the_close() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        drop(MessageWriter::new(StalledSink(dropped.clone())));
+        settle().await;
+        tokio::time::advance(DRAIN_BOUND - Duration::from_millis(1)).await;
+        settle().await;
+        assert!(!dropped.load(Ordering::SeqCst), "given up too early");
+        tokio::time::advance(Duration::from_millis(2)).await;
+        settle().await;
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "still waiting past the bound"
+        );
+    }
+}
