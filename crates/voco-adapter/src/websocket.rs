@@ -33,7 +33,9 @@ pub(crate) fn config() -> WebSocketConfig {
 /// cancel closes the connection after the `cancel` message, as it closes the
 /// pipes of a child. A connection that ends, for this or any other reason, is
 /// closed with a WebSocket Close frame, and a Close from the backend is
-/// answered with one. Only `ws://` addresses work; there is no TLS.
+/// answered with one. Both are best effort: nothing is sent once the peer has
+/// stalled for 250 ms, the transport has failed or the runtime is gone. Only
+/// `ws://` addresses work; there is no TLS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WebSocketLaunch {
