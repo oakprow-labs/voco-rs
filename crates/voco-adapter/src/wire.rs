@@ -193,6 +193,8 @@ pub(crate) trait Decode: Sized + Send + 'static {
     const ROLE: Role;
     fn decode(kind: &Map<String, Value>, audio: Option<AudioFrame>) -> Result<Self, String>;
     fn is_done(&self) -> bool;
+    /// The size of the decoded text and samples.
+    fn bytes(&self) -> usize;
 }
 
 pub(crate) struct Reader {
@@ -382,6 +384,10 @@ fn no_audio(audio: Option<AudioFrame>, kind: &str) -> Result<(), String> {
     }
 }
 
+fn audio_bytes(frame: &AudioFrame) -> usize {
+    std::mem::size_of_val(frame.samples.as_slice())
+}
+
 impl Decode for SttEvent {
     const ROLE: Role = Role::Stt;
 
@@ -420,6 +426,13 @@ impl Decode for SttEvent {
     fn is_done(&self) -> bool {
         false
     }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Partial { text, .. } | Self::Final { text, .. } => text.len(),
+            _ => 0,
+        }
+    }
 }
 
 impl Decode for TtsOutput {
@@ -456,6 +469,13 @@ impl Decode for TtsOutput {
     fn is_done(&self) -> bool {
         matches!(self, Self::Done)
     }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Audio { frame, .. } => audio_bytes(frame),
+            _ => 0,
+        }
+    }
 }
 
 impl Decode for MidOutput {
@@ -490,5 +510,15 @@ impl Decode for MidOutput {
 
     fn is_done(&self) -> bool {
         false
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::TextDelta { text } => text.len(),
+            Self::AudioFrame { frame } => audio_bytes(frame),
+            Self::ToolCall(call) => call.id.len() + call.name.len() + call.arguments.len(),
+            Self::Error { message } => message.len(),
+            _ => 0,
+        }
     }
 }
