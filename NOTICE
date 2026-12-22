@@ -7,9 +7,9 @@ Oakprow and Tiphys Labs are trademarks of Gourav Pullela.
 voco-rs is source available under the PolyForm Shield License 1.0.0:
 LICENSE, https://polyformproject.org/licenses/shield/1.0.0
 
-Earlier commits and releases keep the licence they were published under: the
-Apache License 2.0, and later the Apache License 2.0 with Anti-Hypocrite
-Exclusion. The last text of the latter:
+Earlier commits and releases that carried a licence keep it: first the Apache
+License 2.0, and later the Apache License 2.0 with Anti-Hypocrite Exclusion.
+The first few commits had no licence file. The last text of the latter:
 https://github.com/oakprow-labs/voco-rs/blob/06247952241cf9b0a734197a837607c4a9bc2ab4/LICENSE
 
 Third-party material
