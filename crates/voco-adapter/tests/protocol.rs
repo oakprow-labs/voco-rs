@@ -1039,3 +1039,46 @@ async fn read_ahead_fills_the_queue_again_when_a_later_write_blocks() {
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_tts_consumer_that_pauses_with_a_flush_open_loses_nothing() {
+    guarded(async {
+        let peer = Peer::new(|_, mut io: PeerIo| async move {
+            if io.hello("tts", tts_caps()).await.is_none()
+                || io.reader.until("flush").await.is_none()
+            {
+                return;
+            }
+            for seq in 0..8 {
+                io.writer
+                    .send(
+                        json!({"v": 1, "stage": "tts", "turn_id": 7, "seq": seq, "kind": {
+                            "type": "audio",
+                            "audio": {"id": seq, "sample_rate": 16000, "samples": 1},
+                            "covers_text_range": [0, 1]
+                        }}),
+                    )
+                    .await;
+                io.writer.samples(&[0.5]).await;
+            }
+            io.writer
+                .send(json!({"v": 1, "stage": "tts", "turn_id": 7, "seq": 8,
+                    "kind": {"type": "done"}}))
+                .await;
+            io.reader.until("end").await;
+        });
+        let tts = AdapterTts::start(peer, options()).await.unwrap();
+        let input = tts_input(vec![TtsInput::Flush])
+            .chain(stream::pending())
+            .boxed();
+        let mut events = tts.run(input, CancelToken::new());
+        for expected in 0..=8 {
+            let event = events.next().await.unwrap();
+            assert_eq!(event.map(|event| event.seq), Ok(expected));
+            if expected == 0 {
+                tokio::time::sleep(TIMEOUT * 4).await;
+            }
+        }
+    })
+    .await;
+}

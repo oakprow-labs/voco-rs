@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -77,7 +78,11 @@ impl Launch for WebSocketLaunch {
                 .map_err(|_| failed(&format_args!("timed out after {wait:?}")))?
                 .map_err(|e| failed(&e))?;
             let (sink, stream) = socket.split();
-            Ok(Channel::new(MessageReader::new(stream), MessageWriter::new(sink)).unlimited())
+            let reader = MessageReader::new(stream);
+            let boundaries = reader.boundaries();
+            Ok(Channel::new(reader, MessageWriter::new(sink))
+                .unlimited()
+                .framed(boundaries))
         }
         .boxed()
     }
@@ -87,11 +92,42 @@ impl Launch for WebSocketLaunch {
 /// dropped writer keeps trying to send its own.
 const DRAIN_BOUND: Duration = Duration::from_millis(250);
 
+/// The kind and length of one data message.
+#[derive(Clone, Copy)]
+pub(crate) enum Received {
+    Text(usize),
+    Binary(usize),
+}
+
+/// The message boundaries the byte stream of a [`MessageReader`] loses: the
+/// first data message received since the last [`Boundaries::take`].
+#[derive(Clone, Default)]
+pub(crate) struct Boundaries(Arc<Mutex<Option<Received>>>);
+
+impl Boundaries {
+    fn record(&self, message: Received) {
+        self.slot().get_or_insert(message);
+    }
+
+    pub(crate) fn first(&self) -> Option<Received> {
+        *self.slot()
+    }
+
+    pub(crate) fn take(&self) -> Option<Received> {
+        self.slot().take()
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Received>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 pub(crate) struct MessageReader<S: DrainStream> {
     stream: Option<S>,
     pending: Vec<u8>,
     at: usize,
     closed: bool,
+    boundaries: Boundaries,
 }
 
 impl<S: DrainStream> MessageReader<S> {
@@ -101,7 +137,12 @@ impl<S: DrainStream> MessageReader<S> {
             pending: Vec::new(),
             at: 0,
             closed: false,
+            boundaries: Boundaries::default(),
         }
+    }
+
+    pub(crate) fn boundaries(&self) -> Boundaries {
+        self.boundaries.clone()
     }
 }
 
@@ -169,12 +210,14 @@ impl<S: DrainStream> AsyncRead for MessageReader<S> {
                     return Poll::Ready(Err(io::Error::other(e)));
                 }
                 Some(Ok(Message::Text(text))) => {
+                    this.boundaries.record(Received::Text(text.len()));
                     this.pending.clear();
                     this.pending.extend_from_slice(text.as_bytes());
                     this.pending.push(b'\n');
                     this.at = 0;
                 }
                 Some(Ok(Message::Binary(bytes))) => {
+                    this.boundaries.record(Received::Binary(bytes.len()));
                     this.pending.clear();
                     this.pending.extend_from_slice(&bytes);
                     this.at = 0;

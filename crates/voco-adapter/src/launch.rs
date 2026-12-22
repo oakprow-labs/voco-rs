@@ -7,6 +7,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::{Child, Command};
 use voco_core::Error;
 
+use crate::websocket::Boundaries;
+
 pub(crate) type BoxReader = Box<dyn AsyncRead + Send + Unpin>;
 pub(crate) type BoxWriter = Box<dyn AsyncWrite + Send + Unpin>;
 
@@ -17,6 +19,8 @@ pub struct Channel {
     pub(crate) writer: BoxWriter,
     pub(crate) child: Option<Child>,
     pub(crate) line_limited: bool,
+    /// Set for a transport of whole messages, which the reader checks.
+    pub(crate) boundaries: Option<Boundaries>,
 }
 
 impl Channel {
@@ -31,6 +35,7 @@ impl Channel {
             writer: Box::new(writer),
             child: None,
             line_limited: true,
+            boundaries: None,
         }
     }
 
@@ -38,6 +43,11 @@ impl Channel {
     /// one line.
     pub(crate) fn unlimited(mut self) -> Self {
         self.line_limited = false;
+        self
+    }
+
+    pub(crate) fn framed(mut self, boundaries: Boundaries) -> Self {
+        self.boundaries = Some(boundaries);
         self
     }
 }
@@ -116,6 +126,7 @@ impl ChildCommand {
             writer: Box::new(stdin),
             child: Some(child),
             line_limited: true,
+            boundaries: None,
         })
     }
 }
