@@ -83,5 +83,4 @@ Per-milestone API notes: [M1](api-m1.md), [M2](api-m2.md), [M3](api-m3.md),
 [M3b wire](api-m3b-wire.md), [M4](api-m4.md), [M4a](api-m4a.md),
 [M5](api-m5.md), [M5a](api-m5a.md), [M7](api-m7.md), [M8](api-m8.md),
 [M8a](api-m8a.md), [M8b](api-m8b.md), [M9](api-m9.md), [M9a](api-m9a.md).
-Known limits for 0.2.0 are in the [changelog](../CHANGELOG.md);
-[known-limits.md](known-limits.md) still carries the 0.1.0 list.
+Known limits for 0.2.0: [known-limits.md](known-limits.md).
