@@ -99,6 +99,30 @@ pub enum CustomEvent {
     /// How much of a turn's speech has been played, named `voco.playback` in the JSON.
     #[serde(rename = "voco.playback")]
     Playback(Playback),
+    /// The part of an interrupted reply that the user heard, named `voco.heard` in the JSON.
+    #[serde(rename = "voco.heard")]
+    Heard(Heard),
+}
+
+/// The payload of a `voco.heard` event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct Heard {
+    /// Number of the voco turn whose reply was interrupted; `turnId` in the JSON.
+    pub turn_id: u64,
+    /// The text the user heard, which may be empty.
+    pub text: String,
+}
+
+impl Heard {
+    /// Builds a report that the user heard `text` of the reply of turn `turn_id`.
+    pub fn new(turn_id: u64, text: impl Into<String>) -> Self {
+        Self {
+            turn_id,
+            text: text.into(),
+        }
+    }
 }
 
 /// The payload of a `voco.playback` event.
