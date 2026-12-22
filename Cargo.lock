@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "voco-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "serde_json",
@@ -1824,14 +1824,14 @@ dependencies = [
 
 [[package]]
 name = "voco-aec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sonora",
 ]
 
 [[package]]
 name = "voco-agui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "serde",
@@ -1841,14 +1841,14 @@ dependencies = [
 
 [[package]]
 name = "voco-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
 ]
 
 [[package]]
 name = "voco-capi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "voco-core",
  "voco-ffi",
@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "voco-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "proptest",
@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "voco-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "voco-core",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "voco-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "rmcp",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "voco-mid-anthropic"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "http-body-util",
@@ -1903,7 +1903,7 @@ dependencies = [
 
 [[package]]
 name = "voco-mid-openai-compat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "http-body-util",
@@ -1919,14 +1919,14 @@ dependencies = [
 
 [[package]]
 name = "voco-test-sse"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "voco-testdata"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "claxon",
  "http-body-util",
@@ -1943,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "voco-vad"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "earshot",
  "voco-testdata",
@@ -1951,7 +1951,7 @@ dependencies = [
 
 [[package]]
 name = "voco-wire"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "voco-core",

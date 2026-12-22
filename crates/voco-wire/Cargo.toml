@@ -14,5 +14,5 @@ categories = ["multimedia::audio"]
 workspace = true
 
 [dependencies]
-voco-core = { version = "0.1.0", path = "../voco-core" }
+voco-core = { version = "0.2.0", path = "../voco-core" }
 futures = "0.3.34"
