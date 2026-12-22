@@ -15,8 +15,8 @@ pub enum AecError {
     /// A constructor was given a value it cannot use, such as a zero frame
     /// length. The text says which.
     InvalidConfig(String),
-    /// The echo cancellation backend failed. The text is the backend's own
-    /// description.
+    /// The echo cancellation backend failed or refused a frame. The text is
+    /// the backend's own description.
     Backend(String),
 }
 
