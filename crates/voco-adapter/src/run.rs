@@ -208,6 +208,10 @@ async fn write(writer: &mut BoxWriter, line: &str, samples: Option<&[f32]>) -> R
 
 type Message<T> = Result<Option<Incoming<T>>, String>;
 
+/// A message and when it was read off the child, which is what the reply
+/// timeout judges: the stream may take it much later.
+type Arrival<T> = (Instant, Message<T>);
+
 enum Note {
     TooLong(String),
     Flushed,
@@ -401,7 +405,7 @@ async fn write_loop(
 /// when the run does.
 async fn read_loop<T: Decode>(
     mut reader: Reader,
-    mut messages: Sender<Message<T>>,
+    mut messages: Sender<Arrival<T>>,
     mut taken: UnboundedReceiver<usize>,
 ) {
     let mut held = 0;
@@ -424,14 +428,15 @@ async fn read_loop<T: Decode>(
             held += event.kind.bytes();
         }
         let last = !matches!(message, Ok(Some(_)));
-        if messages.send(message).await.is_err() || last {
+        let arrival = (Instant::now(), message);
+        if messages.send(arrival).await.is_err() || last {
             return;
         }
     }
 }
 
 struct Running<T> {
-    messages: Receiver<Message<T>>,
+    messages: Receiver<Arrival<T>>,
     taken: UnboundedSender<usize>,
     notes: UnboundedReceiver<Note>,
     cancel: CancelToken,
@@ -442,7 +447,8 @@ struct Running<T> {
     ended: bool,
     write_failed: bool,
     open_flushes: usize,
-    last: Instant,
+    /// When the current wait on the child began.
+    since: Instant,
 }
 
 enum State<T> {
@@ -541,7 +547,7 @@ async fn start<T: Decode>(
         ended: false,
         write_failed: false,
         open_flushes: 0,
-        last: Instant::now(),
+        since: Instant::now(),
     }))
 }
 
@@ -550,7 +556,7 @@ impl<T: Decode> Running<T> {
     /// too long to add to the clock, which then means no deadline.
     fn deadline(&self) -> Option<Instant> {
         self.waiting()
-            .then(|| self.last.checked_add(self.options.reply_timeout))
+            .then(|| self.since.checked_add(self.options.reply_timeout))
             .flatten()
     }
 
@@ -559,6 +565,7 @@ impl<T: Decode> Running<T> {
     }
 
     async fn next(&mut self) -> Option<Result<Event<T>, Error>> {
+        self.since = Instant::now();
         loop {
             if self.cancel.is_cancelled() {
                 self.stop_after_cancel();
@@ -571,7 +578,7 @@ impl<T: Decode> Running<T> {
                     None => pending().await,
                 }
             };
-            let message = select_biased! {
+            let arrival = select_biased! {
                 note = self.notes.next() => match note {
                     Some(Note::Flushed) => {
                         self.start_waiting();
@@ -595,18 +602,21 @@ impl<T: Decode> Running<T> {
                     }
                     None => continue,
                 },
-                message = self.messages.next() => message,
+                arrival = self.messages.next() => arrival,
                 () = expired.fuse() => return self.fail(self.timed_out()).await,
                 () = sleep(CANCEL_POLL).fuse() => continue,
             };
-            let late = deadline.is_some_and(|deadline| deadline_reached(Instant::now(), deadline));
+            let (arrived, message) = match arrival {
+                Some((arrived, message)) => (arrived, Some(message)),
+                None => (Instant::now(), None),
+            };
+            let late = deadline.is_some_and(|deadline| deadline_reached(arrived, deadline));
             match message {
                 Some(Ok(Some(Incoming::Event(event)))) => {
                     let _ = self.taken.unbounded_send(event.kind.bytes());
                     if late {
                         return self.fail(self.timed_out()).await;
                     }
-                    self.last = Instant::now();
                     if event.kind.is_done() {
                         self.open_flushes = self.open_flushes.saturating_sub(1);
                     }
@@ -634,7 +644,7 @@ impl<T: Decode> Running<T> {
 
     fn start_waiting(&mut self) {
         if !self.waiting() {
-            self.last = Instant::now();
+            self.since = Instant::now();
         }
     }
 

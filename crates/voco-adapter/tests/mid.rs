@@ -11,7 +11,7 @@ use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
 use serde_json::json;
 use tokio::sync::oneshot;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 use voco_adapter::{AdapterMid, AdapterOptions};
 use voco_core::{
     AudioFrame, CancelTarget, CancelToken, Capabilities, Error, Event, Mid, MidInput, MidOutput,
@@ -24,9 +24,7 @@ const MS: Duration = Duration::from_millis(1);
 const GUARD: Duration = Duration::from_secs(600);
 
 async fn guarded<F: std::future::Future>(body: F) -> F::Output {
-    tokio::time::timeout(GUARD, body)
-        .await
-        .expect("the test must not hang")
+    timeout(GUARD, body).await.expect("the test must not hang")
 }
 
 fn options() -> AdapterOptions {
@@ -647,6 +645,129 @@ async fn a_cancel_input_behind_a_blocked_write_ends_the_run() {
         let events: Vec<_> = mid.run(input, CancelToken::new()).collect().await;
         assert!(events.is_empty(), "{events:?}");
         assert!(begun.elapsed() < Duration::from_millis(100));
+    })
+    .await;
+}
+
+fn delta_line(seq: u64) -> String {
+    format!(
+        r#"{{"v":1,"stage":"mid","turn_id":0,"seq":{seq},"kind":{{"type":"text_delta","text":"hi"}}}}"#
+    )
+}
+
+/// After `end`, writes one event, waits `gap`, writes `rest` more and closes.
+fn peer_writing_after_a_gap(gap: Duration, rest: u64) -> Peer {
+    Peer::new(move |_, mut io: PeerIo| async move {
+        if io.hello("mid", mid_caps()).await.is_none() || io.reader.until("end").await.is_none() {
+            return;
+        }
+        io.writer.line(&delta_line(0)).await;
+        sleep(gap).await;
+        for seq in 1..=rest {
+            io.writer.line(&delta_line(seq)).await;
+        }
+        io.writer.close().await;
+    })
+}
+
+async fn seqs_with_a_pause_after_the_first(peer: Peer, pause: Duration) -> Vec<Result<u64, Error>> {
+    let mid = AdapterMid::start(peer, options()).await.unwrap();
+    let mut events = mid.run(stream::empty().boxed(), CancelToken::new());
+    let first = events.next().await.unwrap();
+    sleep(pause).await;
+    std::iter::once(first)
+        .chain(events.collect::<Vec<_>>().await)
+        .map(|event| event.map(|event| event.seq))
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_consumer_that_pauses_after_an_event_loses_nothing_the_child_wrote() {
+    guarded(async {
+        for pause in [TIMEOUT - MS, TIMEOUT, TIMEOUT + MS, TIMEOUT * 10] {
+            for rest in [1, 2, 7, 40] {
+                let peer = peer_writing_after_a_gap(Duration::ZERO, rest);
+                let seqs = seqs_with_a_pause_after_the_first(peer, pause).await;
+                let all: Vec<_> = (0..=rest).map(Ok).collect();
+                assert_eq!(seqs, all, "pause {pause:?}, rest {rest}");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_child_has_the_whole_timeout_from_when_a_slow_consumer_polls_again() {
+    guarded(async {
+        let pause = TIMEOUT * 3;
+        for (gap, in_time) in [
+            (pause + TIMEOUT - MS, true),
+            (pause + TIMEOUT, false),
+            (pause + TIMEOUT + MS, false),
+        ] {
+            let peer = peer_writing_after_a_gap(gap, 1);
+            let seqs = seqs_with_a_pause_after_the_first(peer, pause).await;
+            if in_time {
+                assert_eq!(seqs, vec![Ok(0), Ok(1)], "gap {gap:?}");
+            } else {
+                assert_eq!(seqs.len(), 2, "gap {gap:?}: {seqs:?}");
+                let message = backend_message(seqs.into_iter().nth(1).unwrap());
+                assert!(message.contains("timed out"), "{message}");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_child_times_out_one_timeout_after_a_slow_consumer_polls_again() {
+    guarded(async {
+        let mid = AdapterMid::start(peer_writing_after_a_gap(TIMEOUT * 100, 0), options())
+            .await
+            .unwrap();
+        let mut events = mid.run(stream::empty().boxed(), CancelToken::new());
+        assert!(events.next().await.unwrap().is_ok());
+        sleep(TIMEOUT * 3).await;
+        let polled = Instant::now();
+        let message = backend_message(events.next().await.unwrap());
+        assert!(message.contains("timed out"), "{message}");
+        let waited = Instant::now() - polled;
+        assert!(
+            waited >= TIMEOUT && waited < TIMEOUT + MS * 20,
+            "{waited:?}"
+        );
+    })
+    .await;
+}
+
+/// The consumer starts waiting for the answer to `end`, looks away, and
+/// comes back long after the timeout.
+async fn answer_to_an_abandoned_poll(delay: Duration) -> Result<Event<MidOutput>, Error> {
+    let mid = AdapterMid::start(peer_replying_after_end(delay), options())
+        .await
+        .unwrap();
+    let mut events = mid.run(stream::empty().boxed(), CancelToken::new());
+    assert!(timeout(MS, events.next()).await.is_err());
+    sleep(TIMEOUT * 5).await;
+    events.next().await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_in_time_is_delivered_however_late_the_consumer_takes_it() {
+    guarded(async {
+        let event = answer_to_an_abandoned_poll(TIMEOUT - MS).await;
+        assert!(event.is_ok(), "{event:?}");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_answer_is_a_timeout_even_if_the_consumer_takes_it_later_still() {
+    guarded(async {
+        for delay in [TIMEOUT, TIMEOUT + MS] {
+            let message = backend_message(answer_to_an_abandoned_poll(delay).await);
+            assert!(message.contains("timed out"), "{delay:?}: {message}");
+        }
     })
     .await;
 }
