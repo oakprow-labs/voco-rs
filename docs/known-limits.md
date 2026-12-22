@@ -46,7 +46,7 @@ description. Smaller limits that no milestone covers are in
   or reorders seq numbers loses the rest of its reply.
   [Details](enhancements.md#an-out-of-order-event-ends-an-mcp-turn-silently).
 - **AG-UI needs late events filtered.** A late event of a turn cancelled before
-  it had any event can displace the newer run.
+  it was started or had any event can displace a newer open run.
   [Details](enhancements.md#ag-ui-ending-a-turn-with-no-events-does-not-close-it).
 - **MCP session memory grows with the conversation.** Every event is kept, about
   7 KiB a turn with the fakes.
@@ -62,6 +62,13 @@ description. Smaller limits that no milestone covers are in
   [Details](enhancements.md#the-mid-crates-take-history-and-tools-only-as-a-fixed-snapshot).
 - **The WebSocket adapter and host have no TLS.** Only `ws://` works.
 - **The adapter wire format is provisional.**
+- **`read_flac` in `voco-testdata` trusts the frames.** A crafted or damaged
+  FLAC file can return `Ok` with interleaved or out-of-range samples, or make
+  it allocate far more than the file's size.
+  [Frames](enhancements.md#read_flac-trusts-the-frames-of-a-flac-stream),
+  [allocation](enhancements.md#read_flac-decodes-everything-before-checking-the-sample-count).
+- **Real-data clips are for tests.** They are downloaded when needed and not
+  redistributed with the repository or the crates.
 
 ## Known limits for 0.1.0
 

@@ -497,8 +497,9 @@ responding (recommended); record an `error` event that gives the reason.
 ### AG-UI: ending a turn with no events does not close it
 
 **Limit.** `AguiMapper::cancel_turn` and `finish_turn` do nothing for a turn
-that has had no event. A late event of that turn then opens a run, cancels the
-newer open run, and the newer turn's later events are dropped.
+that was never started or given an event. A late event of that turn then opens a
+run; if a newer run is open, it is cancelled and the newer turn's later events
+are dropped.
 
 **When it matters.** For a caller that passes a cancelled turn's late events to
 the mapper without a `TurnGate`.
