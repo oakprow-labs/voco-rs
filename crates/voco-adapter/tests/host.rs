@@ -661,3 +661,138 @@ async fn a_clean_close_before_end_ends_the_run() {
     })
     .await;
 }
+
+async fn wait_for_a_free_slot(addr: SocketAddr) {
+    timeout(Duration::from_secs(2), async {
+        while Raw::connect(addr).await.is_err() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the slot is freed");
+}
+
+async fn one_slot_holding_mid() -> (Fake, WebSocketHost) {
+    let fake = Fake::holding();
+    let options = HostOptions::default().max_connections(1);
+    let host = WebSocketHost::mid(LOOPBACK, fake.clone(), options)
+        .await
+        .unwrap();
+    (fake, host)
+}
+
+async fn assert_the_run_ended(fake: &Fake, host: &WebSocketHost) {
+    timeout(Duration::from_secs(2), fake.wait_dropped())
+        .await
+        .expect("the run is dropped");
+    assert!(fake.probe.cancelled.load(Ordering::SeqCst));
+    wait_for_a_free_slot(host.local_addr()).await;
+}
+
+#[tokio::test]
+async fn a_close_after_end_is_answered_and_ends_a_quiet_run() {
+    guarded(async {
+        let (fake, host) = one_slot_holding_mid().await;
+        let mut raw = Raw::ready(host.local_addr(), "mid").await;
+        raw.send(json!({"v": 1, "type": "end"})).await;
+        raw.ws.close(None).await.unwrap();
+        let answer = timeout(Duration::from_secs(2), raw.ws.next())
+            .await
+            .expect("the close is answered");
+        assert!(matches!(answer, Some(Ok(Message::Close(_)))), "{answer:?}");
+        let after = timeout(Duration::from_secs(2), raw.ws.next())
+            .await
+            .expect("the connection is closed");
+        assert!(after.is_none(), "{after:?}");
+        assert_the_run_ended(&fake, &host).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_adapter_stream_dropped_after_its_input_ended_ends_the_hosted_run() {
+    guarded(async {
+        let (fake, host) = one_slot_holding_mid().await;
+        let mid = start_when_free(&fake, &host, options()).await;
+        let mut events = mid.run(stream::empty().boxed(), CancelToken::new());
+        assert!(timeout(HUNDRED_MS * 3, events.next()).await.is_err());
+        drop(events);
+        assert_the_run_ended(&fake, &host).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_adapter_reply_timeout_after_end_ends_the_hosted_run() {
+    guarded(async {
+        let (fake, host) = one_slot_holding_mid().await;
+        let mid = start_when_free(&fake, &host, options().reply_timeout(HUNDRED_MS * 3)).await;
+        let events: Vec<_> = mid
+            .run(stream::empty().boxed(), CancelToken::new())
+            .collect()
+            .await;
+        assert!(
+            matches!(&events[..], [Err(Error::Backend(m))] if m.contains("timed out")),
+            "{events:?}"
+        );
+        assert_the_run_ended(&fake, &host).await;
+    })
+    .await;
+}
+
+/// Starts an adapter on a one-slot host and waits until the backend run of
+/// its capability probe is over, so that the probe's marks can be cleared.
+async fn start_when_free(fake: &Fake, host: &WebSocketHost, options: AdapterOptions) -> AdapterMid {
+    let mid = AdapterMid::start(launch(host), options).await.unwrap();
+    fake.wait_dropped().await;
+    wait_for_a_free_slot(host.local_addr()).await;
+    sleep(HUNDRED_MS).await;
+    fake.probe.dropped.store(false, Ordering::SeqCst);
+    fake.probe.cancelled.store(false, Ordering::SeqCst);
+    mid
+}
+
+/// Answers only after its input has ended, one delta every 100 ms.
+struct Late;
+
+impl Mid for Late {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default().takes_text(true).emits_text(true)
+    }
+
+    fn run(
+        &self,
+        input: BoxStream<'static, Event<MidInput>>,
+        _: CancelToken,
+    ) -> EventStream<MidOutput> {
+        let replies = stream::iter(0..3).then(|seq| async move {
+            sleep(HUNDRED_MS).await;
+            Ok(Event::new(
+                TurnId(1),
+                seq,
+                MidOutput::TextDelta { text: "x".into() },
+            ))
+        });
+        stream::once(input.count())
+            .filter_map(|_| async { None })
+            .chain(replies)
+            .boxed()
+    }
+}
+
+#[tokio::test]
+async fn a_peer_that_sends_end_and_stays_open_gets_all_the_output() {
+    guarded(async {
+        let host = WebSocketHost::mid(LOOPBACK, Late, HostOptions::default())
+            .await
+            .unwrap();
+        let mut raw = Raw::ready(host.local_addr(), "mid").await;
+        raw.send(json!({"v": 1, "type": "end"})).await;
+        for seq in 0..3 {
+            let event = raw.recv().await.expect("an event");
+            assert_eq!(event["seq"], seq);
+        }
+        assert!(raw.recv().await.is_none());
+    })
+    .await;
+}

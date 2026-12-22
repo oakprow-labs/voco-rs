@@ -1,4 +1,3 @@
-use std::future::pending;
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::Arc;
@@ -77,9 +76,10 @@ impl HostOptions {
 /// A `cancel` message sets the run's [`CancelToken`], drops the run and closes
 /// the connection; the cancel is not passed on as a `TtsInput::Cancel` or a
 /// `MidInput::Cancel`, so a backend must watch its token. A peer that closes
-/// without `end` or `cancel`, a malformed message, an error from the backend
-/// and a failed write all end the run the same way after a best-effort
-/// `error` message to the peer.
+/// after `end` ends the run the same way, with nothing more sent to it. A peer
+/// that closes without `end` or `cancel`, a malformed message, an error from
+/// the backend and a failed write all end the run the same way after a
+/// best-effort `error` message to the peer.
 ///
 /// Dropping the host stops accepting and ends every run. Only `ws://` is
 /// served; there is no TLS.
@@ -317,9 +317,11 @@ impl<B: Mid + 'static> Hosted for MidBackend<B> {
 }
 
 enum Ended {
-    End,
     Cancel,
-    Closed,
+    /// The peer closed the connection without `end`.
+    Early,
+    /// The peer closed the connection after `end`, so nothing more can reach it.
+    Late,
 }
 
 async fn read_inputs<R: Hosted>(
@@ -329,7 +331,7 @@ async fn read_inputs<R: Hosted>(
     let mut ended = false;
     loop {
         let Some(message) = reader.message().await? else {
-            return Ok(if ended { Ended::End } else { Ended::Closed });
+            return Ok(if ended { Ended::Late } else { Ended::Early });
         };
         let kind = wire::string(&message, "type")?;
         match kind.as_str() {
@@ -374,9 +376,8 @@ async fn connection<R: Hosted>(backend: Arc<R>, stream: TcpStream, handshake: Du
     let outcome = {
         let stopped = async {
             match read_inputs::<R>(reader, sender).await {
-                Ok(Ended::End) => pending().await,
-                Ok(Ended::Cancel) => Ok(()),
-                Ok(Ended::Closed) => Err("the peer closed the connection early".to_string()),
+                Ok(Ended::Cancel | Ended::Late) => Ok(()),
+                Ok(Ended::Early) => Err("the peer closed the connection early".to_string()),
                 Err(message) => Err(message),
             }
         };
