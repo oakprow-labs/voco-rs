@@ -889,3 +889,163 @@ async fn a_mid_run_sends_text_and_end_and_reads_the_events() {
     })
     .await;
 }
+
+fn audio_line_of(samples: u64) -> Message {
+    Message::text(
+        json!({"v": 1, "stage": "tts", "turn_id": 7, "seq": 0, "kind": {
+            "type": "audio",
+            "audio": {"id": 0, "sample_rate": 16000, "samples": samples},
+            "covers_text_range": [0, 1]
+        }})
+        .to_string(),
+    )
+}
+
+fn done_line() -> String {
+    json!({"v": 1, "stage": "tts", "turn_id": 7, "seq": 1, "kind": {"type": "done"}}).to_string()
+}
+
+/// A TTS run against a peer that answers the flush with `messages` and then
+/// leaves the connection open.
+async fn tts_run_answered_with(messages: Vec<Message>) -> Vec<Result<Event<TtsOutput>, Error>> {
+    let peer = WsPeer::spawn(move |n, mut io| {
+        let messages = messages.clone();
+        async move {
+            io.hello("tts", tts_caps()).await;
+            if n == 0 {
+                return;
+            }
+            io.until("flush").await;
+            for message in messages {
+                let _ = io.ws.send(message).await;
+            }
+            io.until("never").await;
+        }
+    })
+    .await;
+    let tts = AdapterTts::start(peer.launch(), options()).await.unwrap();
+    let input = tts_input(vec![TtsInput::Flush])
+        .chain(stream::pending())
+        .boxed();
+    let mut events = tts.run(input, CancelToken::new());
+    let mut seen = Vec::new();
+    while let Some(event) = events.next().await {
+        let done = matches!(&event, Ok(event) if event.kind == TtsOutput::Done);
+        seen.push(event);
+        if done {
+            break;
+        }
+    }
+    seen
+}
+
+async fn assert_malformed(case: &str, messages: Vec<Message>, delivered: usize) {
+    let mut events = tts_run_answered_with(messages).await;
+    assert_eq!(events.len(), delivered + 1, "{case}: {events:?}");
+    let message = backend_message(events.pop().unwrap());
+    assert!(
+        message.starts_with("adapter: malformed message"),
+        "{case}: {message}"
+    );
+}
+
+#[tokio::test]
+async fn samples_must_be_one_binary_message_of_four_bytes_a_sample() {
+    guarded(async {
+        let padded_done = format!("{:67}", done_line());
+        let cases: Vec<(&str, u64, Vec<Message>)> = vec![
+            (
+                "a text in place of them",
+                17,
+                vec![Message::text(padded_done)],
+            ),
+            ("a short text", 2, vec![Message::text("ABCDEFG")]),
+            (
+                "a text of the right length",
+                2,
+                vec![Message::text("ABCDEFGH")],
+            ),
+            (
+                "two halves",
+                2,
+                vec![Message::binary(vec![0; 4]), Message::binary(vec![0; 4])],
+            ),
+            ("one byte short", 2, vec![Message::binary(vec![0; 7])]),
+            ("one byte over", 2, vec![Message::binary(vec![0; 9])]),
+            (
+                "an empty one first",
+                2,
+                vec![Message::binary(Vec::new()), Message::binary(vec![0; 8])],
+            ),
+        ];
+        for (case, samples, rest) in cases {
+            let messages = std::iter::once(audio_line_of(samples))
+                .chain(rest)
+                .collect();
+            assert_malformed(case, messages, 0).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_line_must_be_one_text_message() {
+    guarded(async {
+        let done = done_line();
+        let audio = [audio_line_of(1), Message::binary(vec![0; 4])];
+        assert_malformed(
+            "a binary line",
+            vec![Message::binary(format!("{done}\n").into_bytes())],
+            0,
+        )
+        .await;
+        assert_malformed(
+            "a binary line with no newline",
+            vec![Message::binary(done.clone().into_bytes())],
+            0,
+        )
+        .await;
+        assert_malformed(
+            "a newline after the line",
+            vec![Message::text(format!("{done}\n"))],
+            0,
+        )
+        .await;
+        assert_malformed(
+            "two lines in one message",
+            vec![Message::text(format!("{done}\n{done}"))],
+            0,
+        )
+        .await;
+        let mut stray = audio.to_vec();
+        stray.push(Message::binary(vec![0; 4]));
+        assert_malformed("a second binary after the samples", stray, 1).await;
+        assert_malformed(
+            "an empty binary after a frame of zero samples",
+            vec![
+                audio_line_of(0),
+                Message::binary(Vec::new()),
+                Message::text(done),
+            ],
+            1,
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn well_formed_frames_of_zero_and_one_sample_are_accepted() {
+    guarded(async {
+        for (samples, rest) in [(0, vec![]), (1, vec![Message::binary(vec![0; 4])])] {
+            let messages = std::iter::once(audio_line_of(samples))
+                .chain(rest)
+                .chain([Message::text(done_line())])
+                .collect();
+            let events = tts_run_answered_with(messages).await;
+            assert_eq!(events.len(), 2, "{events:?}");
+            assert!(events.iter().all(Result::is_ok), "{events:?}");
+        }
+    })
+    .await;
+}

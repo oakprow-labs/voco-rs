@@ -796,3 +796,38 @@ async fn a_peer_that_sends_end_and_stays_open_gets_all_the_output() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_peer_that_frames_a_message_wrongly_is_answered_with_an_error() {
+    guarded(async {
+        let audio = json!({"v": 1, "type": "audio",
+            "audio": {"id": 0, "sample_rate": 16000, "samples": 2}})
+        .to_string();
+        let cases = [
+            vec![Message::text(audio.clone()), Message::text("ABCDEFG")],
+            vec![Message::text(audio.clone()), Message::binary(vec![0; 4])],
+            vec![Message::binary(
+                format!("{}\n", json!({"v": 1, "type": "end"})).into_bytes(),
+            )],
+        ];
+        for messages in cases {
+            let fake = Fake::holding();
+            let host = WebSocketHost::stt(LOOPBACK, fake.clone(), HostOptions::default())
+                .await
+                .unwrap();
+            let mut raw = Raw::ready(host.local_addr(), "stt").await;
+            for message in messages.clone() {
+                raw.ws.send(message).await.unwrap();
+            }
+            let error = timeout(Duration::from_secs(2), raw.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no answer to {messages:?}"))
+                .expect("an error line");
+            assert_eq!(error["type"], "error");
+            let text = error["message"].as_str().unwrap();
+            assert!(text.contains("malformed"), "{messages:?}: {text}");
+            fake.wait_dropped().await;
+        }
+    })
+    .await;
+}

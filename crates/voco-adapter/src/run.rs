@@ -136,7 +136,7 @@ async fn connect_unless<T: Decode>(
         channel = launcher.launch().fuse() => channel?,
     };
     let mut connection = Connection {
-        reader: Reader::new(channel.reader),
+        reader: Reader::new(channel.reader).framed(channel.boundaries),
         writer: channel.writer,
         child: channel.child,
         line_limited: channel.line_limited,

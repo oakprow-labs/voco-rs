@@ -418,10 +418,10 @@ async fn greet<R: Hosted>(
         .await
         .ok()?;
     let (sink, source) = futures::StreamExt::split(socket);
-    let mut reader = Reader::with_line_limit(
-        Box::new(MessageReader::new(source)),
-        MAX_MESSAGE_BYTES as u64,
-    );
+    let source = MessageReader::new(source);
+    let boundaries = source.boundaries();
+    let mut reader = Reader::with_line_limit(Box::new(source), MAX_MESSAGE_BYTES as u64)
+        .framed(Some(boundaries));
     let mut writer = MessageWriter::new(sink);
     let refusal = match reader.message().await {
         Ok(Some(hello)) => match (wire::string(&hello, "type"), wire::string(&hello, "role")) {

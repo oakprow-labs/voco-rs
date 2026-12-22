@@ -7,6 +7,7 @@ use voco_core::{ToolCall, ToolResult};
 use voco_wire::{MAX_LINE_BYTES, WIRE_VERSION};
 
 use crate::launch::BoxReader;
+use crate::websocket::{Boundaries, Received};
 
 const MAX_LINE: u64 = MAX_LINE_BYTES as u64;
 const MAX_SAMPLES: u64 = 1 << 24;
@@ -201,6 +202,7 @@ pub(crate) struct Reader {
     inner: BufReader<BoxReader>,
     next_audio: u64,
     max_line: u64,
+    boundaries: Option<Boundaries>,
 }
 
 impl Reader {
@@ -213,7 +215,15 @@ impl Reader {
             inner: BufReader::new(reader),
             next_audio: 0,
             max_line,
+            boundaries: None,
         }
+    }
+
+    /// Holds a transport of whole messages to one text message a line and one
+    /// binary message for the samples of a frame.
+    pub(crate) fn framed(mut self, boundaries: Option<Boundaries>) -> Self {
+        self.boundaries = boundaries;
+        self
     }
 
     /// The next message as a JSON object with a supported `v`, or `None` once
@@ -221,6 +231,20 @@ impl Reader {
     pub(crate) async fn message(&mut self) -> Result<Option<Map<String, Value>>, String> {
         let mut line = Vec::new();
         let max_line = self.max_line;
+        if let Some(boundaries) = &self.boundaries {
+            let ended = self
+                .inner
+                .fill_buf()
+                .await
+                .map_err(|e| format!("reading from the child: {e}"))?
+                .is_empty();
+            if let Some(Received::Binary(_)) = boundaries.first() {
+                return Err("malformed message: a binary message where a line was expected".into());
+            }
+            if ended {
+                return Ok(None);
+            }
+        }
         let read = (&mut self.inner)
             .take(max_line + 1)
             .read_until(b'\n', &mut line)
@@ -235,6 +259,11 @@ impl Reader {
             } else {
                 "malformed message: the output ended inside a line".into()
             });
+        }
+        if let Some(Received::Text(len)) = self.boundaries.as_ref().and_then(Boundaries::take)
+            && line.len() != len + 1
+        {
+            return Err("malformed message: a text message holds more than one line".into());
         }
         let value: Value =
             serde_json::from_slice(&line).map_err(|e| format!("malformed message: {e}"))?;
@@ -297,6 +326,26 @@ impl Reader {
             ));
         }
         let mut bytes = vec![0; samples as usize * 4];
+        if let Some(boundaries) = &self.boundaries
+            && !bytes.is_empty()
+        {
+            self.inner
+                .fill_buf()
+                .await
+                .map_err(|e| format!("reading from the child: {e}"))?;
+            let found = match boundaries.take() {
+                Some(Received::Binary(len)) if len == bytes.len() => None,
+                Some(Received::Binary(len)) => Some(format!("a binary message of {len} bytes")),
+                Some(Received::Text(len)) => Some(format!("a text message of {len} bytes")),
+                None => None,
+            };
+            if let Some(found) = found {
+                return Err(format!(
+                    "malformed message: the {samples} samples of a frame must be one binary message of {} bytes, got {found}",
+                    bytes.len()
+                ));
+            }
+        }
         self.inner
             .read_exact(&mut bytes)
             .await

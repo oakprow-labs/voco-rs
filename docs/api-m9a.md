@@ -50,13 +50,13 @@ Child to parent:
 
 Mapping of the stdio format:
 
-- Each line is one **text** message holding the JSON object, with no trailing newline (a newline inside a message is read as a line break, so peers must not send one).
-- The samples that follow an `audio` line are one **binary** message right after it, `4 * samples` bytes of little-endian `f32`. A frame of zero samples has no binary message. The size limit of one message is 2^26 bytes, a frame of 2^24 samples.
+- Each line is one **text** message holding the JSON object, with no trailing newline (a newline inside a message, or at its end, is refused).
+- The samples that follow an `audio` line are one **binary** message right after it, `4 * samples` bytes of little-endian `f32`. A frame of zero samples has no binary message. The size limit of one message is 2^26 bytes, a frame of 2^24 samples. Both ends hold the peer to this: a binary message where a line is expected (an empty one too), a text message with a newline in it, and anything other than one binary message of exactly `4 * samples` bytes after an `audio` line are malformed messages (`adapter: malformed message: ...` at the adapter, an `error` message and the end of the run at the host).
 - Ping and pong are answered by the library and ignored. A close message or a closed stream is the end of the child's output, like a closed stdout.
 - `cancel` is sent as a text message, then the adapter sends a WebSocket close. A cancel that cuts a blocked write off closes the connection without the `cancel` message, as with stdio. A peer that is slower than the 100 ms is told by the closed connection.
 - A connection dropped without the close handshake is an error (`adapter: reading from the child: ... without closing handshake`), not a clean end, as the output may be truncated. A backend must send a close message after its last event. A dropped connection never hangs the turn: it ends the run with that error.
 
-The bridge is `MessageReader` and `MessageWriter` in `crates/voco-adapter/src/websocket.rs`: they turn the messages into the byte stream the stdio code reads and writes, so no second protocol path exists. The writer sends the buffered bytes at each flush, splitting at the first newline; the run code writes exactly one message (line, then optional samples) per flush.
+The bridge is `MessageReader` and `MessageWriter` in `crates/voco-adapter/src/websocket.rs`: they turn the messages into the byte stream the stdio code reads and writes, so no second protocol path exists. Beside the bytes, `MessageReader` records each message's kind and length (`Boundaries`), which the reader checks; a stdio channel has no record and is read as before. The writer sends the buffered bytes at each flush, splitting at the first newline; the run code writes exactly one message (line, then optional samples) per flush.
 
 ## An out-of-process Mid (M9a part 3, provisional)
 
