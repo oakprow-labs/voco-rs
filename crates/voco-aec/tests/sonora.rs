@@ -201,3 +201,137 @@ fn reset_makes_the_canceller_behave_like_a_new_one() {
         "the second pass should differ without a reset"
     );
 }
+
+const NON_FINITE_RATES: [u32; 4] = [8_000, 16_000, 44_100, 48_000];
+const NON_FINITE: [f32; 3] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+const FRAMES: usize = 60;
+const BAD_FRAME: usize = 20;
+
+#[derive(Clone, Copy, Debug)]
+enum End {
+    Near,
+    Far,
+}
+
+fn echo_stream(rate: u32) -> (Vec<f32>, Vec<f32>) {
+    let far = speech_like(rate as usize / 100 * FRAMES, 11, 0.4);
+    let near = echo_of(&far, rate as usize / 25);
+    (far, near)
+}
+
+fn bits(x: &[f32]) -> Vec<u32> {
+    x.iter().map(|v| v.to_bits()).collect()
+}
+
+fn assert_refused(result: Result<(), AecError>, index: usize, context: &str) {
+    assert_eq!(
+        result,
+        Err(AecError::Backend(format!("sample {index} is not finite"))),
+        "{context}"
+    );
+}
+
+#[test]
+fn a_frame_with_a_non_finite_sample_is_refused_and_leaves_no_trace() {
+    for rate in NON_FINITE_RATES {
+        let n = rate as usize / 100;
+        let (far, near) = echo_stream(rate);
+        let without_bad_frame =
+            |x: &[f32]| [&x[..BAD_FRAME * n], &x[(BAD_FRAME + 1) * n..]].concat();
+        for end in [End::Near, End::Far] {
+            let expected = {
+                let mut aec = SonoraAec::new(rate).unwrap();
+                let mut out = vec![0.0; near.len()];
+                for (i, o) in out.chunks_exact_mut(n).enumerate() {
+                    let at = i * n..(i + 1) * n;
+                    if i != BAD_FRAME || matches!(end, End::Near) {
+                        assert_eq!(aec.push_far_end(&far[at.clone()]), Ok(()));
+                    }
+                    if i != BAD_FRAME || matches!(end, End::Far) {
+                        assert_eq!(aec.process(&near[at], o), Ok(()));
+                    }
+                }
+                without_bad_frame(&out)
+            };
+            for value in NON_FINITE {
+                for index in [0, n - 1] {
+                    let context = format!("rate {rate}, {end:?} end, {value} at {index}");
+                    let mut aec = SonoraAec::new(rate).unwrap();
+                    let mut out = vec![0.0; near.len()];
+                    for (i, o) in out.chunks_exact_mut(n).enumerate() {
+                        let mut f = far[i * n..(i + 1) * n].to_vec();
+                        let mut nr = near[i * n..(i + 1) * n].to_vec();
+                        if i == BAD_FRAME {
+                            match end {
+                                End::Near => nr[index] = value,
+                                End::Far => f[index] = value,
+                            }
+                        }
+                        match end {
+                            End::Far if i == BAD_FRAME => {
+                                assert_refused(aec.push_far_end(&f), index, &context);
+                            }
+                            _ => assert_eq!(aec.push_far_end(&f), Ok(()), "{context}"),
+                        }
+                        match end {
+                            End::Near if i == BAD_FRAME => {
+                                o.fill(7.0);
+                                assert_refused(aec.process(&nr, o), index, &context);
+                                assert!(o.iter().all(|&v| v == 7.0), "{context}");
+                            }
+                            _ => assert_eq!(aec.process(&nr, o), Ok(()), "{context}"),
+                        }
+                    }
+                    let kept = without_bad_frame(&out);
+                    assert!(kept.iter().all(|v| v.is_finite()), "{context}");
+                    assert_eq!(bits(&kept), bits(&expected), "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wrong_length_is_reported_before_a_non_finite_sample() {
+    let mut aec = SonoraAec::new(16_000).unwrap();
+    let wrong = Err(AecError::InvalidFrameLength {
+        expected: 160,
+        got: 159,
+    });
+    assert_eq!(aec.push_far_end(&[f32::NAN; 159]), wrong);
+    assert_eq!(aec.process(&[f32::NAN; 159], &mut [0.0; 160]), wrong);
+    assert_eq!(aec.process(&[f32::NAN; 160], &mut [0.0; 159]), wrong);
+}
+
+#[test]
+fn a_clean_stream_comes_out_as_the_sonora_crate_gives_it() {
+    use sonora::config::EchoCanceller;
+    use sonora::{AudioProcessing, Config, StreamConfig};
+
+    for rate in NON_FINITE_RATES {
+        let n = rate as usize / 100;
+        let (far, near) = echo_stream(rate);
+        let stream = StreamConfig::new(rate, 1);
+        let mut apm = AudioProcessing::builder()
+            .config(Config {
+                echo_canceller: Some(EchoCanceller::default()),
+                ..Config::default()
+            })
+            .capture_config(stream)
+            .render_config(stream)
+            .build();
+        let mut expected = vec![0.0; near.len()];
+        let mut scratch = vec![0.0; n];
+        for ((f, nr), o) in far
+            .chunks_exact(n)
+            .zip(near.chunks_exact(n))
+            .zip(expected.chunks_exact_mut(n))
+        {
+            apm.process_render_f32(&[f], &mut [&mut scratch[..]])
+                .unwrap();
+            apm.process_capture_f32(&[nr], &mut [o]).unwrap();
+        }
+        let out = run(&mut SonoraAec::new(rate).unwrap(), &far, &near);
+        assert_eq!(bits(&out), bits(&expected), "rate {rate}");
+    }
+}

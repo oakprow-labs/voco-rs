@@ -18,6 +18,11 @@ const MAX_SAMPLE_RATE: u32 = 48_000;
 ///
 /// The canceller adapts over the first seconds of far-end audio; the echo is
 /// attenuated fully only after that.
+///
+/// A far-end or capture frame holding a NaN or infinite sample is refused with
+/// [`AecError::Backend`], naming the first such sample, because AEC3 would
+/// keep it in its state and spoil later output. The refused frame changes
+/// neither the canceller nor `out`, so the stream can go on with the next one.
 pub struct SonoraAec {
     apm: AudioProcessing,
     sample_rate: u32,
@@ -72,6 +77,13 @@ fn build(sample_rate: u32) -> AudioProcessing {
         .build()
 }
 
+fn check_finite(frame: &[f32]) -> Result<(), AecError> {
+    match frame.iter().position(|v| !v.is_finite()) {
+        Some(index) => Err(AecError::Backend(format!("sample {index} is not finite"))),
+        None => Ok(()),
+    }
+}
+
 fn backend(error: sonora::Error) -> AecError {
     AecError::Backend(error.to_string())
 }
@@ -87,6 +99,7 @@ impl Aec for SonoraAec {
 
     fn push_far_end(&mut self, frame: &[f32]) -> Result<(), AecError> {
         self.check(frame.len())?;
+        check_finite(frame)?;
         self.apm
             .process_render_f32(&[frame], &mut [&mut self.scratch[..]])
             .map_err(backend)
@@ -95,6 +108,7 @@ impl Aec for SonoraAec {
     fn process(&mut self, near: &[f32], out: &mut [f32]) -> Result<(), AecError> {
         self.check(near.len())?;
         self.check(out.len())?;
+        check_finite(near)?;
         self.apm
             .process_capture_f32(&[near], &mut [out])
             .map_err(backend)

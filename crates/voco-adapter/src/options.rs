@@ -8,7 +8,9 @@ use std::time::Duration;
 pub struct AdapterOptions {
     /// How long the adapter waits on the child: for its hello, and, once the
     /// input has ended or a flush is unanswered, for each gap between its
-    /// messages. A quiet child is not timed out while input still flows. A
+    /// messages. A gap is counted only while the stream is waiting for the next
+    /// message, so a consumer that is slow to poll does not use it up. A quiet
+    /// child is not timed out while input still flows. A
     /// reply that arrives exactly at the timeout counts as late, and the run
     /// ends with an error. A value too long to add to the clock, such as
     /// `Duration::MAX`, means no deadline. Default 5 seconds.
