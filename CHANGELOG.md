@@ -129,7 +129,8 @@ stays below 1.0 until it is settled.
 - Real-data clips are used by tests only: they are downloaded at test time and
   not shipped or redistributed.
 
-The smaller limits are in [docs/enhancements.md](docs/enhancements.md).
+The full list is [docs/known-limits.md](docs/known-limits.md). The smaller
+limits are in [docs/enhancements.md](docs/enhancements.md).
 
 ## 0.1.0
 
