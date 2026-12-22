@@ -116,7 +116,8 @@ open question 9.
 **Limit.** The silence endpointer's threshold (0.5), minimum speech (96 ms) and
 minimum silence (320 ms) are starting points.
 
-**When it matters.** When the M4 clip set exists (M4a).
+**When it matters.** Now that the real clips are pinned (M4b): before the
+defaults are relied on for real speech.
 
 **Options.** Tune them against the clip set (recommended).
 
@@ -167,7 +168,7 @@ note now says "up to one device buffer"); leave the name.
 **When it matters.** When anyone needs to know what the detector learned from, for commercial use, audits or reproducibility. It is also the open question in M4's acceptance check.
 
 **Options.**
-1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech, MUSAN and AMI (CC BY 4.0) and LJSpeech (public domain). The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights would be released under Apache-2.0, with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
+1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech, MUSAN and AMI (CC BY 4.0) and LJSpeech (public domain). The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights' licence is GP's call (the code is now under PolyForm Shield 1.0.0); they would ship with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
 2. Use FireRedVAD (Apache-2.0 code and weights), whose training data is undocumented.
 3. Keep earshot.
 
@@ -215,22 +216,6 @@ speech meanwhile.
 
 **Source.** M4b pull requests #26, #27 and #29; the LibriTTS PR; VCTK zip probed
 2026-12-15 (https://datashare.ed.ac.uk/bitstream/handle/10283/3443/VCTK-Corpus-0.92.zip).
-
-### Nightly real-data job
-
-**Limit.** Spec M4a and M4b ask for a nightly job that runs the real-data
-checks (`VOCO_REAL_DATA=1`) and publishes pass or fail without gating PRs.
-None exists: it needs a new file under `.github/workflows/`, which is
-protected.
-
-**When it matters.** Until it exists, the real-data checks run only by hand.
-
-**Options.** A scheduled workflow running
-`VOCO_REAL_DATA=1 cargo test -p voco-testdata --features fetch` with the
-user cache kept between runs (recommended, waits on GP); or a documented
-manual command only.
-
-**Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
 
 ### `write_wav` writes a short header past 4 GiB of data
 
@@ -507,18 +492,19 @@ cancel (recommended, with real backends).
 
 ### Out-of-process adapter: a fresh child per run
 
-**Limit.** `AdapterStt` and `AdapterTts` launch a new child for every `run`,
-plus one at `start` to read the capabilities. A backend that loads a model at
-start pays that load on every run.
+**Limit.** `AdapterStt`, `AdapterTts` and `AdapterMid` launch a new child, or
+open a new WebSocket connection, for every `run`, plus one at `start` to read
+the capabilities. A child process that loads a model at start pays that load on
+every run.
 
-**When it matters.** For real STT and TTS backends behind the adapter whose
+**When it matters.** For real STT, TTS and Mid backends behind the adapter whose
 model load takes longer than a turn can wait, especially a TTS run per turn.
 
 **Options.**
 
 - Keep one child per adapter and run turns on it, with a session id in the
-  wire format and a restart when the child dies (recommended, with M9a's
-  WebSocket part, which needs sessions too).
+  wire format and a restart when the child dies (recommended; the WebSocket
+  transport has no sessions yet: one connection is one run).
 - Keep a pool of warm children that have done the handshake, started ahead of
   each run.
 
