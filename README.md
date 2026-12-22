@@ -186,8 +186,9 @@ share it for any purpose, including commercial use, except to provide a product
 that competes with voco-rs or with a product the licensor or its affiliates
 provide using it. The [LICENSE](LICENSE) text is what applies. If you pass on
 any part of voco-rs, pass on the licence text or its URL and the
-`Required Notice:` line in [NOTICE](NOTICE). Earlier commits and releases keep
-the licence they were published under.
+`Required Notice:` line in [NOTICE](NOTICE). Companies interested in a use the
+licence does not cover can get in touch at <team@oakprow.com>. Earlier commits
+and releases keep the licence they were published under.
 
 [docs/STATUS.md](docs/STATUS.md) is the source of truth for progress, and the
 API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
