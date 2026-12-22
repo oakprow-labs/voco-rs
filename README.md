@@ -35,8 +35,8 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
   10-minute loopback check passes on the fake device; the hardware run is
   deferred to a [validation day](docs/manual-validation.md).
 - **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
-  The current `earshot` backend's training data is undocumented; 0.1.0 uses it
-  until our own VAD replaces it.
+  The current `earshot` backend's training data is undocumented; releases use
+  it until our own VAD replaces it.
 - **Test data.** A manifest of pinned real clips (LibriSpeech, LibriTTS,
   LJ Speech, MUSAN and AMI) with SHA-256 checksums, fetched at test time by our
   own download client and cached outside the repository. Only small generated
@@ -50,8 +50,8 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 
 voco-rs is pre-alpha. What works today, on fake backends and a fake audio
 device: turns, the event bus and cancellation, the audio engine, voice activity
-detection, barge-in with exact heard text, overlap handling, speculative
-generation, a latency benchmark, an echo canceller backend (optional,
+detection, barge-in that keeps the text of the audio that finished
+playing, overlap handling, speculative generation, a latency benchmark, an echo canceller backend (optional,
 `sonora`) and an out-of-process adapter over stdio. Coded but checked only
 against fakes and scripted servers: the Anthropic and OpenAI-compatible
 middles, the wire format and C ABI, the MCP and AG-UI integrations, and the
@@ -123,7 +123,7 @@ the next release.
 | [`voco-ffi`](crates/voco-ffi) | The safe session facade under the C ABI, over a scripted conversation; meant to be shared by the later bindings |
 | [`voco-capi`](crates/voco-capi) | A C ABI over a scripted conversation |
 | [`voco-mcp`](crates/voco-mcp), [`voco-agui`](crates/voco-agui) | An MCP server for voice sessions, and AG-UI events mapped from the event bus |
-| [`voco-adapter`](crates/voco-adapter) | The out-of-process adapter that runs an STT or TTS backend as a child process over stdio |
+| [`voco-adapter`](crates/voco-adapter) | The out-of-process adapter that runs an STT, TTS or Mid backend as a child process over stdio or over WebSocket, and a WebSocket host that serves one |
 | [`voco-test-sse`](crates/voco-test-sse) | A scripted fake SSE server for tests |
 
 Every crate sets `publish = false`; none is released. The planned crates and

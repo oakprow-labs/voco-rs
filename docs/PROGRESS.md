@@ -86,7 +86,7 @@ Overall score: 55%.
 | Speech backends | First TTS backend (Kokoro) | M6 | missing | none: not started |
 | Speech backends | Fallback STT (whisper.cpp), docs and NOTICE for CC-BY models | M11 | missing | none: not started |
 | Demo app | Tauri demo app | M6a | missing | none: not started |
-| Full duplex | Heard text and history cut at the played sample on barge-in | M7 | verified | `crates/voco-core/tests/full_duplex.rs:213` |
+| Full duplex | Heard text and history cut on barge-in to the TTS chunks that finished playing | M7 | verified | `crates/voco-core/tests/full_duplex.rs:213` |
 | Full duplex | Far-end tap from the audio engine | M7 | verified | `crates/voco-audio/tests/far_end.rs:61` |
 | Full duplex | Reframer between the engine and the echo canceller | M7 | verified | `crates/voco-aec/tests/reframe.rs:81` |
 | Full duplex | Echo canceller: the `Aec` trait and a pass-through fake | M7 | verified | `crates/voco-aec/tests/aec.rs:36` |
