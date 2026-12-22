@@ -417,15 +417,17 @@ the M5a final-transcript, partials and playback, and heard-text follow-ups.
 ### AG-UI drops heard text once the run has closed
 
 **Limit.** A run closes when Mid `done` and Tts `done` have both been seen,
-which can be before playback ends. `AguiMapper::heard` (like `playback`) emits
-nothing after that.
+which can be before playback ends. It also closes when an event of a later turn
+arrives, such as a partial transcript of the user's barge-in. `AguiMapper::heard`
+(like `playback`) emits nothing after that.
 
 **When it matters.** A barge-in during playback, by a caller that passes Tts
-`done` to the mapper as soon as synthesis ends (M7, M8).
+`done` to the mapper as soon as synthesis ends, or that passes the barge-in's
+transcripts before the interruption is settled (M7, M8).
 
-**Options.** The caller passes Tts `done` when playback ends (works today,
-recommended); the mapper takes an explicit end-of-playback call and holds the
-run open until then.
+**Options.** The caller passes Tts `done` when playback ends and holds a later
+turn's events until it has called `heard` (works today, recommended); the mapper
+takes an explicit end-of-playback call and holds the run open until then.
 
 **Source.** The heard-text follow-up, [api-m5a.md](api-m5a.md).
 
