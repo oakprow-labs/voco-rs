@@ -15,7 +15,7 @@ at the top by every PR would make every PR in flight conflict. PRs into
 ## 0.2.0
 
 The second release from `gpullela/dev` into `main`: the pull requests merged
-into `gpullela/dev` since 0.1.0, #61 to #127 (nightly pull requests carried
+into `gpullela/dev` since 0.1.0, #61 to #129 (nightly pull requests carried
 their task pull requests with them). The public API is provisional; voco-rs
 stays below 1.0 until it is settled.
 
@@ -64,8 +64,9 @@ stays below 1.0 until it is settled.
   unpublished.
 - Rustdoc on the public items of the library crates (#68 to #73, #76 to #78).
 - A nightly CI run with sweeps and mutation shards, `dev gate` and `main gate`
-  jobs (#74), and a workflow that closes pull requests from outside the
-  organisation (#123).
+  jobs (#74), and a workflow meant to close pull requests from outside the
+  organisation (#123); GitHub blocks its trigger, `pull_request_target`, on
+  public repositories by default, so it does not run yet.
 - A progress score, treemap and status table in the README, from
   [docs/PROGRESS.md](docs/PROGRESS.md) (#81, #112, #118).
 - Checks against independent or stdlib peers for the wire format, download
@@ -94,7 +95,11 @@ stays below 1.0 until it is settled.
   (#84).
 - A text delta too long for one line to a child process is split (#100); an
   over-long Mid input line fails in the parent before it is written (#104).
-- The WebSocket adapter sends and answers Close frames (#124).
+- The WebSocket adapter sends and answers Close frames (#124). It refuses a
+  text message holding a newline, and samples that do not come as one binary
+  message of the promised size (#128).
+- `SonoraAec` refuses a frame holding NaN or infinity instead of returning
+  non-finite output from then on (#129).
 - The adapter stops reading from a child once 1 MiB of decoded text and samples
   is waiting (#125).
 - The project uses the organisation's code of conduct (#80).
@@ -104,6 +109,10 @@ stays below 1.0 until it is settled.
 - The Anthropic Mid no longer emits buffered events after a cancel (#63).
 - An MCP turn ends with an error when the Mid sequence numbers run out (#83),
   and the abandon error is recorded at the last one (#101).
+- The adapter delivers events a child wrote in time however late the caller
+  polls; before, a caller slower than `reply_timeout` lost them (#128).
+- `WebSocketHost` ends a run and frees its connection slot when the peer closes
+  after `end` (#128).
 - Concurrent `Store::ensure` calls for one clip in a process download it once
   (#87).
 - The archive pacer is keyed on scheme, host and effective port (#102).
