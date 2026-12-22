@@ -464,8 +464,8 @@ busy task.
 
 ### SSE parsing skips a byte order mark and lone carriage returns
 
-**Limit.** The Mid crates do not strip a leading UTF-8 byte order mark, so the
-first `data:` line of such a stream is lost with no error. A stream whose lines
+**Limit.** The Mid crates do not strip a leading UTF-8 byte order mark, so a
+stream whose first line is a `data:` line loses that line with no error. A stream whose lines
 end in a bare CR is not split and ends in an error. The SSE specification
 accepts both; [api-m5.md](api-m5.md) promises only CRLF and LF.
 
@@ -645,6 +645,22 @@ speculation is discarded.
 cancel (recommended, with real backends).
 
 **Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
+
+### Out-of-process adapter: the hello wait counts the caller's delay
+
+**Limit.** The wait for the peer's hello is judged when the stream is polled. A
+caller that polls once and then leaves the stream alone for longer than
+`reply_timeout` gets a timeout, even if the hello came in time. Later messages
+are not affected.
+
+**When it matters.** For a caller that starts a run and is then busy elsewhere
+for longer than `reply_timeout` (5 s by default).
+
+**Options.** Poll the stream until its first event (works today); run the
+handshake in its own task (recommended if a caller needs it; it changes how a
+cancel and a dropped stream reach the child).
+
+**Source.** 0.2.0 freeze checks; [PR #128](https://github.com/oakprow-labs/voco-rs/pull/128).
 
 ### Out-of-process adapter: a fresh child per run
 

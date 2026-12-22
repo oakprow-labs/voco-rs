@@ -31,8 +31,9 @@ description. Smaller limits that no milestone covers are in
   busy tokio task, one more text delta can follow it. A `CancelToken` is not
   affected.
   [Details](enhancements.md#a-queued-cancel-input-can-be-missed-for-one-event).
-- **The Mid crates do not read every valid SSE stream.** A leading byte order
-  mark loses the first data line, and lines ending in a bare CR end in an error.
+- **The Mid crates do not read every valid SSE stream.** A byte order
+  mark right before the first `data:` line loses that line, and lines ending in a
+  bare CR end in an error.
   No real API is known to send either.
   [Details](enhancements.md#sse-parsing-skips-a-byte-order-mark-and-lone-carriage-returns).
 - **Speculation needs `stt_event` and `end_of_turn`.** Sending `SpeechStarted`
