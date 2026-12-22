@@ -5,7 +5,7 @@
 **A full-duplex voice pipeline for AI, written in Rust: connect the speech-to-text, LLM and text-to-speech models of your choice.**
 
 [![CI](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml)
-[![Licence: Apache-2.0 with Anti-Hypocrite Exclusion](https://img.shields.io/badge/licence-Apache--2.0%20with%20Anti--Hypocrite%20Exclusion-blue.svg)](LICENSE)
+[![Licence: PolyForm Shield 1.0.0, source available](https://img.shields.io/badge/licence-PolyForm%20Shield%201.0.0-blue.svg)](LICENSE)
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
@@ -178,7 +178,17 @@ cargo deny check licenses bans sources
 ## Contributing and licence
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
-[SECURITY.md](SECURITY.md). voco-rs is licensed under the [Apache License 2.0 with Anti-Hypocrite Exclusion](LICENSE): plain Apache-2.0 for everyone except the Excluded Providers the LICENSE names.
+[SECURITY.md](SECURITY.md).
+
+voco-rs is source available under the
+[PolyForm Shield License 1.0.0](LICENSE). In short: anyone may use, change and
+share it for any purpose, including commercial use, except to provide a product
+that competes with voco-rs or with a product the licensor or its affiliates
+provide using it. The [LICENSE](LICENSE) text is what applies. If you pass on
+any part of voco-rs, pass on the licence text or its URL and the
+`Required Notice:` line in [NOTICE](NOTICE). Companies interested in a use the
+licence does not cover can get in touch at <team@oakprow.com>. Earlier commits
+and releases keep the licence they were published under.
 
 [docs/STATUS.md](docs/STATUS.md) is the source of truth for progress, and the
 API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
