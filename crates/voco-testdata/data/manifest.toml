@@ -387,7 +387,7 @@ segment = [
 # LibriSpeech, LJSpeech and MUSAN files come from third-party Hugging Face
 # repositories at pinned commits. Each pinned file was checked once, byte for
 # byte, against the matching member of its upstream archive, so the upstream
-# licence governs (see docs/decisions for the M4b part 3 pull request).
+# licence governs (see docs/adr for the M4b part 3 pull request).
 [[dataset]]
 id = "librispeech"
 name = "LibriSpeech ASR corpus, test-clean"

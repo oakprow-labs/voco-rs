@@ -759,6 +759,8 @@ transport in `McpServer::serve`, sharing the output stream with the library
 
 **Source.** [PR #113](https://github.com/oakprow-labs/voco-rs/pull/113); the MCP and JSON-RPC 2.0 public specifications.
 
+## Text chunking
+
 ### Text chunker: splits are rules over characters, abbreviations are English
 
 **Limit.** `TextChunker` knows a short English abbreviation list, so "Sra.
@@ -915,3 +917,20 @@ the first such backend); small `ChunkerConfig` lengths, which still wait for a
 word or a clause.
 
 **Source.** The engine's reply-half pull request.
+
+## CI
+
+### macOS breaks show only at the release
+
+**Limit.** The macOS jobs (`cpal-macos`, `c-abi-macos`) run only for changes
+going into `main`, so a change that breaks the macOS build or tests can merge
+into `gpullela/dev` unnoticed.
+
+**When it matters.** At a release: the fix is a new commit on `gpullela/dev`,
+which needs its own `nightly-good-*` tag before `main gate` passes.
+
+**Options.** Run the two jobs on a PR into `gpullela/dev` only when it touches
+platform code such as `voco-audio` or `voco-capi` (recommended if breaks turn
+up); or run them on every PR again.
+
+**Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.

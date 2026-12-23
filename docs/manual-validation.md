@@ -150,7 +150,7 @@ session, or leave the files in the checkout and say where); nothing needs to be
 formatted. The agent opens the follow-up PR with them.
 
 - All of step 1 and step 3 pass: M3's hardware check is met. A follow-up PR
-  records the results in `docs/decisions/`, ticks M3 in `docs/plan.md`, and
+  records the results in `docs/adr/`, ticks M3 in `docs/plan.md`, and
   drops "experimental" from the `cpal` feature. Whether `cpal` then becomes a
   default feature is GP's call.
 - Any of them fails: M3 stays open, `cpal` stays experimental and off by

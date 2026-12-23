@@ -9,7 +9,7 @@
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
-[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md) · [Plan](docs/plan.md) · [Decisions](docs/decisions/) · [Enhancements](docs/enhancements.md)
+[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md) · [Plan](docs/plan.md) · [Decisions](docs/adr/) · [Enhancements](docs/enhancements.md)
 
 </div>
 
