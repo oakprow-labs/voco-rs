@@ -2,8 +2,8 @@ use futures::StreamExt;
 use futures::executor::block_on;
 use futures::stream;
 use voco_core::{
-    CancelToken, EchoMid, Event, History, HistoryEntry, Mid, MidInput, MidOutput, ScriptedMid,
-    TextKind, TurnId, Usage,
+    CancelToken, EchoMid, Error, Event, History, HistoryEntry, Mid, MidInput, MidOutput,
+    ScriptedMid, TextKind, TurnId, Usage,
 };
 
 fn earlier() -> MidInput {
@@ -21,18 +21,19 @@ fn question() -> MidInput {
     }
 }
 
-fn outputs(mid: &dyn Mid, input: Vec<MidInput>) -> Vec<MidOutput> {
+fn outputs(mid: &dyn Mid, input: Vec<MidInput>) -> Result<Vec<MidOutput>, Error> {
     let events = input
         .into_iter()
         .zip(0..)
         .map(|(kind, seq)| Event::new(TurnId(3), seq, kind));
     let output = mid.run(stream::iter(events).boxed(), CancelToken::new());
-    block_on(output.map(|event| event.unwrap().kind).collect())
+    let events = block_on(output.collect::<Vec<_>>()).into_iter();
+    events.map(|event| event.map(|event| event.kind)).collect()
 }
 
 #[test]
 fn the_fake_middles_answer_the_text_and_not_the_history() {
-    let echo = [
+    let echo = vec![
         MidOutput::TextDelta {
             text: "echo: how are you".into(),
         },
@@ -40,10 +41,11 @@ fn the_fake_middles_answer_the_text_and_not_the_history() {
             usage: Usage::default(),
         },
     ];
-    assert_eq!(outputs(&EchoMid::new(), vec![earlier(), question()]), echo);
+    let answer = outputs(&EchoMid::new(), vec![earlier(), question()]);
+    assert_eq!(answer, Ok(echo));
 
     let scripted = ScriptedMid::new(|text| vec![text.to_uppercase()]);
-    let answer = outputs(&scripted, vec![earlier(), question()]);
+    let answer = outputs(&scripted, vec![earlier(), question()]).unwrap();
     assert_eq!(answer.len(), 2);
     assert_eq!(
         answer[0],
