@@ -2,7 +2,7 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use support::*;
 use voco_core::{
     AudioFrame, EchoMid, Error, Event, LatencyRow, LoopbackAudioMid, MidInput, MidOutput,
@@ -328,6 +328,22 @@ async fn a_voice_that_says_it_is_done_before_the_flush_is_heard_out() {
     assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
     assert_eq!(out.loud(), 3200);
     assert_eq!(tts.runs.started(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_waits_for_the_end_of_its_input_is_heard() {
+    let batch = tts(|_, input| {
+        let whole = input.collect::<Vec<_>>().map(futures::stream::iter);
+        voice(whole.flatten_stream().boxed(), 80, 1600, RATE)
+    });
+    let out = Setup {
+        tts: batch,
+        ..talking()
+    }
+    .run(5000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    assert_eq!(out.loud(), 3200);
 }
 
 #[tokio::test(start_paused = true)]

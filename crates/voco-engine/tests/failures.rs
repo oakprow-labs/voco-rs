@@ -68,18 +68,16 @@ async fn a_middle_error_ends_only_its_turn() {
 #[tokio::test(start_paused = true)]
 async fn a_middle_that_ends_without_done_or_asks_for_a_tool_fails() {
     let call = voco_core::ToolCall::new("1".into(), "f".into(), "{}".into());
-    for items in [
-        vec![(0, Ok(delta("Half a")))],
-        vec![(0, Ok(MidOutput::ToolCall(call)))],
+    let calls = vec![(0, Ok(MidOutput::ToolCall(call))), (0, Ok(done()))];
+    let refused = Error::Unsupported("the engine runs no tools, and f was called".into());
+    let half = vec![(0, Ok(delta("Half a")))];
+    for (items, error) in [
+        (half, backend("it ended before its reply was done")),
+        (calls, refused),
     ] {
-        let out = mid_first(items, false).run(9000).await;
-        assert!(matches!(
-            out.outcomes()[0],
-            TurnOutcome::Failed {
-                stage: EngineStage::Mid,
-                ..
-            }
-        ));
+        let stage = EngineStage::Mid;
+        let failed = TurnOutcome::Failed { stage, error };
+        first_fails(mid_first(items, false), failed).await;
     }
 }
 
@@ -130,6 +128,114 @@ async fn only_the_heard_part_of_a_failed_reply_is_kept() {
     });
     let out = first_fails(setup, failed(EngineStage::Tts, "x")).await;
     assert_eq!(out.history()[..2], [("hi", false), ("Hello there.", true)]);
+}
+
+/// A voice that speaks `phrases` phrases of 500 ms at `rate` and fails 1.5 s after the last.
+fn fails_late(phrases: usize, rate: u32) -> std::sync::Arc<FakeTts> {
+    tts(move |_, input| {
+        let broken = futures::stream::once(async {
+            tokio::time::sleep(ms(1500)).await;
+            Err(backend("x"))
+        });
+        voice(input, 80, rate as usize / 2, rate)
+            .take(phrases)
+            .chain(broken)
+            .boxed()
+    })
+}
+
+/// The rates of the voice and the device.
+const RATES: [(u32, u32); 5] = [
+    (16_000, 16_000),
+    (24_000, 48_000),
+    (16_000, 48_000),
+    (24_000, 44_100),
+    (48_000, 16_000),
+];
+
+#[tokio::test(start_paused = true)]
+async fn a_phrase_that_played_out_is_kept_at_any_rate() {
+    for (rate, device_rate) in RATES {
+        for (phrases, heard) in [(1, "Hello there."), (2, "Hello there. Bye.")] {
+            let out = Setup {
+                device_rate,
+                tts: fails_late(phrases, rate),
+                ..talking()
+            }
+            .run(9000)
+            .await;
+            assert_eq!(out.outcomes(), [failed(EngineStage::Tts, "x")]);
+            let expected = [("hi", false), (heard, true)];
+            assert_eq!(out.history(), expected, "{rate} Hz on {device_rate} Hz");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phrase_that_played_out_is_kept_when_the_middle_stalls_or_a_stop_comes() {
+    let stalls = || {
+        let phrases = vec![(100, Ok(delta("Hello there. "))), (50, Ok(delta("Bye. ")))];
+        Setup {
+            mid: mid(move |_, input| timed(asked(input), phrases.clone()).chain(hang()).boxed()),
+            device_rate: 48_000,
+            tts: tts(|_, input| voice(input, 80, 12_000, 24_000)),
+            options: options().with_mid_limit(ms(3000)),
+            ..talking()
+        }
+    };
+    let ends = [
+        (4500, TurnOutcome::Stopped),
+        (9000, timed_out(EngineStage::Mid, 3000)),
+    ];
+    for (stop, outcome) in ends {
+        let out = stalls().run(stop).await;
+        assert_eq!(out.outcomes(), [outcome]);
+        assert_eq!(out.history(), [("hi", false), ("Hello there. Bye.", true)]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phrase_counts_as_heard_from_its_last_sample_at_any_rate() {
+    // The device takes the last of the first phrase at 3375 ms and of the second at 3875 ms.
+    let kept = [
+        (3370, None),
+        (3380, Some("Hello there.")),
+        (3870, Some("Hello there.")),
+        (3880, Some("Hello there. Bye.")),
+    ];
+    for (rate, device_rate) in RATES {
+        for (stop, heard) in kept {
+            let out = Setup {
+                device_rate,
+                tts: fails_late(2, rate),
+                ..talking()
+            }
+            .run(stop)
+            .await;
+            let reply = heard.map(|text| (text, true));
+            let expected: Vec<_> = [("hi", false)].into_iter().chain(reply).collect();
+            let case = format!("{rate} Hz on {device_rate} Hz at {stop} ms");
+            assert_eq!(out.history(), expected, "{case}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_microphone_is_ignored_after_a_failed_reply_that_was_heard() {
+    // The voice fails 1.5 s after its phrase, or at once and unheard.
+    for (phrases, delay) in [(1, 200), (0, 0)] {
+        let out = Setup {
+            tts: fails_late(phrases, RATE),
+            speech: vec![(1000, 2000), (2700, 6000)],
+            ..talking()
+        }
+        .run(6000)
+        .await;
+        let ended = out.turns()[0].0;
+        // Speech takes 100 ms to confirm.
+        let again = ended + delay + 90;
+        assert!((again..=again + 10).contains(&out.starts()[1]), "{phrases}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
