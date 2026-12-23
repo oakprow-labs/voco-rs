@@ -144,3 +144,12 @@ pass `TurnId(0)` except three in `barge_in.rs`, in
 `the_next_turn_starts_with_a_fresh_tracker`, which pass `TurnId(1)`: they report
 a position in turn 1, and with `TurnId(0)` they would be the stale report that is
 now dropped. New cases for the turn id are in `tests/played_turn.rs`.
+
+## The engine's reply half: when a long talker's next turn starts
+
+`speech_past_the_longest_utterance_goes_on_in_new_turns` in
+`crates/voco-engine/tests/listening.rs` listed the start times of four turns. A
+turn now has a middle and ends when its answer is over, up to one 10 ms tick
+after the transcript, so those times moved. The test now checks the time of the
+first transcript, which did not move, and that every turn starts 100 ms after
+the one before it ended. The four turns and their outcomes are checked as before.
