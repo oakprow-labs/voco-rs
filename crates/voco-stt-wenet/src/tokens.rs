@@ -26,6 +26,7 @@ impl Tokens {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }

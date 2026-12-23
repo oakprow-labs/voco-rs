@@ -223,6 +223,85 @@ Not a milestone yet: it waits on the owner's decision.
 
 **Source.** Licence checks of 2026-12-15: https://huggingface.co/FireRedTeam/FireRedVAD, https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0, https://github.com/snakers4/silero-vad/wiki/FAQ, https://raw.githubusercontent.com/NVIDIA/NeMo/main/LICENSE, https://raw.githubusercontent.com/MontrealCorpusTools/Montreal-Forced-Aligner/main/LICENSE, https://mfa-models.readthedocs.io/en/latest/acoustic/English/English%20MFA%20acoustic%20model%20v3_0_0.html, https://github.com/sonos/tract.
 
+## Speech-to-text
+
+### WeNet: many errors in noise
+
+**Limit.** The model of `voco-stt-wenet` was trained on read speech without
+added noise. On 50 LibriSpeech test-clean clips it got 4.9% of the words
+wrong; with white noise mixed in it was 9.9% at 15 dB and 58% at 5 dB.
+Conversational and accented speech and real microphones are not measured. It
+knows only English and writes neither punctuation nor capitals.
+
+**When it matters.** In a room with a fan, traffic or other voices.
+
+**Options.** Try recordings from real microphones first, then change the model
+if they are poor (recommended); a streaming Zipformer got 4.5% and 12% wrong in
+the same noise, but music under share-alike terms was in its training data, so
+it needs the owner's decision; clean the audio before the model.
+
+**Source.** The WeNet speech-to-text pull requests.
+
+### WeNet: an invented word at the end
+
+**Limit.** The model sometimes makes up a short word, such as "but" or "again",
+in the silence after the speech. `voco-stt-wenet` adds 320 ms of silence at the
+end, because without it the last word is often lost. In 400 runs over 50
+LibriSpeech clips, each cut at the end of its speech, 13 ended in an invented
+word and none lost a word for want of silence. With only as much silence as
+fills the last chunk, 4 ended in an invented word and 41 missed the last word;
+9 still miss it with 320 ms, as they do with 480 ms.
+
+**When it matters.** When the last word decides something, as in a command.
+
+**Options.** Keep 320 ms (recommended: a lost word is worse, and there are fewer
+errors in all); 200 ms, with 8 invented words but 11 missed ones; drop a last
+word that the model is unsure of, which needs a measured limit.
+
+**Source.** The WeNet speech-to-text pull requests.
+
+### WeNet: partials come every 640 ms
+
+**Limit.** The run sends text after each chunk of 640 ms, so a word can show
+up more than half a second after it was said. The final is not affected.
+
+**When it matters.** For live captions, and for speculative replies, which
+start from a partial that stays the same.
+
+**Options.** Keep it (recommended until someone needs faster partials); chunks
+of 320 ms, which the same model file allows, at 5.4% of words wrong and twice
+the computing time.
+
+**Source.** The WeNet speech-to-text pull requests.
+
+### WeNet: the caller has to end each utterance
+
+**Limit.** [`Stt::run`](../crates/voco-core/src/types.rs) has no message for
+the end of an utterance, so the end of the audio stream is that message and
+every utterance is a run of its own.
+
+**When it matters.** For a caller that wants one run over a whole call.
+
+**Options.** Keep one run per utterance, as the half-duplex engine does it
+(recommended); add an input message for the end of speech to the trait, which
+changes `voco-core` and every backend.
+
+**Source.** The WeNet speech-to-text pull requests.
+
+### `rten` runs the WeNet model without its optimiser
+
+**Limit.** The ONNX file gives three lengths that differ the same name, and
+`rten` 0.28.0 takes them for equal when it optimises, so the model is loaded
+with that turned off. No clear cost in speed was measured.
+
+**When it matters.** When a new version of `rten` makes optimising worth more.
+
+**Options.** Run the test `the_optimiser_still_breaks_the_model` with each new
+version and turn optimising on once it fails (recommended); report the case to
+`rten`.
+
+**Source.** The WeNet speech-to-text pull requests.
+
 ## Echo cancellation
 
 ### Double talk with the sonora backend is unmeasured
