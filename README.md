@@ -93,7 +93,7 @@ from 60%, Partial below that, Missing at 0.
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
-| Speech backends | Missing | No speech-to-text or text-to-speech backend: M6 is not started |
+| Speech backends | Missing | No speech-to-text or text-to-speech backend works yet (M6) |
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
