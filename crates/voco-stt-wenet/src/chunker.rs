@@ -9,6 +9,9 @@ const STEP_FRAMES: usize = 64;
 pub(crate) const STEP_SAMPLES: usize = STEP_FRAMES * 160;
 /// Samples a chunk reads beyond its step.
 const LOOK_AHEAD: usize = (CHUNK_FRAMES - STEP_FRAMES - 1) * 160 + 400;
+/// Samples of silence the steps cover after the audio, 320 ms: the model gives a token up to that
+/// long after its sound.
+const SILENCE: usize = 5_120;
 
 pub(crate) type Chunk = [[f32; Fbank::BINS]];
 
@@ -36,14 +39,13 @@ impl Chunker {
         Ok(())
     }
 
-    /// Ends the utterance: adds silence until the steps of the chunks cover all of its audio.
-    ///
-    /// That takes one chunk, or two if the audio ends within the look-ahead of the last one.
+    /// Ends the utterance: adds silence until the steps of the chunks cover all of its audio and
+    /// 320 ms more, which takes one or two chunks.
     pub(crate) fn finish<E>(mut self, score: impl FnMut(&Chunk) -> Result<(), E>) -> Result<(), E> {
-        let steps = self.samples.div_ceil(STEP_SAMPLES);
-        if steps == 0 {
+        if self.samples == 0 {
             return Ok(());
         }
+        let steps = (self.samples + SILENCE).div_ceil(STEP_SAMPLES);
         let silence = steps * STEP_SAMPLES + LOOK_AHEAD - self.samples;
         self.push(&vec![0.0; silence], score)
     }
