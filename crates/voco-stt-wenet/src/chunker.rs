@@ -100,18 +100,19 @@ mod tests {
         assert!(chunks[1] == frames[64..131]);
     }
 
+    /// The steps have to reach 320 ms past the audio: up to 5,120 samples into a step leave room.
     #[test]
-    fn the_end_is_padded_until_the_steps_cover_the_audio() {
+    fn the_end_is_padded_until_the_steps_cover_the_audio_and_the_silence_after_it() {
         for (samples, live, all) in [
             (0, 0, 0),
             (1, 0, 1),
             (399, 0, 1),
-            (10_240, 0, 1),
-            (10_241, 0, 2),
+            (5_120, 0, 1),
+            (5_121, 0, 2),
             (10_959, 0, 2),
             (10_960, 1, 2),
-            (20_480, 1, 2),
-            (20_481, 1, 3),
+            (15_360, 1, 2),
+            (15_361, 1, 3),
             (21_199, 1, 3),
             (21_200, 2, 3),
         ] {
