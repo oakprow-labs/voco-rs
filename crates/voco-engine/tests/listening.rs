@@ -188,6 +188,24 @@ impl<F: Future<Output = TurnId> + Send + 'static> IntoStreamOf for F {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_hint_is_forgotten_when_the_user_goes_on() {
+    let stt = stt(|_, audio| {
+        let hint = vec![(0, Ok(SttEvent::EndOfTurnHint { p: 0.1 }))];
+        let last = drained(audio).into_stream_of(Event::new(T0, 9, heard("x")));
+        timed(async { T0 }, hint).chain(last).boxed()
+    });
+    let out = Setup {
+        stt,
+        speech: vec![(1000, 1500), (1900, 2500)],
+        ..Setup::default()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.turns().len(), 1);
+    assert_eq!(row(&out.turns()[0].3, LatencyRow::Endpointing), Some(600));
+}
+
+#[tokio::test(start_paused = true)]
 async fn finals_sent_while_the_user_speaks_are_parts_of_one_utterance() {
     let ends_with = |last: Vec<(u64, Result<SttEvent, Error>)>| {
         stt(move |_, audio| {
