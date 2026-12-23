@@ -14,6 +14,6 @@ categories = ["multimedia::audio", "external-ffi-bindings"]
 workspace = true
 
 [dependencies]
-voco-core = { version = "0.1.0", path = "../voco-core" }
-voco-wire = { version = "0.1.0", path = "../voco-wire" }
+voco-core = { version = "0.2.0", path = "../voco-core" }
+voco-wire = { version = "0.2.0", path = "../voco-wire" }
 futures = "0.3.34"

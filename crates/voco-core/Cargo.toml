@@ -17,5 +17,5 @@ workspace = true
 futures = "0.3.34"
 
 [dev-dependencies]
-voco-audio = { version = "0.1.0", path = "../voco-audio" }
+voco-audio = { version = "0.2.0", path = "../voco-audio" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

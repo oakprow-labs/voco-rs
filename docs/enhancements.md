@@ -93,6 +93,53 @@ language when a non-English STT backend lands.
 
 **Source.** [api-m8a.md](api-m8a.md), "Defaults" and "Text cue".
 
+### Direct turn signals leave a running speculation behind
+
+**Limit.** `Conversation::handle` accepts turn signals while a speculation is
+running without telling the `Speculator`. `handle(SpeechStarted)` returns
+`Cancel(Spec)`, but the next `end_of_turn` can still promote that cancelled
+speculation and hand its buffered text to TTS. After `handle(EndOfTurn)`, the
+next turn's `SpeechStarted` through `stt_event` returns `InvalidTransition`,
+and the step that carries `StartTurn` is lost. The `stt_event` and
+`end_of_turn` route is correct.
+
+**When it matters.** For a caller that uses speculation and drives these two
+signals through `handle`.
+
+**Options.** Make `handle` abandon the speculation on either signal
+(recommended: no signature change); refuse the two signals while speculating;
+document `stt_event` and `end_of_turn` as the only routes.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-core/src/duplex.rs`.
+
+### `LatencyTracer` can bring back an evicted turn
+
+**Limit.** The tracer remembers the last evicted turn id, not the largest. If
+turns are first recorded out of id order, an evicted turn can be recreated as a
+partial trace, pushing out a live one, where `record` should return
+`TurnEvicted`.
+
+**When it matters.** Only for a caller that records turns for the first time
+out of id order.
+
+**Options.** Keep the larger of the old and new evicted ids (recommended: one
+line); document that first records must come in id order.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-core/src/latency.rs`.
+
+### Speculation counters are not saturating
+
+**Limit.** `SpeculationStats` adds backend token counts and caller durations
+without overflow checks of its own: absurd values panic, or wrap the token
+count in a build without overflow checks.
+
+**When it matters.** Only with a backend that reports token counts near
+`u64::MAX`, or durations near `Duration::MAX`.
+
+**Options.** Use saturating additions (recommended); leave them.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-core/src/speculation.rs`.
+
 ## Voice activity detection
 
 ### Silero backend and its licence
@@ -116,7 +163,8 @@ open question 9.
 **Limit.** The silence endpointer's threshold (0.5), minimum speech (96 ms) and
 minimum silence (320 ms) are starting points.
 
-**When it matters.** When the M4 clip set exists (M4a).
+**When it matters.** Now that the real clips are pinned (M4b): before the
+defaults are relied on for real speech.
 
 **Options.** Tune them against the clip set (recommended).
 
@@ -167,7 +215,7 @@ note now says "up to one device buffer"); leave the name.
 **When it matters.** When anyone needs to know what the detector learned from, for commercial use, audits or reproducibility. It is also the open question in M4's acceptance check.
 
 **Options.**
-1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech, MUSAN and AMI (CC BY 4.0) and LJSpeech (public domain). The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights would be released under Apache-2.0, with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
+1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech, MUSAN and AMI (CC BY 4.0) and LJSpeech (public domain). The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights' licence is GP's call (the code is now under PolyForm Shield 1.0.0); they would ship with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
 2. Use FireRedVAD (Apache-2.0 code and weights), whose training data is undocumented.
 3. Keep earshot.
 
@@ -216,21 +264,35 @@ speech meanwhile.
 **Source.** M4b pull requests #26, #27 and #29; the LibriTTS PR; VCTK zip probed
 2026-12-15 (https://datashare.ed.ac.uk/bitstream/handle/10283/3443/VCTK-Corpus-0.92.zip).
 
-### Nightly real-data job
+### `read_flac` trusts the frames of a FLAC stream
 
-**Limit.** Spec M4a and M4b ask for a nightly job that runs the real-data
-checks (`VOCO_REAL_DATA=1`) and publishes pass or fail without gating PRs.
-None exists: it needs a new file under `.github/workflows/`, which is
-protected.
+**Limit.** `read_flac` checks only the stream info for 16-bit mono. A frame
+with more channels or another sample size is decoded anyway, and a fixed or LPC
+subframe can predict past 16 bits, so it returns `Ok` with interleaved samples
+or values outside `-1.0..=1.0`, against its documentation.
 
-**When it matters.** Until it exists, the real-data checks run only by hand.
+**When it matters.** Only for a crafted or damaged file. The bundled clips are
+pinned by SHA-256.
 
-**Options.** A scheduled workflow running
-`VOCO_REAL_DATA=1 cargo test -p voco-testdata --features fetch` with the
-user cache kept between runs (recommended, waits on GP); or a documented
-manual command only.
+**Options.** Check each frame's channels and sample size, and each sample's
+range, and return `InvalidFlac` (recommended); narrow the documentation to
+trusted files.
 
-**Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
+**Source.** 0.2.0 freeze checks; `crates/voco-testdata/src/flac.rs`.
+
+### `read_flac` decodes everything before checking the sample count
+
+**Limit.** The whole stream is decoded before its length is compared with the
+stream info, so a small file of constant subframes allocates far more than its
+size before the error (about 260 MB of memory for 13 KB), and with no promised
+count there is no bound.
+
+**When it matters.** Only if the reader is given untrusted files.
+
+**Options.** Stop as soon as the decoded count passes the promised total, and
+set a fixed cap when none is promised (recommended); leave it for trusted files.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-testdata/src/flac.rs`.
 
 ### `write_wav` writes a short header past 4 GiB of data
 
@@ -380,7 +442,86 @@ Mid with the promotion.
 
 **Source.** [api-m8b.md](api-m8b.md), "Match"; M8b pull request.
 
+## Streaming middles
+
+### A queued `Cancel` input can be missed for one event
+
+**Limit.** A Mid run checks its input for a waiting `MidInput::Cancel` without
+blocking. When the input is a tokio channel and the consuming task has used up
+tokio's cooperative budget, the check reads as empty, and one buffered text
+delta, possibly with `Done`, is emitted after the cancel. A `CancelToken` is not
+affected. Both Mid crates share this.
+
+**When it matters.** For a caller that cancels only through the input, from a
+busy task.
+
+**Options.** Run the check under `tokio::task::coop::unconstrained`
+(recommended, untried; it needs tokio's `rt` feature); cancel through the
+`CancelToken` as well (works today).
+
+**Source.** 0.2.0 freeze checks; `src/run.rs` in `voco-mid-anthropic` and
+`voco-mid-openai-compat`.
+
+### SSE parsing skips a byte order mark and lone carriage returns
+
+**Limit.** The Mid crates do not strip a leading UTF-8 byte order mark, so a
+stream whose first line is a `data:` line loses that line with no error. A stream whose lines
+end in a bare CR is not split and ends in an error. The SSE specification
+accepts both; [api-m5.md](api-m5.md) promises only CRLF and LF.
+
+**When it matters.** With a server or proxy that sends either. No real API is
+known to.
+
+**Options.** Strip one leading mark and accept a lone CR as a line end
+(recommended); strip the mark only.
+
+**Source.** 0.2.0 freeze checks; `src/sse.rs` in both Mid crates.
+
 ## Agent integrations
+
+### An out-of-order event ends an MCP turn silently
+
+**Limit.** When the `TurnGate` refuses a repeated or late-seq event, `voco-mcp`
+stops reading that stream instead of skipping the event. For a Mid stream the
+later deltas and `done` are lost, and the session goes idle with no `done` and
+no `error`. The TTS stream is handled the same way.
+
+**When it matters.** With a Mid or TTS backend that breaks the rising-seq rule.
+The built-in ones do not.
+
+**Options.** Skip the refused event and keep reading while the session is still
+responding (recommended); record an `error` event that gives the reason.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-mcp/src/session.rs`.
+
+### AG-UI: ending a turn with no events does not close it
+
+**Limit.** `AguiMapper::cancel_turn` and `finish_turn` do nothing for a turn
+that was never started or given an event. A late event of that turn then opens a
+run; if a newer run is open, it is cancelled and the newer turn's later events
+are dropped.
+
+**When it matters.** For a caller that passes a cancelled turn's late events to
+the mapper without a `TurnGate`.
+
+**Options.** Mark the turn closed on either call even when it was never open
+(recommended); have callers filter with a `TurnGate` (works today).
+
+**Source.** 0.2.0 freeze checks; `crates/voco-agui/src/mapper.rs`.
+
+### An MCP session keeps every event
+
+**Limit.** A `voco-mcp` session stores every event of every turn for as long as
+it lives, about 7 KiB a turn with the fakes, and `stream_events` from cursor 0
+returns all of them in one reply.
+
+**When it matters.** For long conversations.
+
+**Options.** Keep a bounded window and report a cursor that has fallen out of it
+(recommended); trim events already read; cap the size of one reply, which does
+not bound memory.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-mcp/src/session.rs`.
 
 ### TTS errors are not recorded in MCP sessions
 
@@ -505,20 +646,37 @@ cancel (recommended, with real backends).
 
 **Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
 
+### Out-of-process adapter: the hello wait counts the caller's delay
+
+**Limit.** The wait for the peer's hello is judged when the stream is polled. A
+caller that polls once and then leaves the stream alone for longer than
+`reply_timeout` gets a timeout, even if the hello came in time. Later messages
+are not affected.
+
+**When it matters.** For a caller that starts a run and is then busy elsewhere
+for longer than `reply_timeout` (5 s by default).
+
+**Options.** Poll the stream until its first event (works today); run the
+handshake in its own task (recommended if a caller needs it; it changes how a
+cancel and a dropped stream reach the child).
+
+**Source.** 0.2.0 freeze checks; [PR #128](https://github.com/oakprow-labs/voco-rs/pull/128).
+
 ### Out-of-process adapter: a fresh child per run
 
-**Limit.** `AdapterStt` and `AdapterTts` launch a new child for every `run`,
-plus one at `start` to read the capabilities. A backend that loads a model at
-start pays that load on every run.
+**Limit.** `AdapterStt`, `AdapterTts` and `AdapterMid` launch a new child, or
+open a new WebSocket connection, for every `run`, plus one at `start` to read
+the capabilities. A child process that loads a model at start pays that load on
+every run.
 
-**When it matters.** For real STT and TTS backends behind the adapter whose
+**When it matters.** For real STT, TTS and Mid backends behind the adapter whose
 model load takes longer than a turn can wait, especially a TTS run per turn.
 
 **Options.**
 
 - Keep one child per adapter and run turns on it, with a session id in the
-  wire format and a restart when the child dies (recommended, with M9a's
-  WebSocket part, which needs sessions too).
+  wire format and a restart when the child dies (recommended; the WebSocket
+  transport has no sessions yet: one connection is one run).
 - Keep a pool of warm children that have done the handshake, started ahead of
   each run.
 

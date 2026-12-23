@@ -131,3 +131,16 @@ overall score goes from 58% to 55%, `score.svg` follows, Middles goes from
 Works to Mostly works in the README's status table, and the Test data,
 Bindings and Middles area percentages in the treemaps fall (GP, 2026-12-20:
 "keep with tweak").
+
+## PR 65: `played_up_to` takes a turn id
+
+`Conversation::played_up_to` gained a leading `TurnId` argument, so every
+existing call in `crates/voco-core/tests` (`barge_in.rs`,
+`conversation_speculation.rs`, `full_duplex.rs`, `full_duplex_rates.rs`,
+`overlap.rs` and `overlap_acceptance.rs`) now passes the turn the position
+belongs to. Expected values are unchanged, and no case was removed. All calls
+pass `TurnId(0)` except three in `barge_in.rs`, in
+`late_audio_of_the_cancelled_turn_is_not_played` and
+`the_next_turn_starts_with_a_fresh_tracker`, which pass `TurnId(1)`: they report
+a position in turn 1, and with `TurnId(0)` they would be the stale report that is
+now dropped. New cases for the turn id are in `tests/played_turn.rs`.
