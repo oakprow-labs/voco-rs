@@ -93,7 +93,7 @@ from 60%, Partial below that, Missing at 0.
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
-| Speech backends | Missing | No speech-to-text or text-to-speech backend: M6 is not started |
+| Speech backends | Missing | No speech-to-text or text-to-speech backend works yet (M6) |
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
@@ -117,6 +117,7 @@ the next release.
 | [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad`, the silence `Endpointer` and the end-of-turn hold logic |
 | [`voco-engine`](crates/voco-engine) | `HalfDuplexEngine`: a spoken conversation, one side at a time, over any `Stt`, `Mid` and `Tts`; tested on fakes, without barge-in |
+| [`voco-tts-phonon`](crates/voco-tts-phonon) | A text-to-speech stage for the Phonon 31m English model on the CPU; in progress, tested on a fake speech engine, and no model is connected yet |
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
 | [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |

@@ -45,3 +45,10 @@ MUSAN: A Music, Speech, and Noise Corpus
   Paper: Snyder, Chen and Povey, "MUSAN: A Music, Speech, and Noise Corpus", arXiv, 2015, arXiv:1510.08484.
   Changes: none. Ten WAV files of the noise/free-sound folder (dataset musan in crates/voco-testdata/data/manifest.toml) are fetched at test time, from a Hugging Face copy whose bytes were checked against musan.tar.gz from OpenSLR, and used unchanged. MUSAN's noise/free-sound/LICENSE says these recordings were marked as in the public domain on Freesound (https://freesound.org/). The audio is not included in this repository and is not redistributed.
   The MUSAN material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
+
+Phonon 31m English
+  Gradium.
+  Licensed under Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
+  Source: https://huggingface.co/gradium/phonon-31m-en at revision a924866d9e6e2ad91fc3c797d3ef28587f021026 (licence file: https://huggingface.co/gradium/phonon-31m-en/blob/a924866d9e6e2ad91fc3c797d3ef28587f021026/LICENSE)
+  Phonon builds on Pocket TTS (https://github.com/kyutai-labs/pocket-tts) and the Mimi codec, developed by Kyutai.
+  Changes: none. crates/voco-tts-phonon reads the model, its tokenizer and its default voice from a directory the user names. The files are not included in this repository, and it neither downloads nor redistributes them.

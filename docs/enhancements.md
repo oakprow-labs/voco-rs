@@ -381,6 +381,44 @@ bound, which still lets an overcommitted allocation fail later on the zero-fill.
 **Source.** 0.1.0 freeze stress test (aec shard); `crates/voco-aec/src/reframe.rs`;
 [api-m7.md](api-m7.md), "Follow-up: reframing into the backend's fixed frames".
 
+## Text-to-speech
+
+### Phonon: a third quick interruption waits for the model
+
+**Limit.** The model stops only between two steps, so the speech of a
+cancelled run goes on computing for a while on its own thread. A new run starts
+beside at most two such speeches (`OLD_SPEECHES` in `speeches.rs`); with three
+of them left it waits until one has stopped. The count is per `PhononTts`, so
+conversations that share one also share the wait. Runs that nobody has cancelled
+are not limited: when many of them are cancelled together, all their speeches
+compute until they stop.
+
+**When it matters.** When someone interrupts several times within a second, or
+when many conversations share one `PhononTts`.
+
+**Options.** Keep it (recommended: without a bound, each interruption adds a
+speech that slows down all the others); count per conversation, once a server
+runs many of them on one model; ask the `ptts` authors for a way to stop within
+a step.
+
+**Source.** The Phonon run-loop pull request.
+
+### Phonon: a cancel token wakes a waiting caller only after the current step
+
+**Limit.** A `CancelToken` wakes nobody. A caller that polls again sees the
+cancel at once. One that is already waiting for audio is woken by the run's
+thread, which looks at the token every 5 ms while it waits but not while the
+model computes a chunk.
+
+**When it matters.** For a caller that cancels the token from one task, goes on
+waiting in another, and needs the stream to end within a few milliseconds.
+
+**Options.** Drop the stream or send `TtsInput::Cancel`, which both take effect
+at once (recommended, no change); give `CancelToken` a way to register a waker,
+which changes `voco-core` and would serve every backend.
+
+**Source.** The Phonon run-loop pull request.
+
 ## Speculative generation
 
 ### Speculative TTS is not routed by `Conversation`

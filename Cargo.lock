@@ -1953,6 +1953,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-tts-phonon"
+version = "0.2.0"
+dependencies = [
+ "futures",
+ "sha2",
+ "voco-core",
+]
+
+[[package]]
 name = "voco-vad"
 version = "0.2.0"
 dependencies = [
