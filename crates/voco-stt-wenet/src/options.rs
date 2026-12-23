@@ -11,7 +11,7 @@ pub struct WenetOptions {
     /// Which weights to load. Default [`WenetModel::Fp32`].
     pub model: WenetModel,
     /// CPU threads that all runs of the stage together compute on. Default 1, which is enough
-    /// for live speech.
+    /// for live speech. The number is ignored if the system cannot start that many threads.
     pub threads: NonZeroUsize,
 }
 
