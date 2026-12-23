@@ -23,7 +23,7 @@ pub struct EngineOptions {
     pub max_utterance: Duration,
     /// Longest wait for audio from the microphone while the user speaks. Default 2 s.
     pub capture_limit: Duration,
-    /// Longest wait for the transcript once the user's turn is over. Default 5 s.
+    /// Longest wait for the whole transcript, which is for the speech-to-text stage to end its stream, once the user's turn is over. Words that came before the limit were reported but are not answered. A stage that starts to compute only when the turn is over needs a limit that suits the longest utterance. Default 5 s.
     pub stt_limit: Duration,
 }
 

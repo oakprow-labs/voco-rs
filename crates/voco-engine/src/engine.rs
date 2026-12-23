@@ -53,8 +53,9 @@ impl<V: Vad> HalfDuplexEngine<V> {
 
     /// Listens on `audio` until `stop` is cancelled, and returns what was said.
     ///
-    /// It must run on a tokio runtime with time enabled. A turn that fails is reported in
-    /// [`EngineEvent::TurnEnded`] and the engine listens on. Turn ids rise from 0 in each call.
+    /// It must run on a tokio runtime with time enabled. Audio captured before the call is
+    /// ignored. A turn that fails is reported in [`EngineEvent::TurnEnded`] and the engine
+    /// listens on. Turn ids rise from 0 in each call.
     ///
     /// `stop` is noticed within 10 ms. Then, and also when the future is dropped, the stage's
     /// token is cancelled and its stream is dropped. The engine starts no task of its own.
