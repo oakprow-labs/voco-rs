@@ -781,9 +781,10 @@ commit SHA, but that commit's `action.yaml` runs the image
 `ghcr.io/ossf/scorecard-action:v2.6.0`, by tag and not by digest. Whoever can
 push that image can change what runs without a change here.
 
-**When it matters.** If the upstream registry account is taken over. The job's
-token can read this public repository and write code scanning results, nothing
-else.
+**When it matters.** If the upstream registry account is taken over. The one
+permission of the job's `GITHUB_TOKEN` is to write code scanning results, and
+`cache-mode: none` keeps the job out of the Actions caches that other workflows
+restore.
 
 **Options.** Keep the action as it is and update the SHA with each release
 (recommended); or call the image by digest with
