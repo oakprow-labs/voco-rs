@@ -133,6 +133,28 @@ async fn only_the_heard_part_of_a_failed_reply_is_kept() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn audio_still_queued_when_a_reply_fails_is_not_played() {
+    let setup = Setup {
+        speech: vec![(1000, 2000)],
+        tts: tts(|_, input| {
+            let broken = futures::stream::once(async {
+                tokio::time::sleep(ms(200)).await;
+                Err(backend("x"))
+            });
+            let second_of_audio = voice(input, 80, 16_000, RATE).take(1);
+            second_of_audio.chain(broken).boxed()
+        }),
+        ..twice()
+    };
+    let out = setup.run(9000).await;
+    assert_eq!(out.outcomes(), [failed(EngineStage::Tts, "x")]);
+    // Audio arrives at 2880 ms and the voice fails at 3080 ms.
+    let loud = out.loud();
+    assert!((190 * 16..=210 * 16).contains(&loud), "{loud} loud samples");
+    assert_eq!(out.history(), [("hi", false)]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn audio_for_text_that_was_never_sent_fails_the_turn() {
     let setup = tts_first(|events| {
         events

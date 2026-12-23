@@ -165,10 +165,10 @@ async fn events_of_another_turn_and_repeats_are_dropped() {
             .boxed()
     });
     let tts = tts(|_, input| {
-        voice(input, 10, 160, RATE)
+        voice(input, 50, 160, RATE)
             .flat_map(|event| {
                 let event = event.unwrap();
-                let stale = Event::new(TurnId(77), event.seq, event.kind.clone());
+                let stale = Event::new(TurnId(77), event.seq, TtsOutput::Done);
                 futures::stream::iter([Ok(stale), Ok(event.clone()), Ok(event)])
             })
             .boxed()
@@ -195,8 +195,7 @@ async fn speech_is_resampled_to_the_device_and_none_is_lost() {
     .run(8000)
     .await;
     assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
-    let loud = out.loud();
-    assert!((95_900..=96_100).contains(&loud), "{loud} loud samples");
+    assert_eq!(out.playback.played_frames(), 96_000);
 }
 
 #[tokio::test(start_paused = true)]
