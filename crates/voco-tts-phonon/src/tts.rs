@@ -17,12 +17,13 @@ use crate::speeches::Speeches;
 /// Each [`TtsInput::Text`] is spoken on its own, so send whole phrases or sentences, not single
 /// words. Text without a letter or digit, such as an emoji, makes no sound. The stage has no
 /// times for words: the last 10 ms of a phrase carry its text range and the audio before them
-/// an empty one, so a phrase counts as heard once all of it has played.
+/// an empty one, so a phrase counts as heard once all of it has played. Silent text counts as
+/// heard with the next phrase, so at the very end of a turn it never does.
 ///
-/// A run computes on a thread of its own and at most a few frames ahead of its caller. The
+/// A run computes on a thread of its own, which pauses when the caller falls behind. The
 /// cancel token, a [`TtsInput::Cancel`] for any turn and dropping the stream all end the run at
 /// once. The model itself stops a little later, on the run's thread; a new run does not wait
-/// for it unless three cancelled ones are still stopping.
+/// for it unless three or more cancelled ones are still stopping.
 pub struct PhononTts {
     engine: Arc<dyn Engine>,
     speeches: Arc<Speeches>,

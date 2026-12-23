@@ -283,6 +283,25 @@ fn text_with_nothing_to_say_is_silent_but_counts_in_the_ranges() {
 }
 
 #[test]
+fn a_speech_without_audio_is_silent_and_its_text_counts_with_the_next_phrase() {
+    let (tts, counts) = Fake::default()
+        .saying("One.", [Step::Audio(9)])
+        .saying("Hm.", [])
+        .saying("Two.", [Step::Audio(9)])
+        .tts();
+    let said = ["One.", "Hm.", "Two.", "Hm."];
+    let mut input: Vec<_> = said.into_iter().map(|delta| text(0, delta)).collect();
+    input.push(flush(0));
+    let expected = [
+        (0, 0, Said::Audio(9, 0..4)),
+        (0, 1, Said::Audio(9, 7..11)),
+        (0, 2, Said::Done),
+    ];
+    assert_eq!(speak(&tts, input), expected);
+    assert_eq!(counts.said(), said);
+}
+
+#[test]
 fn every_flush_is_answered() {
     let (tts, _) = Fake::default().tts();
     let expected = [(0, 0, Said::Done), (0, 1, Said::Done)];
@@ -386,6 +405,7 @@ fn a_cancel_ends_the_run_at_once_and_the_next_does_not_wait_for_it() {
         if let Some(mut old) = left {
             assert_eq!(old.run.next().now_or_never(), Some(None));
             assert_eq!(old.run.next().now_or_never(), Some(None));
+            assert!(old.input.is_closed(), "the old run keeps its input");
         }
         assert_eq!(speak(&tts, vec![text(1, "Hi."), flush(1)]).len(), 4);
         assert_eq!(counts.computing(), 1, "the old speech has not stopped yet");
@@ -409,14 +429,32 @@ fn a_cancel_stops_a_speech_whose_audio_nobody_takes() {
 }
 
 #[test]
+fn a_cancel_stops_a_speech_that_gives_no_audio() {
+    let gate = Gate::default();
+    let mut steps = vec![Step::Audio(0); 50];
+    steps.insert(1, Step::Wait(gate.clone()));
+    let (tts, counts) = Fake::default().saying("Long.", steps).tts();
+    let mut open = open(&tts, [text(0, "Long.")]);
+    assert!(open.run.next().now_or_never().is_none());
+    wait_until("the speech has begun", || counts.chunks() == 1);
+    open.token.cancel();
+    gate.open();
+    wait_until("the speech stops", || counts.computing() == 0);
+    assert_eq!(counts.chunks(), 2);
+}
+
+#[test]
 fn a_cancel_wakes_a_caller_that_waits() {
     let (tts, _) = Fake::default().tts();
     let Open { input, token, run } = open(&tts, []);
     let waiting = thread::spawn(move || collect(run));
     thread::sleep(WHILE);
     assert!(!waiting.is_finished());
+    let cancelled = Instant::now();
     token.cancel();
     assert_eq!(waiting.join().unwrap(), []);
+    // 200 times the pause between two looks at the token, for a busy machine.
+    assert!(cancelled.elapsed() < Duration::from_secs(1));
     drop(input);
 }
 
@@ -448,24 +486,38 @@ fn a_slow_caller_holds_up_the_engine() {
 
 #[test]
 fn text_is_read_ahead_only_up_to_a_limit() {
-    let gate = Gate::default();
-    let (tts, _) = Fake::default()
-        .saying("Wait.", [Step::Wait(gate.clone())])
-        .tts();
-    let read = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&read);
-    let kib = " ".repeat(1024);
-    let input = stream::iter([text(0, "Wait.")]).chain(stream::repeat_with(move || {
-        counter.fetch_add(1, Ordering::SeqCst);
-        text(0, &kib)
-    }));
-    let mut run = tts.run(input.boxed(), CancelToken::new());
-    let since = Instant::now();
-    while since.elapsed() < WHILE {
-        assert!(run.next().now_or_never().is_none());
+    // Empty texts count too, or an endless run of them would be read for ever.
+    for (delta, limit) in [(" ".repeat(1024), 64), (String::new(), 64 * 1024)] {
+        let gate = Gate::default();
+        let (tts, _) = Fake::default()
+            .saying("Wait.", [Step::Wait(gate.clone())])
+            .tts();
+        let read = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&read);
+        let more = stream::repeat_with(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            text(0, &delta)
+        });
+        let input = stream::iter([text(0, "Wait.")]).chain(more.take(2 * limit));
+        let mut run = tts.run(input.boxed(), CancelToken::new());
+        let since = Instant::now();
+        while since.elapsed() < WHILE {
+            assert!(run.next().now_or_never().is_none());
+        }
+        assert_eq!(read.load(Ordering::SeqCst), limit);
+        gate.open();
     }
-    assert_eq!(read.load(Ordering::SeqCst), 64);
-    gate.open();
+}
+
+#[test]
+fn a_turn_may_be_longer_than_what_is_read_ahead() {
+    let (tts, _) = Fake::default().saying("Hi.", [Step::Audio(9)]).tts();
+    let kib = " ".repeat(1024);
+    let mut input: Vec<_> = (0..200).map(|_| text(0, &kib)).collect();
+    input.push(text(0, "Hi."));
+    let start = 200 * 1024;
+    let expected = [(0, 0, Said::Audio(9, start..start + 3))];
+    assert_eq!(speak(&tts, input), expected);
 }
 
 #[test]
