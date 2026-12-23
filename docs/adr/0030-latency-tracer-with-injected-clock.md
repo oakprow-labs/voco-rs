@@ -12,4 +12,4 @@ Sources: [PR #30](https://github.com/oakprow-labs/voco-rs/pull/30); [api-m9.md](
 
 Revisit: `SpeechEnd` first-wins overstates Endpointing and Total if a user pauses and resumes within one turn (section 3.5); make it last-wins before the endpoint decision in `TurnTrace::set_once`, see [enhancements.md](../enhancements.md). The hardware and speculation labels M9's acceptance needs come with the real backends and M8b. All names are cheap to change until a release.
 
-Edit (2026-12-16): `SpeechEnd` is now last-wins before the endpoint decision: a later `SpeechEnd` at a different time replaces it and clears the turn's other marks; after `EndpointDecision` it is ignored, and every other mark stays first-wins. See the "Repeated mark" row of [api-m9.md](../api-m9.md) and [PR #64](PR-64.md).
+Edit (2026-12-16): `SpeechEnd` is now last-wins before the endpoint decision: a later `SpeechEnd` at a different time replaces it and clears the turn's other marks; after `EndpointDecision` it is ignored, and every other mark stays first-wins. See the "Repeated mark" row of [api-m9.md](../api-m9.md) and [PR #64](0064-latency-starts-at-last-speech-end.md).
