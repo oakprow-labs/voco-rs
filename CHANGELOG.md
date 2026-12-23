@@ -15,7 +15,7 @@ at the top by every PR would make every PR in flight conflict. PRs into
 ## 0.2.0
 
 The second release from `gpullela/dev` into `main`: the pull requests merged
-into `gpullela/dev` since 0.1.0, #61 to #130 (nightly pull requests carried
+into `gpullela/dev` since 0.1.0, #61 to #131 (nightly pull requests carried
 their task pull requests with them). The public API is provisional; voco-rs
 stays below 1.0 until it is settled.
 
