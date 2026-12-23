@@ -110,5 +110,7 @@ VOCO_STT_WENET_DIR=/path/to/wenet \
   For this one that is LibriSpeech, under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). If you pass the
   model on, give the credit in [NOTICE](../NOTICE).
+  The export itself carries no licence tag or licence file, so this is inferred
+  from WeNet's statement.
 - The model runs on [`rten`](https://crates.io/crates/rten) 0.28.0
   (MIT OR Apache-2.0), in pure Rust.
