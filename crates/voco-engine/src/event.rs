@@ -20,6 +20,13 @@ pub enum EngineEvent {
         /// The whole transcript, replacing earlier ones of the turn.
         text: String,
     },
+    /// A phrase of the reply was sent to the text-to-speech stage.
+    AgentText {
+        /// The turn being answered.
+        turn_id: TurnId,
+        /// The phrase, to be appended to the turn's earlier ones.
+        text: String,
+    },
     /// The turn is over and the engine is listening again, or has stopped.
     TurnEnded {
         /// The turn that ended.
@@ -40,7 +47,7 @@ pub enum EngineEvent {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum TurnOutcome {
-    /// The user's turn was transcribed.
+    /// The whole reply was played.
     Completed,
     /// The transcript had no words, so there was nothing to answer.
     NoSpeech,
@@ -72,4 +79,10 @@ pub enum EngineStage {
     Vad,
     /// Speech to text.
     Stt,
+    /// The middle, which decides what the agent says.
+    Mid,
+    /// Text to speech.
+    Tts,
+    /// The speaker.
+    Playback,
 }

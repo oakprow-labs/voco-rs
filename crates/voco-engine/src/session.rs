@@ -7,17 +7,18 @@ use std::time::Duration;
 use futures::StreamExt;
 use tokio::task::consume_budget;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval};
-use voco_audio::{AudioEngine, CAPTURE_SAMPLE_RATE};
+use voco_audio::{AudioEngine, CAPTURE_SAMPLE_RATE, PlaybackBuffer};
 use voco_core::{
-    CancelToken, Conversation, Error, Event, History, LatencyTracer, ManualClock, Mark, SttEvent,
-    TextKind, TurnId, TurnSignal, TurnState,
+    CancelToken, Conversation, Error, History, LatencyTracer, ManualClock, Mark, MidOutput,
+    SttEvent, TextKind, TtsOutput, TurnId, TurnSignal, TurnState,
 };
 use voco_vad::{TurnEndDecision, Vad, VadEvent};
 
 use crate::hearing::Hearing;
+use crate::reply::{Item, Reply};
 use crate::{EngineEvent, EngineStage, HalfDuplexEngine, TurnOutcome};
 
-/// How often the microphone, the limits and the stop token are looked at.
+/// How often the microphone, the speaker, the limits and the stop token are looked at.
 const TICK: Duration = Duration::from_millis(10);
 
 /// A token for one stage's run that is cancelled when the run is let go of.
@@ -61,20 +62,24 @@ impl Talk {
 enum Phase {
     Listening,
     Hearing(Box<Hearing>),
+    Replying(Box<Reply>),
 }
 
 enum Input {
     Tick,
-    Stt(Option<Result<Event<SttEvent>, Error>>),
+    Stt(Item<SttEvent>),
+    Mid(Item<MidOutput>),
+    Tts(Item<TtsOutput>),
 }
 
-/// One call of [`HalfDuplexEngine::run`]. Dropping it leaves nothing running.
+/// One call of [`HalfDuplexEngine::run`]. Dropping it leaves nothing running or queued.
 ///
 /// A step's `Err` ends the turn, well or badly.
 pub(crate) struct Session<'a, V: Vad> {
     phase: Phase,
     engine: &'a mut HalfDuplexEngine<V>,
     audio: &'a mut AudioEngine,
+    playback: PlaybackBuffer,
     talk: Talk,
     /// Captured audio short of a whole frame.
     captured: VecDeque<f32>,
@@ -83,9 +88,17 @@ pub(crate) struct Session<'a, V: Vad> {
     frames: u64,
     /// The latest audio while listening, for the lead of an utterance.
     recent: VecDeque<Vec<f32>>,
+    /// The microphone is ignored before this time.
+    listen_from: Instant,
     /// Audio was thrown away, so the endpointer has to start afresh.
     skipped: bool,
     vad_failing: bool,
+}
+
+impl<V: Vad> Drop for Session<'_, V> {
+    fn drop(&mut self) {
+        self.playback.flush();
+    }
 }
 
 impl<'a, V: Vad> Session<'a, V> {
@@ -94,6 +107,7 @@ impl<'a, V: Vad> Session<'a, V> {
         let clock = ManualClock::new();
         Self {
             phase: Phase::Listening,
+            playback: audio.playback(),
             engine,
             audio,
             talk: Talk {
@@ -107,6 +121,7 @@ impl<'a, V: Vad> Session<'a, V> {
             captured_at: now,
             frames: 0,
             recent: VecDeque::new(),
+            listen_from: now,
             skipped: true,
             vad_failing: false,
         }
@@ -120,7 +135,7 @@ impl<'a, V: Vad> Session<'a, V> {
         let mut tick = interval(TICK);
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
-            // A stage that is always ready would otherwise never let the runtime move its clock.
+            // Stages that are always ready would otherwise never let the runtime move its clock.
             consume_budget().await;
             let stopped = stop.is_cancelled();
             if stopped {
@@ -149,11 +164,22 @@ impl<'a, V: Vad> Session<'a, V> {
                     return events.poll_next_unpin(cx).map(Input::Stt);
                 }
             }
+            Phase::Replying(reply) => {
+                if let Some(tts) = reply.tts()
+                    && let Poll::Ready(item) = tts.poll_next_unpin(cx)
+                {
+                    return Poll::Ready(Input::Tts(item));
+                }
+                if let Some(mid) = reply.mid() {
+                    return mid.poll_next_unpin(cx).map(Input::Mid);
+                }
+            }
         }
         Poll::Pending
     }
 
     fn step(&mut self, input: Input, now: Instant) -> Result<(), TurnOutcome> {
+        let tts = &*self.engine.tts;
         match (input, &mut self.phase) {
             (Input::Tick, _) => {
                 self.capture(now)?;
@@ -165,15 +191,22 @@ impl<'a, V: Vad> Session<'a, V> {
                     None => Ok(()),
                 }
             }
+            (Input::Mid(item), Phase::Replying(reply)) => {
+                reply.on_mid(item, tts, &mut self.talk, now)
+            }
+            (Input::Tts(item), Phase::Replying(reply)) => {
+                reply.on_tts(item, tts, &mut self.talk, now)
+            }
             _ => Ok(()),
         }
     }
 
     /// Whether the microphone is being listened to.
-    fn is_open(&self) -> bool {
+    fn is_open(&self, now: Instant) -> bool {
         match &self.phase {
-            Phase::Listening => true,
+            Phase::Listening => now >= self.listen_from,
             Phase::Hearing(hearing) => hearing.closed_at.is_none(),
+            Phase::Replying(_) => false,
         }
     }
 
@@ -187,7 +220,7 @@ impl<'a, V: Vad> Session<'a, V> {
             self.captured_at = now;
             self.captured.extend(&chunk[..read]);
         }
-        while self.is_open() && self.captured.len() >= self.engine.frame_len {
+        while self.is_open(now) && self.captured.len() >= self.engine.frame_len {
             if self.skipped {
                 self.engine.endpointer.reset();
                 self.frames = 0;
@@ -196,7 +229,7 @@ impl<'a, V: Vad> Session<'a, V> {
             let frame = self.captured.drain(..self.engine.frame_len).collect();
             self.hear(frame, now)?;
         }
-        if !self.is_open() {
+        if !self.is_open(now) {
             self.captured.clear();
             self.recent.clear();
             self.skipped = true;
@@ -316,7 +349,7 @@ impl<'a, V: Vad> Session<'a, V> {
         Ok(())
     }
 
-    /// Takes the finished utterance.
+    /// Sends the finished utterance to the middle.
     fn answer(&mut self, text: &str, now: Instant) -> Result<(), TurnOutcome> {
         let Some(turn) = self.talk.conversation.current_turn() else {
             return Ok(());
@@ -330,20 +363,33 @@ impl<'a, V: Vad> Session<'a, V> {
             kind: TextKind::Final,
             text: text.to_owned(),
         });
-        self.talk
+        let step = self
+            .talk
             .conversation
             .end_of_turn(self.talk.time(now), text)
             .map_err(|error| TurnOutcome::Failed {
-                stage: EngineStage::Stt,
+                stage: EngineStage::Mid,
                 error,
             })?;
-        Err(TurnOutcome::Completed)
+        self.phase = Phase::Replying(Box::new(Reply::start(
+            self.engine,
+            turn,
+            step.mid_input,
+            self.playback.clone(),
+            self.audio.playback_sample_rate(),
+            &mut self.talk,
+            now,
+        )));
+        Ok(())
     }
 
     fn check(&mut self, now: Instant) -> Result<(), TurnOutcome> {
         let options = &self.engine.options;
-        let (since, stage, limit) = match &self.phase {
+        let (since, stage, limit) = match &mut self.phase {
             Phase::Listening => return Ok(()),
+            Phase::Replying(reply) => {
+                return reply.on_tick(&*self.engine.tts, options, &mut self.talk, now);
+            }
             Phase::Hearing(hearing) => match hearing.closed_at {
                 Some(at) => (at, EngineStage::Stt, options.stt_limit),
                 None => (
@@ -359,13 +405,25 @@ impl<'a, V: Vad> Session<'a, V> {
         Ok(())
     }
 
-    /// Lets go of the turn's stage, returns the conversation to listening and reports the turn.
+    /// Lets go of the turn's stages, returns the conversation to listening and reports the turn.
     fn end_turn(&mut self, outcome: TurnOutcome) -> Result<(), Error> {
+        let now = Instant::now();
         let Some(turn) = self.talk.conversation.current_turn() else {
             return Ok(());
         };
-        self.phase = Phase::Listening;
+        if let Phase::Replying(mut reply) = std::mem::replace(&mut self.phase, Phase::Listening) {
+            if outcome != TurnOutcome::Completed {
+                reply.silence(&mut self.talk, now);
+            }
+            if reply.has_played() {
+                self.listen_from = now + self.engine.options.listen_delay;
+            }
+        }
         let conversation = &mut self.talk.conversation;
+        if conversation.state() == TurnState::AgentSpeaking && outcome != TurnOutcome::Completed {
+            // An interruption keeps only the heard text. It also opens a turn, closed below.
+            conversation.handle(TurnSignal::InterruptionConfirmed)?;
+        }
         if conversation.state() == TurnState::UserSpeaking {
             conversation.handle(TurnSignal::EndOfTurn)?;
         }

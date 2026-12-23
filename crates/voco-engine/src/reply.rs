@@ -1,0 +1,356 @@
+use std::collections::VecDeque;
+
+use futures::channel::mpsc::{Sender, channel};
+use futures::{StreamExt, stream};
+use tokio::time::Instant;
+use voco_audio::{PlaybackBuffer, Resampler};
+use voco_core::{
+    AudioFrame, Error, Event, EventBus, EventStream, Mark, MidInput, MidOutput, PlayedUpTo,
+    TextChunker, Tts, TtsInput, TtsOutput, TurnGate, TurnId,
+};
+use voco_vad::Vad;
+
+use crate::session::{CancelOnDrop, Talk};
+use crate::{EngineEvent, EngineOptions, EngineStage, HalfDuplexEngine, TurnOutcome};
+
+/// Phrases the text-to-speech stage may leave unread before the middle is held back.
+const PHRASES_AHEAD: usize = 8;
+
+fn failed(stage: EngineStage) -> impl Fn(Error) -> TurnOutcome {
+    move |error| TurnOutcome::Failed { stage, error }
+}
+
+fn broken(stage: EngineStage, text: &str) -> TurnOutcome {
+    failed(stage)(Error::Backend(text.into()))
+}
+
+/// The agent's side of a turn, from the request to the middle to the last sample played.
+pub(crate) struct Reply {
+    cancel: CancelOnDrop,
+    pub(crate) turn: TurnId,
+    /// `None` once the middle is done.
+    mid: Option<EventStream<MidOutput>>,
+    mid_gate: TurnGate,
+    chunker: TextChunker,
+    /// Input the text-to-speech stage has had no room for.
+    unsent: VecDeque<TtsInput>,
+    /// Set from the first phrase until the stage has spoken everything.
+    tts: Option<EventStream<TtsOutput>>,
+    tts_input: Option<Sender<Event<TtsInput>>>,
+    tts_gate: TurnGate,
+    bus: EventBus,
+    flushed: bool,
+    playback: PlaybackBuffer,
+    device_rate: u32,
+    resampler: Option<(u32, Resampler)>,
+    /// Audio at the device's rate that playback has had no room for.
+    unplayed: Vec<f32>,
+    /// The playback counter when the reply began.
+    base: u64,
+    played: u64,
+    mid_since: Instant,
+    tts_since: Instant,
+    playback_since: Instant,
+}
+
+/// One item of a stage's stream, or its end.
+pub(crate) type Item<T> = Option<Result<Event<T>, Error>>;
+
+impl Reply {
+    pub(crate) fn start<V: Vad>(
+        engine: &HalfDuplexEngine<V>,
+        turn: TurnId,
+        request: Vec<MidInput>,
+        playback: PlaybackBuffer,
+        device_rate: u32,
+        talk: &mut Talk,
+        now: Instant,
+    ) -> Self {
+        let mut bus = EventBus::new();
+        let request: Vec<_> = request.into_iter().map(|i| bus.emit(turn, i)).collect();
+        let cancel = CancelOnDrop::default();
+        talk.mark(turn, Mark::MidRequest, now);
+        Self {
+            mid: Some(
+                engine
+                    .mid
+                    .run(stream::iter(request).boxed(), cancel.token()),
+            ),
+            cancel,
+            turn,
+            mid_gate: TurnGate::new(),
+            chunker: TextChunker::new(engine.options.chunker.clone()),
+            unsent: VecDeque::new(),
+            tts: None,
+            tts_input: None,
+            tts_gate: TurnGate::new(),
+            bus: EventBus::new(),
+            flushed: false,
+            base: playback.played_frames(),
+            playback,
+            device_rate,
+            resampler: None,
+            unplayed: Vec::new(),
+            played: 0,
+            mid_since: now,
+            tts_since: now,
+            playback_since: now,
+        }
+    }
+
+    /// The middle's stream, unless text already waits for the text-to-speech stage.
+    pub(crate) fn mid(&mut self) -> Option<&mut EventStream<MidOutput>> {
+        self.mid.as_mut().filter(|_| self.unsent.is_empty())
+    }
+
+    /// The text-to-speech stream, unless audio already waits for playback.
+    pub(crate) fn tts(&mut self) -> Option<&mut EventStream<TtsOutput>> {
+        self.tts.as_mut().filter(|_| self.unplayed.is_empty())
+    }
+
+    pub(crate) fn has_played(&self) -> bool {
+        self.played > 0
+    }
+
+    pub(crate) fn on_mid(
+        &mut self,
+        item: Item<MidOutput>,
+        tts: &dyn Tts,
+        talk: &mut Talk,
+        now: Instant,
+    ) -> Result<(), TurnOutcome> {
+        let stage = EngineStage::Mid;
+        let Some(event) = item.transpose().map_err(failed(stage))? else {
+            return Err(broken(stage, "it ended before its reply was done"));
+        };
+        if event.turn_id != self.turn || !self.mid_gate.admit(&event) {
+            return Ok(());
+        }
+        match event.kind {
+            MidOutput::TextDelta { text } if !text.is_empty() => {
+                self.mid_since = now;
+                talk.mark(self.turn, Mark::FirstMidToken, now);
+                for phrase in self.chunker.push(talk.time(now), &text) {
+                    self.say(phrase.into());
+                }
+            }
+            MidOutput::Done { .. } => {
+                self.mid = None;
+                if let Some(phrase) = self.chunker.flush() {
+                    self.say(phrase.into());
+                }
+                if self.tts.is_some() || !self.unsent.is_empty() {
+                    self.unsent.push_back(TtsInput::Flush);
+                }
+            }
+            MidOutput::Error { message } => return Err(failed(stage)(Error::Backend(message))),
+            MidOutput::ToolCall(call) => {
+                return Err(failed(stage)(Error::Unsupported(format!(
+                    "the engine runs no tools, and {} was called",
+                    call.name
+                ))));
+            }
+            _ => {}
+        }
+        self.send_text(tts, talk, now)
+    }
+
+    pub(crate) fn on_tts(
+        &mut self,
+        item: Item<TtsOutput>,
+        tts: &dyn Tts,
+        talk: &mut Talk,
+        now: Instant,
+    ) -> Result<(), TurnOutcome> {
+        let stage = EngineStage::Tts;
+        let Some(event) = item.transpose().map_err(failed(stage))? else {
+            return Err(broken(stage, "it ended before its speech was done"));
+        };
+        if event.turn_id != self.turn || !self.tts_gate.admit(&event) {
+            return Ok(());
+        }
+        let speaks = talk
+            .conversation
+            .agent_audio(&event)
+            .map_err(failed(stage))?;
+        match event.kind {
+            TtsOutput::Audio { frame, .. } if speaks && !frame.samples.is_empty() => {
+                self.tts_since = now;
+                talk.mark(self.turn, Mark::FirstTtsAudio, now);
+                self.resample(&frame)?;
+            }
+            TtsOutput::Done if self.flushed => {
+                self.tts = None;
+                if let Some((_, resampler)) = &mut self.resampler {
+                    let tail = resampler.finish().map_err(audio_failed)?;
+                    self.unplayed.extend(tail);
+                }
+            }
+            _ => {}
+        }
+        self.send_audio();
+        self.send_text(tts, talk, now)
+    }
+
+    /// Moves everything on that waits, and ends the turn when the reply has played or a wait
+    /// has lasted too long.
+    pub(crate) fn on_tick(
+        &mut self,
+        tts: &dyn Tts,
+        options: &EngineOptions,
+        talk: &mut Talk,
+        now: Instant,
+    ) -> Result<(), TurnOutcome> {
+        if let Some(phrase) = self.chunker.tick(talk.time(now)) {
+            self.say(phrase.into());
+        }
+        self.send_text(tts, talk, now)?;
+        self.send_audio();
+        // Read before the counter, so that a reply seen to be over has been counted in full.
+        let drained = self.playback.is_empty();
+        self.follow_playback(talk, now)?;
+        if self.mid.is_none()
+            && self.unsent.is_empty()
+            && self.tts.is_none()
+            && self.unplayed.is_empty()
+            && drained
+        {
+            return Err(TurnOutcome::Completed);
+        }
+        let mid_waits = self.mid.is_some() && self.unsent.is_empty();
+        let tts_waits = self.tts.is_some()
+            && self.unplayed.is_empty()
+            && (self.flushed || !self.unsent.is_empty());
+        for (waits, since, stage, limit) in [
+            (
+                mid_waits,
+                &mut self.mid_since,
+                EngineStage::Mid,
+                options.mid_limit,
+            ),
+            (
+                tts_waits,
+                &mut self.tts_since,
+                EngineStage::Tts,
+                options.tts_limit,
+            ),
+            (
+                !drained,
+                &mut self.playback_since,
+                EngineStage::Playback,
+                options.playback_limit,
+            ),
+        ] {
+            if !waits {
+                *since = now;
+            } else if now - *since >= limit {
+                return Err(TurnOutcome::TimedOut { stage, limit });
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops the audio not yet played and takes a last look at how far playback came.
+    pub(crate) fn silence(&mut self, talk: &mut Talk, now: Instant) {
+        self.playback.flush();
+        _ = self.follow_playback(talk, now);
+    }
+
+    /// Queues a phrase. White space alone has no sound, and leaving it out keeps the byte
+    /// ranges right, because they count only text that was sent.
+    fn say(&mut self, input: TtsInput) {
+        if !matches!(&input, TtsInput::Text { delta } if delta.trim().is_empty()) {
+            self.unsent.push_back(input);
+        }
+    }
+
+    fn send_text(
+        &mut self,
+        tts: &dyn Tts,
+        talk: &mut Talk,
+        now: Instant,
+    ) -> Result<(), TurnOutcome> {
+        while let Some(input) = self.unsent.front() {
+            if self.tts.is_none() {
+                let (sender, input) = channel(PHRASES_AHEAD);
+                self.tts = Some(tts.run(input.boxed(), self.cancel.token()));
+                self.tts_input = Some(sender);
+                talk.mark(self.turn, Mark::TtsRequest, now);
+            }
+            let Some(sender) = &mut self.tts_input else {
+                break;
+            };
+            // A send that is refused uses up a number, which the rising-order rule allows.
+            if sender
+                .try_send(self.bus.emit(self.turn, input.clone()))
+                .is_err()
+            {
+                break;
+            }
+            self.tts_since = now;
+            match self.unsent.pop_front() {
+                Some(TtsInput::Text { delta }) => {
+                    talk.conversation
+                        .agent_text(&delta)
+                        .map_err(failed(EngineStage::Tts))?;
+                    talk.events.push(EngineEvent::AgentText {
+                        turn_id: self.turn,
+                        text: delta,
+                    });
+                }
+                _ => {
+                    self.flushed = true;
+                    self.tts_input = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resample(&mut self, frame: &AudioFrame) -> Result<(), TurnOutcome> {
+        let rate = frame.sample_rate;
+        let resampler = match &mut self.resampler {
+            Some((first, resampler)) if *first == rate => resampler,
+            Some((first, _)) => {
+                let text = format!("its sample rate went from {first} to {rate} Hz");
+                return Err(broken(EngineStage::Tts, &text));
+            }
+            empty => {
+                let resampler = Resampler::new(rate, self.device_rate).map_err(audio_failed)?;
+                &mut empty.insert((rate, resampler)).1
+            }
+        };
+        let samples = resampler.process(&frame.samples).map_err(audio_failed)?;
+        self.unplayed.extend(samples);
+        Ok(())
+    }
+
+    fn send_audio(&mut self) {
+        let taken = self.playback.push(&self.unplayed);
+        self.unplayed.drain(..taken);
+    }
+
+    fn follow_playback(&mut self, talk: &mut Talk, now: Instant) -> Result<(), TurnOutcome> {
+        let played = self.playback.played_frames() - self.base;
+        if played == self.played {
+            return Ok(());
+        }
+        self.played = played;
+        self.playback_since = now;
+        talk.mark(self.turn, Mark::FirstSpeakerSample, now);
+        if let Some((rate, _)) = &self.resampler {
+            let heard = PlayedUpTo::from_device_frames(played, self.device_rate, *rate)
+                .map_err(failed(EngineStage::Playback))?;
+            talk.conversation.played_up_to(self.turn, heard);
+        }
+        Ok(())
+    }
+}
+
+/// Audio the resampler refuses came from the text-to-speech stage.
+fn audio_failed(error: voco_audio::AudioError) -> TurnOutcome {
+    broken(
+        EngineStage::Tts,
+        &format!("its audio is unusable: {error:?}"),
+    )
+}

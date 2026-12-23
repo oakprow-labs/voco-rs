@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use voco_core::Error;
+use voco_core::{ChunkerConfig, Error};
 use voco_vad::{EndpointerConfig, HoldConfig};
 
 const MAX_PRE_ROLL: Duration = Duration::from_secs(5);
@@ -17,14 +17,24 @@ pub struct EngineOptions {
     pub endpointer: EndpointerConfig,
     /// How long a silence must last to end the user's turn.
     pub hold: HoldConfig,
+    /// How the reply is cut into phrases for the text-to-speech stage.
+    pub chunker: ChunkerConfig,
     /// Audio from before the speech began that the speech-to-text stage also gets, at most 5 s. Default 300 ms.
     pub pre_roll: Duration,
     /// Length at which an utterance is ended even if the user is still speaking. Default 60 s.
     pub max_utterance: Duration,
+    /// How long the microphone stays ignored after a reply has played, so that the end of it is not heard as speech. Default 200 ms.
+    pub listen_delay: Duration,
     /// Longest wait for audio from the microphone while the user speaks. Default 2 s.
     pub capture_limit: Duration,
     /// Longest wait for the transcript once the user's turn is over. Default 5 s.
     pub stt_limit: Duration,
+    /// Longest wait for the next text of the reply. Default 15 s.
+    pub mid_limit: Duration,
+    /// Longest wait for the next audio once the whole reply has been sent, or while the stage takes no more text. Default 10 s.
+    pub tts_limit: Duration,
+    /// Longest wait for the speaker to take queued audio. Default 2 s.
+    pub playback_limit: Duration,
 }
 
 impl Default for EngineOptions {
@@ -32,10 +42,15 @@ impl Default for EngineOptions {
         Self {
             endpointer: EndpointerConfig::default(),
             hold: HoldConfig::default(),
+            chunker: ChunkerConfig::default(),
             pre_roll: Duration::from_millis(300),
             max_utterance: Duration::from_secs(60),
+            listen_delay: Duration::from_millis(200),
             capture_limit: Duration::from_secs(2),
             stt_limit: Duration::from_secs(5),
+            mid_limit: Duration::from_secs(15),
+            tts_limit: Duration::from_secs(10),
+            playback_limit: Duration::from_secs(2),
         }
     }
 }
@@ -53,6 +68,12 @@ impl EngineOptions {
         self
     }
 
+    /// Sets [`EngineOptions::chunker`].
+    pub fn with_chunker(mut self, chunker: ChunkerConfig) -> Self {
+        self.chunker = chunker;
+        self
+    }
+
     /// Sets [`EngineOptions::pre_roll`].
     pub fn with_pre_roll(mut self, pre_roll: Duration) -> Self {
         self.pre_roll = pre_roll;
@@ -62,6 +83,12 @@ impl EngineOptions {
     /// Sets [`EngineOptions::max_utterance`].
     pub fn with_max_utterance(mut self, max_utterance: Duration) -> Self {
         self.max_utterance = max_utterance;
+        self
+    }
+
+    /// Sets [`EngineOptions::listen_delay`].
+    pub fn with_listen_delay(mut self, listen_delay: Duration) -> Self {
+        self.listen_delay = listen_delay;
         self
     }
 
@@ -77,11 +104,32 @@ impl EngineOptions {
         self
     }
 
+    /// Sets [`EngineOptions::mid_limit`].
+    pub fn with_mid_limit(mut self, mid_limit: Duration) -> Self {
+        self.mid_limit = mid_limit;
+        self
+    }
+
+    /// Sets [`EngineOptions::tts_limit`].
+    pub fn with_tts_limit(mut self, tts_limit: Duration) -> Self {
+        self.tts_limit = tts_limit;
+        self
+    }
+
+    /// Sets [`EngineOptions::playback_limit`].
+    pub fn with_playback_limit(mut self, playback_limit: Duration) -> Self {
+        self.playback_limit = playback_limit;
+        self
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         for (name, value) in [
             ("longest utterance", self.max_utterance),
             ("capture limit", self.capture_limit),
             ("speech-to-text limit", self.stt_limit),
+            ("middle limit", self.mid_limit),
+            ("text-to-speech limit", self.tts_limit),
+            ("playback limit", self.playback_limit),
         ] {
             if value.is_zero() {
                 return Err(Error::Unsupported(format!("the {name} is zero")));
