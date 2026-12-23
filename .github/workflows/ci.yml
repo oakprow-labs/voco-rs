@@ -160,7 +160,7 @@ jobs:
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
   # macOS runners are scarce, so the macOS jobs run only for changes going into
-  # main: a PR into main, main's merge queue and a push to main.
+  # main: a PR into main, a push to main, and main's merge queue if it gets one.
   cpal-macos:
     needs: gate
     if: ${{ !cancelled() && (github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' || github.ref == 'refs/heads/main') }}
