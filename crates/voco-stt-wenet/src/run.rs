@@ -11,7 +11,7 @@ use voco_audio::{AudioError, Resampler};
 use voco_core::{AudioFrame, CancelToken, Error, Event, EventStream, SttEvent, TurnId};
 
 use crate::Fbank;
-use crate::chunker::{Chunk, Chunker};
+use crate::chunker::{Chunk, Chunker, STEP_SAMPLES};
 use crate::ctc::Decoder;
 use crate::network::{Memory, Network};
 use crate::tokens::Tokens;
@@ -23,6 +23,8 @@ mod tests;
 const EVENTS_AHEAD: usize = 4;
 /// How often a waiting run looks whether it is still wanted: a cancel token wakes nobody.
 const CHECK: Duration = Duration::from_millis(10);
+/// Samples taken from a frame at a time, so that a run also stops soon within a very long one.
+const PIECE: usize = STEP_SAMPLES;
 /// Length of a frame of the model's output.
 const FRAME_MS: u64 = 40;
 
@@ -86,17 +88,10 @@ impl Run {
         let mut input = Input::default();
         let mut chunker = Chunker::default();
         while let Some(frame) = self.next_audio()? {
-            chunker.push(&input.resample(&frame)?, |chunk| {
-                let before = self.decoder.text().len();
-                self.score(chunk)?;
-                if self.decoder.text().len() == before {
-                    return Ok(());
-                }
-                self.emit(SttEvent::Partial {
-                    text: self.decoder.text().to_owned(),
-                    stable_prefix_len: self.decoder.stable_len(),
-                })
-            })?;
+            input.expect_rate(frame.sample_rate)?;
+            for piece in frame.samples.chunks(PIECE) {
+                chunker.push(&input.resample(piece)?, |chunk| self.partial(chunk))?;
+            }
         }
         chunker.push(&input.finish()?, |chunk| self.score(chunk))?;
         chunker.finish(|chunk| self.score(chunk))?;
@@ -106,6 +101,18 @@ impl Run {
             text: self.decoder.text().to_owned(),
             start_ms: ms(heard.start),
             end_ms: ms(heard.end),
+        })
+    }
+
+    fn partial(&mut self, chunk: &Chunk) -> Result<(), Error> {
+        let before = self.decoder.text().len();
+        self.score(chunk)?;
+        if self.decoder.text().len() == before {
+            return Ok(());
+        }
+        self.emit(SttEvent::Partial {
+            text: self.decoder.text().to_owned(),
+            stable_prefix_len: self.decoder.stable_len(),
         })
     }
 
@@ -152,21 +159,26 @@ struct Input {
 }
 
 impl Input {
-    fn resample(&mut self, frame: &AudioFrame) -> Result<Vec<f32>, Error> {
-        let rate = frame.sample_rate;
-        let (first, resampler) = match &mut self.resampler {
-            Some(resampler) => resampler,
+    /// Prepares for audio at `rate`, which has to stay the same.
+    fn expect_rate(&mut self, rate: u32) -> Result<(), Error> {
+        match &self.resampler {
+            Some((first, _)) if *first != rate => Err(Error::Unsupported(format!(
+                "the audio changed from {first} Hz to {rate} Hz within an utterance"
+            ))),
+            Some(_) => Ok(()),
             None => {
                 let new = Resampler::new(rate, Fbank::SAMPLE_RATE).map_err(refused)?;
-                self.resampler.insert((rate, new))
+                self.resampler = Some((rate, new));
+                Ok(())
             }
-        };
-        if *first != rate {
-            return Err(Error::Unsupported(format!(
-                "the audio changed from {first} Hz to {rate} Hz within an utterance"
-            )));
         }
-        let samples = resampler.process(&frame.samples).map_err(refused)?;
+    }
+
+    fn resample(&mut self, samples: &[f32]) -> Result<Vec<f32>, Error> {
+        let Some((_, resampler)) = &mut self.resampler else {
+            return Ok(Vec::new());
+        };
+        let samples = resampler.process(samples).map_err(refused)?;
         self.samples += samples.len() as u64;
         Ok(samples)
     }
