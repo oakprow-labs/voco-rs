@@ -19,7 +19,7 @@ description. Smaller limits that no milestone covers are in
   so a burst of hiss can start a short false turn. The M4 acceptance test for
   this case, `earshot_reports_no_speech_in_the_hiss_clip` in
   `crates/voco-vad/tests/acceptance.rs`, is `#[ignore]`d with that reason until
-  earshot is improved or replaced; see [decisions/PR-23.md](decisions/PR-23.md).
+  earshot is improved or replaced; see [ADR 0023](adr/0023-vad-test-allows-a-later-stop.md).
 - **The `cpal` device backend is not yet validated on hardware.** `CpalDevice`
   sits behind the `cpal` feature, off by default, and is experimental. M3's
   acceptance check ("loopback recording shows no underruns over 10 minutes;
@@ -85,7 +85,7 @@ description. Smaller limits that no milestone covers are in
   so a burst of hiss can start a short false turn. The M4 acceptance test for
   this case, `earshot_reports_no_speech_in_the_hiss_clip` in
   `crates/voco-vad/tests/acceptance.rs`, is `#[ignore]`d with that reason until
-  earshot is improved or replaced; see [decisions/PR-23.md](decisions/PR-23.md).
+  earshot is improved or replaced; see [ADR 0023](adr/0023-vad-test-allows-a-later-stop.md).
 - **The `cpal` device backend is not yet validated on hardware.** `CpalDevice`
   sits behind the `cpal` feature, off by default, and is experimental. M3's
   acceptance check ("loopback recording shows no underruns over 10 minutes;

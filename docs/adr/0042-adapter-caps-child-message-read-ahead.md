@@ -1,6 +1,6 @@
 ## PR #42 — 2026-12-15
 
-M9a follow-up: bounds the adapter's read-ahead of the child's messages. Takes up the recommended option of the [enhancements.md](../enhancements.md) entry from [PR #41](PR-41.md) and [PR #37](PR-37.md).
+M9a follow-up: bounds the adapter's read-ahead of the child's messages. Takes up the recommended option of the [enhancements.md](../enhancements.md) entry from [PR #41](0041-tts-cancel-cuts-off-a-blocked-write.md) and [PR #37](0037-adapter-child-process-over-stdio.md).
 
 - **Backpressure.** Chosen: a bounded `futures::channel::mpsc` channel between the reader task and `Running::next`, carrying only the child's messages. When it is full the reader stops reading stdout and the child blocks on its pipe ([api-m9a.md](../api-m9a.md) "Behaviour"). Rejected: a cap on buffered samples that ends the run with an error, the other option the entry listed, because it fails a run that is only slow to poll. Revisit: if a backend needs read-ahead measured in time or bytes; the bound lives in `read_loop` and `start` in `crates/voco-adapter/src/run.rs`, changes no public API, and is cheap to change.
 - **Bound size.** Chosen: `READ_AHEAD = 4` (private), so at most six messages wait: about 60 ms of the sample TTS's 10 ms frames. Rejected: a larger bound (our own judgement): the reader and the stream run concurrently, so more slots buy no throughput and only add memory. Revisit: if a real backend's frames make the 384 MiB worst case at 2^24 samples per frame matter; that byte budget is the new enhancements entry.
