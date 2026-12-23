@@ -330,6 +330,51 @@ async fn words_that_never_became_final_fail_the_turn() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_revision_of_final_text_fails_the_turn() {
+    let refused = || TurnOutcome::Failed {
+        stage: EngineStage::Stt,
+        error: backend("it changed text that was already final"),
+    };
+    let from = |replaces_from| SttEvent::Revision { replaces_from };
+    for (events, history) in [
+        (vec![heard("Call Bob"), from(5), heard("Rob")], None),
+        (vec![heard("Call Bob"), from(7), heard("Rob")], None),
+        // From exactly the end of the final text on, only a partial can change.
+        (
+            vec![heard("Call Bob"), from(8), heard("now")],
+            Some("Call Bob now"),
+        ),
+        // White space that is not in the transcript counts too.
+        (vec![heard(" Call Bob"), from(8), heard("Rob")], None),
+        (
+            vec![heard(" Call Bob"), from(9), heard("now")],
+            Some("Call Bob now"),
+        ),
+        (
+            vec![heard("Call"), heard("Bob"), from(7), heard("now")],
+            None,
+        ),
+        (
+            vec![partial("Call Bob"), from(5), heard("Call Rob")],
+            Some("Call Rob"),
+        ),
+    ] {
+        let case = format!("{events:?}");
+        let events: Vec<_> = events.into_iter().map(|e| (10, Ok(e))).collect();
+        let out = Setup {
+            stt: stt(move |_, audio| timed(drained(audio), events.clone())),
+            ..Setup::default()
+        }
+        .run(5000)
+        .await;
+        let outcome = history.map_or_else(refused, |_| TurnOutcome::Completed);
+        assert_eq!(out.outcomes(), [outcome], "{case}");
+        let expected: Vec<_> = history.into_iter().map(|text| (text, false)).collect();
+        assert_eq!(out.history(), expected, "{case}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_empty_transcript_ends_the_turn() {
     for events in [vec![], vec![(10, Ok(heard(" ")))]] {
         let out = Setup {
