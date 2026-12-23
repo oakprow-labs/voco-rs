@@ -85,8 +85,11 @@ these files, stop and say so.
 ## Decisions
 
 Record each non-obvious choice, rejected approach or dead end in
-`docs/decisions/PR-<number>.md`: what was chosen, what was rejected and why,
-with links to the sources. See [docs/decisions/README.md](docs/decisions/README.md).
+`docs/adr/<number>-<plain-name>.md`: what was chosen, what was rejected and why,
+with links to the sources. The number is the pull request's number, zero-padded
+to four digits; the name is a few plain words, for example
+`docs/adr/0127-move-to-polyform-shield-licence.md`. See
+[docs/adr/README.md](docs/adr/README.md).
 Add a `Revisit:` line when the choice could reasonably go the other way. A
 known limit that no milestone covers goes in
 [docs/enhancements.md](docs/enhancements.md).

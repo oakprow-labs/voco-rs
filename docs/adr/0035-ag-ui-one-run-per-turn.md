@@ -14,4 +14,4 @@ Revisit: if an AG-UI consumer needs every message closed before `RUN_ERROR`, cal
 
 Sources: [spec.md](../spec.md) section 8 row M5a; AG-UI 1.0 specification, https://docs.ag-ui.com, repository https://github.com/ag-ui-protocol/ag-ui at commit e1a053f (`docs/spec/1.0/events/lifecycle.mdx`, `docs/spec/1.0/events/text-messages.mdx`, `sdks/typescript/packages/core/src/generated/schemas.ts`), MIT licence, read as reference only and nothing copied; [api-m5a.md](../api-m5a.md).
 
-Edit (2026-12-15): PR #47 maps a non-empty final Stt transcript to the `CUSTOM` event `voco.transcript`; partials and the other Stt events stay unmapped. See [PR-47.md](PR-47.md).
+Edit (2026-12-15): PR #47 maps a non-empty final Stt transcript to the `CUSTOM` event `voco.transcript`; partials and the other Stt events stay unmapped. See [PR-47.md](0047-ag-ui-final-transcript-as-custom-event.md).
