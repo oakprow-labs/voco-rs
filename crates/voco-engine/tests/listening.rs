@@ -667,6 +667,16 @@ async fn speech_after_the_microphone_comes_back_is_a_new_turn() {
 
 /// The queue between the device and the engine holds 2000 ms.
 const TOO_MUCH: u64 = 2010;
+/// What a burst of that length loses: the audio with no room, and what was queued before it.
+const LOST: u64 = TOO_MUCH * 16;
+
+fn capture_lost(out: &Outcome) -> Vec<(u64, EngineEvent)> {
+    out.events
+        .iter()
+        .filter(|(_, e)| matches!(e, EngineEvent::CaptureLost { .. }))
+        .cloned()
+        .collect()
+}
 
 #[tokio::test(start_paused = true)]
 async fn an_utterance_with_lost_audio_fails() {
@@ -680,7 +690,7 @@ async fn an_utterance_with_lost_audio_fails() {
         .await;
         let failed = TurnOutcome::Failed {
             stage: EngineStage::Capture,
-            error: backend("160 samples of audio were lost"),
+            error: backend(&format!("{LOST} samples of audio were lost")),
         };
         let expected = if lost { failed } else { TurnOutcome::Completed };
         assert_eq!(out.outcomes(), [expected], "{length}");
@@ -714,18 +724,47 @@ async fn audio_lost_between_turns_is_reported_and_starts_afresh() {
         }
         .run(4000)
         .await;
-        let reports: Vec<_> = out
-            .events
-            .iter()
-            .filter(|(_, e)| matches!(e, EngineEvent::CaptureLost { .. }))
-            .cloned()
-            .collect();
-        let report = (510, EngineEvent::CaptureLost { samples: 160 });
-        assert_eq!(reports, vec![report; usize::from(lost)]);
+        let report = (510, EngineEvent::CaptureLost { samples: LOST });
+        assert_eq!(capture_lost(&out), vec![report; usize::from(lost)]);
         assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
     }
     // The lead before the speech is 300 ms, but never reaches back over the gap.
     assert_eq!(*lengths.lock().unwrap(), [1900, 1700]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_rest_of_an_utterance_is_ignored_after_lost_audio() {
+    // Both bursts are shorter than the speech, which goes on until 5 s after they come.
+    let failing = stt_first(|_| timed(async { T0 }, vec![(300, Err(backend("x")))]));
+    for (setup, at, reported) in [(stt_first(|_| hang()), 1500, 0), (failing, 2000, 1)] {
+        let out = Setup {
+            speech: vec![(1000, at + 7010), (at + 9010, at + 10_010)],
+            burst: Some((at, TOO_MUCH)),
+            ..setup
+        }
+        .run(at + 10_000)
+        .await;
+        // The burst takes the device 2000 ms ahead of the clock.
+        assert_eq!(out.starts(), [1100, at + 7110]);
+        assert_eq!(out.outcomes()[1..], [TurnOutcome::Completed]);
+        assert_eq!(capture_lost(&out).len(), reported);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_past_the_longest_utterance_goes_on_after_lost_audio() {
+    // The first turn ends at 3042 ms and the audio is lost before the engine looks again.
+    let out = Setup {
+        stt: stt(|_, audio| timed(drained(audio), vec![(42, Ok(heard("hi")))])),
+        options: options().with_max_utterance(ms(2000)),
+        speech: vec![(1000, 6000)],
+        burst: Some((3045, TOO_MUCH)),
+        ..Setup::default()
+    }
+    .run(6000)
+    .await;
+    assert_eq!(capture_lost(&out).len(), 1);
+    assert_eq!(out.starts(), [1100, 3150]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -738,8 +777,7 @@ async fn audio_lost_while_the_microphone_is_ignored_does_not_matter() {
     .run(6000)
     .await;
     assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
-    let lost = |e: &EngineEvent| matches!(e, EngineEvent::CaptureLost { .. });
-    assert!(!out.events.iter().any(|(_, e)| lost(e)));
+    assert_eq!(capture_lost(&out), []);
 }
 
 #[tokio::test(start_paused = true)]
