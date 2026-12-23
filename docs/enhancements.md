@@ -761,16 +761,21 @@ transport in `McpServer::serve`, sharing the output stream with the library
 
 **Limit.** `TextChunker` knows a short English abbreviation list, so "Sra.
 López" splits after "Sra.". A sentence ending in "plan B." or "5 p.m." is
-joined to the next. A hard cut at the maximum length, or an idle tick, can
-divide a grapheme or a word. The maximum counts characters, not the
-phonemes an engine limits.
+joined to the next. A number of up to three digits at the start of a line is
+taken for a list marker, so a reply "5. Then we go." stays one phrase. Sentence
+ends are known for the Latin, Chinese, Japanese, Arabic and Devanagari marks
+only, not for those of Armenian, Ethiopic, Burmese or Khmer, and the Arabic
+comma and semicolon do not end a clause. A hard cut at the maximum length, or
+an idle tick, can divide a grapheme or a word. The maximum counts characters,
+not the phonemes an engine limits.
 
 **When it matters.** With non-English replies, with text that has no spaces
 (Japanese or Chinese without punctuation), or if a TTS engine refuses a
 phrase as too long.
 
-**Options.** Set the list per language with `with_abbreviations` and lower
-`with_max_chars` (recommended, no code change); cut on Unicode UAX #29
-boundaries (a dependency or a table of our own).
+**Options.** Set the abbreviation list per language with `with_abbreviations`
+and lower `with_max_chars` (recommended, no code change); add the marks of more
+scripts when one is needed; cut on Unicode UAX #29 boundaries (a dependency or
+a table of our own).
 
 **Source.** The text chunker pull request.
