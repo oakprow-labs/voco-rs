@@ -417,6 +417,54 @@ which changes `voco-core` and would serve every backend.
 
 **Source.** The Phonon run-loop pull request.
 
+### Phonon: fast only when the program is built for AVX2
+
+**Limit.** The model's kernels are chosen when the program is compiled, and a
+library cannot set that flag for the program that uses it. A plain x86-64 build
+speaks, but starts several times later; [tts-phonon.md](tts-phonon.md) has
+measurements. `BUILT_WITHOUT_AVX2` lets a program warn about it.
+
+**When it matters.** For every x86-64 program that is built without
+`target-cpu=x86-64-v3`, above all on older or busy machines.
+
+**Options.** Document the flag and build our own command-line program with it
+(recommended); ask the authors of `xn`, the tensor crate under `ptts`, to
+choose the kernels at run time, which would remove the limit.
+
+**Source.** The Phonon model pull request; `src/quantized/k_quants.rs` in
+[xn 0.2.16](https://docs.rs/crate/xn/0.2.16/source/src/quantized/k_quants.rs).
+
+### Phonon: no times for words, so a phrase is heard as a whole
+
+**Limit.** `ptts` does not say which audio belongs to which word. A phrase's
+text counts as heard once its last sample has played, so a reply that is
+interrupted within a phrase leaves that phrase out of the history, even if most
+of it was heard.
+
+**When it matters.** With long sentences: the model then does not know that the
+user heard the start of one.
+
+**Options.** Send short phrases (recommended, no change here); estimate times
+from the length of the text, which would put text in the history that was
+perhaps not heard; use word times if `ptts` gives them one day.
+
+**Source.** The Phonon run-loop pull request; `phrase.rs`.
+
+### Phonon: one voice
+
+**Limit.** The backend speaks with the default voice of the model's repository
+only.
+
+**When it matters.** As soon as a product wants its own or a second voice.
+
+**Options.** Add the voices of
+[gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices) as an
+option (recommended, once their licence is clear: the repository is tagged
+Apache-2.0 but holds no licence file and does not say who recorded them); let
+the caller name a voice file of their own.
+
+**Source.** The Phonon model pull request.
+
 ## Speculative generation
 
 ### Speculative TTS is not routed by `Conversation`
