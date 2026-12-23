@@ -149,10 +149,10 @@ impl Session {
             return;
         };
         let message = "the turn stopped unexpectedly".to_owned();
-        self.record(
-            &Event::new(id, seq, MidOutput::Error { message }),
-            GateOf::Mid,
-        );
+        let error = Event::new(id, seq, MidOutput::Error { message });
+        if !self.record(&error, GateOf::Mid) && seq == u64::MAX {
+            self.push(&error);
+        }
         self.finish_turn(id);
     }
 
@@ -178,17 +178,33 @@ impl Session {
         let encoded = match self.encoder.encode(event) {
             Ok(encoded) => encoded,
             Err(error) => {
-                if let (GateOf::Mid, Some(seq)) = (kind, event.seq.checked_add(1)) {
+                if kind == GateOf::Mid {
                     let message = format!("mid event {} could not be sent: {error}", event.seq);
-                    self.record(
-                        &Event::new(event.turn_id, seq, MidOutput::Error { message }),
-                        GateOf::Mid,
+                    let error = Event::new(
+                        event.turn_id,
+                        event.seq.saturating_add(1),
+                        MidOutput::Error { message },
                     );
+                    if event.seq == u64::MAX {
+                        self.push(&error);
+                    } else {
+                        self.record(&error, GateOf::Mid);
+                    }
                 }
                 return false;
             }
         };
-        let Ok(value) = serde_json::from_str(&encoded.json) else {
+        self.store(&encoded.json)
+    }
+
+    fn push(&mut self, event: &Event<MidOutput>) {
+        if let Ok(encoded) = self.encoder.encode(event) {
+            self.store(&encoded.json);
+        }
+    }
+
+    fn store(&mut self, json: &str) -> bool {
+        let Ok(value) = serde_json::from_str(json) else {
             return false;
         };
         self.events.push(value);
@@ -208,7 +224,7 @@ impl Drop for TurnGuard {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum GateOf {
     Mid,
     Tts,
@@ -282,7 +298,15 @@ async fn drive_mid(
                 },
             ),
         };
-        next_seq = event.seq + 1;
+        let event = if event.seq == u64::MAX
+            && !matches!(event.kind, MidOutput::Done { .. } | MidOutput::Error { .. })
+        {
+            let message = "mid event seqs are used up".to_owned();
+            Event::new(id, u64::MAX, MidOutput::Error { message })
+        } else {
+            event
+        };
+        next_seq = event.seq.saturating_add(1);
         if !lock(session).record(&event, GateOf::Mid) {
             return;
         }

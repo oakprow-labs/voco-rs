@@ -2,15 +2,20 @@
 name = "voco-mcp"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "An MCP server that exposes voco-rs voice sessions to AI agents as tools"
+keywords = ["mcp", "voice", "agents", "ai", "audio"]
+categories = ["command-line-utilities", "multimedia::audio"]
 
 [lints]
 workspace = true
 
 [dependencies]
-voco-core = { version = "0.1.0", path = "../voco-core" }
-voco-wire = { version = "0.1.0", path = "../voco-wire" }
+voco-core = { version = "0.2.0", path = "../voco-core" }
+voco-wire = { version = "0.2.0", path = "../voco-wire" }
 futures = "0.3.34"
 rmcp = { version = "=3.14.0", default-features = false, features = ["server", "macros", "transport-io"] }
 serde = { version = "1.0.230", features = ["derive"] }

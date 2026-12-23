@@ -2,8 +2,13 @@
 name = "voco-audio"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Audio engine of the voco-rs voice pipeline: device I/O, resampling and a playback buffer with a played-frame counter"
+keywords = ["voice", "audio", "resampling", "playback", "ai"]
+categories = ["multimedia::audio"]
 
 [lints]
 workspace = true

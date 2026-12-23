@@ -27,3 +27,5 @@ cargo deny check licenses bans sources
 
 Dependencies must be under a licence that `deny.toml` allows (MIT, Apache-2.0,
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0), and should be few.
+
+Outside contributions are not open yet: pull requests from anyone who is not a member of the organisation are closed automatically.

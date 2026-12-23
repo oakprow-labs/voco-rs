@@ -14,6 +14,7 @@ use tokio::process::Child;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use voco_core::{CancelToken, Capabilities, Error, Event, EventStream, TurnId};
+use voco_wire::MAX_LINE_BYTES;
 
 use crate::launch::{BoxWriter, Launch};
 use crate::options::AdapterOptions;
@@ -23,9 +24,16 @@ const CANCEL_POLL: Duration = Duration::from_millis(5);
 
 /// Messages read from the child and not yet taken by the stream. The channel
 /// holds one more per sender and the reader one more in hand, so at most
-/// six frames wait: 60 ms of the sample TTS's 10 ms frames, and six times the
-/// largest frame the reader accepts (2^24 samples) at worst.
+/// six frames wait: 60 ms of the sample TTS's 10 ms frames.
+/// [`READ_AHEAD_BYTES`] bounds their size.
 const READ_AHEAD: usize = 4;
+
+/// Decoded bytes read from the child and not yet taken by the stream at which
+/// the reader stops. It reads on while they are under the cap, so the message
+/// that reaches or passes it, however large, is the last one read. Six 100 ms
+/// frames at 48 kHz are about 113 KiB, so only a child that sends far larger
+/// messages meets it.
+const READ_AHEAD_BYTES: usize = 1024 * 1024;
 
 /// Bytes of input lines a TTS run reads ahead while a write to the child is
 /// in flight. One default Linux pipe's worth (pipe(7)), so a stalled child
@@ -47,11 +55,23 @@ pub(crate) enum Mark {
     Cancel,
 }
 
+/// The text of a `text` line that is over [`MAX_LINE_BYTES`], kept so the
+/// line can be sent as several when the child limits its lines.
+pub(crate) struct LongText {
+    pub(crate) turn: TurnId,
+    pub(crate) seq: u64,
+    pub(crate) delta: String,
+}
+
 pub(crate) struct Outgoing {
     pub(crate) line: String,
     pub(crate) samples: Option<Vec<f32>>,
     pub(crate) turn: Option<TurnId>,
     pub(crate) mark: Mark,
+    pub(crate) long_text: Option<LongText>,
+    /// The message type of a line that cannot be split, so a child that
+    /// limits its lines is told of an over-long one by the parent's error.
+    pub(crate) unsplittable: Option<&'static str>,
 }
 
 impl Outgoing {
@@ -68,6 +88,7 @@ pub(crate) struct Connection {
     reader: Reader,
     writer: BoxWriter,
     child: Option<Child>,
+    line_limited: bool,
 }
 
 impl Connection {
@@ -76,6 +97,7 @@ impl Connection {
             reader,
             writer,
             child,
+            ..
         } = self;
         drop(writer);
         drop(reader);
@@ -114,9 +136,10 @@ async fn connect_unless<T: Decode>(
         channel = launcher.launch().fuse() => channel?,
     };
     let mut connection = Connection {
-        reader: Reader::new(channel.reader),
+        reader: Reader::new(channel.reader).framed(channel.boundaries),
         writer: channel.writer,
         child: channel.child,
+        line_limited: channel.line_limited,
     };
     let shaken = select_biased! {
         () = cancelled.as_mut() => None,
@@ -185,7 +208,12 @@ async fn write(writer: &mut BoxWriter, line: &str, samples: Option<&[f32]>) -> R
 
 type Message<T> = Result<Option<Incoming<T>>, String>;
 
+/// A message and when it was read off the child, which is what the reply
+/// timeout judges: the stream may take it much later.
+type Arrival<T> = (Instant, Message<T>);
+
 enum Note {
+    TooLong(String),
     Flushed,
     Ended,
     Cancelled,
@@ -224,7 +252,11 @@ impl Writer {
     /// Writes one message while watching the token and, with `look_ahead`,
     /// the input until the queue reaches [`QUEUE_CAP`]. Returns `None` if a
     /// cancel cut the write off.
-    async fn write_watched(&mut self, out: &Outgoing) -> Option<Result<(), String>> {
+    async fn write_watched(
+        &mut self,
+        line: &str,
+        samples: Option<&[f32]>,
+    ) -> Option<Result<(), String>> {
         let Self {
             writer,
             input,
@@ -235,7 +267,7 @@ impl Writer {
             cancel,
             notes,
         } = self;
-        let mut written = pin!(write(writer, &out.line, out.samples.as_deref()).fuse());
+        let mut written = pin!(write(writer, line, samples).fuse());
         loop {
             let watch = *look_ahead && !*input_done && read_ahead_open(*queued_bytes);
             let ahead = async {
@@ -273,6 +305,7 @@ async fn write_loop(
     writer: BoxWriter,
     input: BoxStream<'static, Outgoing>,
     look_ahead: bool,
+    split_text: bool,
     cancel: CancelToken,
     notes: UnboundedSender<Note>,
 ) -> bool {
@@ -315,6 +348,17 @@ async fn write_loop(
             }
             continue;
         };
+        if let Some(kind) = out.unsplittable
+            && split_text
+            && out.line.len() > MAX_LINE_BYTES
+        {
+            let message = format!(
+                "a {kind} message of {} bytes is over the limit of {MAX_LINE_BYTES} bytes a child reads",
+                out.line.len()
+            );
+            let _ = state.notes.unbounded_send(Note::TooLong(message));
+            break;
+        }
         last_turn = out.turn.or(last_turn);
         let note = match out.mark {
             Mark::Plain => None,
@@ -324,7 +368,20 @@ async fn write_loop(
         if let Some(note) = note {
             let _ = state.notes.unbounded_send(note);
         }
-        let Some(written) = state.write_watched(&out).await else {
+        let split = out
+            .long_text
+            .as_ref()
+            .filter(|_| split_text)
+            .map(|long| wire::text_lines(long.turn, long.seq, &long.delta, MAX_LINE_BYTES));
+        let lines = split.as_deref().unwrap_or(std::slice::from_ref(&out.line));
+        let mut result = Some(Ok(()));
+        for line in lines {
+            result = state.write_watched(line, out.samples.as_deref()).await;
+            if !matches!(result, Some(Ok(()))) {
+                break;
+            }
+        }
+        let Some(written) = result else {
             cut_off = true;
             break;
         };
@@ -342,20 +399,45 @@ async fn write_loop(
     cut_off
 }
 
-/// Stops reading while the channel is full, so a child that writes faster
-/// than the stream is polled fills its pipe and blocks.
-async fn read_loop<T: Decode>(mut reader: Reader, mut messages: Sender<Message<T>>) {
+/// Stops reading while the channel is full or [`READ_AHEAD_BYTES`] are held,
+/// so a child that writes faster than the stream is polled fills its pipe and
+/// blocks. `taken` gives the size of each event the stream has taken, and ends
+/// when the run does.
+async fn read_loop<T: Decode>(
+    mut reader: Reader,
+    mut messages: Sender<Arrival<T>>,
+    mut taken: UnboundedReceiver<usize>,
+) {
+    let mut held = 0;
     loop {
+        loop {
+            let bytes = if held >= READ_AHEAD_BYTES {
+                taken.next().await
+            } else if let Some(bytes) = taken.next().now_or_never() {
+                bytes
+            } else {
+                break;
+            };
+            match bytes {
+                Some(bytes) => held -= bytes,
+                None => return,
+            }
+        }
         let message = reader.next::<T>().await;
+        if let Ok(Some(Incoming::Event(event))) = &message {
+            held += event.kind.bytes();
+        }
         let last = !matches!(message, Ok(Some(_)));
-        if messages.send(message).await.is_err() || last {
+        let arrival = (Instant::now(), message);
+        if messages.send(arrival).await.is_err() || last {
             return;
         }
     }
 }
 
 struct Running<T> {
-    messages: Receiver<Message<T>>,
+    messages: Receiver<Arrival<T>>,
+    taken: UnboundedSender<usize>,
     notes: UnboundedReceiver<Note>,
     cancel: CancelToken,
     options: AdapterOptions,
@@ -365,7 +447,8 @@ struct Running<T> {
     ended: bool,
     write_failed: bool,
     open_flushes: usize,
-    last: Instant,
+    /// When the current wait on the child began.
+    since: Instant,
 }
 
 enum State<T> {
@@ -442,16 +525,19 @@ async fn start<T: Decode>(
     };
     let (note_sender, notes) = unbounded();
     let (message_sender, messages) = channel(READ_AHEAD);
+    let (taken, taken_receiver) = unbounded();
     let writer = tokio::spawn(write_loop(
         connection.writer,
         input,
         look_ahead,
+        connection.line_limited,
         cancel.clone(),
         note_sender,
     ));
-    let reader = tokio::spawn(read_loop(connection.reader, message_sender));
+    let reader = tokio::spawn(read_loop(connection.reader, message_sender, taken_receiver));
     Ok(Some(Running {
         messages,
+        taken,
         notes,
         cancel,
         options,
@@ -461,7 +547,7 @@ async fn start<T: Decode>(
         ended: false,
         write_failed: false,
         open_flushes: 0,
-        last: Instant::now(),
+        since: Instant::now(),
     }))
 }
 
@@ -470,7 +556,7 @@ impl<T: Decode> Running<T> {
     /// too long to add to the clock, which then means no deadline.
     fn deadline(&self) -> Option<Instant> {
         self.waiting()
-            .then(|| self.last.checked_add(self.options.reply_timeout))
+            .then(|| self.since.checked_add(self.options.reply_timeout))
             .flatten()
     }
 
@@ -479,6 +565,7 @@ impl<T: Decode> Running<T> {
     }
 
     async fn next(&mut self) -> Option<Result<Event<T>, Error>> {
+        self.since = Instant::now();
         loop {
             if self.cancel.is_cancelled() {
                 self.stop_after_cancel();
@@ -491,7 +578,7 @@ impl<T: Decode> Running<T> {
                     None => pending().await,
                 }
             };
-            let message = select_biased! {
+            let arrival = select_biased! {
                 note = self.notes.next() => match note {
                     Some(Note::Flushed) => {
                         self.start_waiting();
@@ -503,6 +590,7 @@ impl<T: Decode> Running<T> {
                         self.ended = true;
                         continue;
                     }
+                    Some(Note::TooLong(message)) => return self.fail(message).await,
                     Some(Note::WriteFailed) => {
                         self.start_waiting();
                         self.write_failed = true;
@@ -514,17 +602,21 @@ impl<T: Decode> Running<T> {
                     }
                     None => continue,
                 },
-                message = self.messages.next() => message,
+                arrival = self.messages.next() => arrival,
                 () = expired.fuse() => return self.fail(self.timed_out()).await,
                 () = sleep(CANCEL_POLL).fuse() => continue,
             };
-            let late = deadline.is_some_and(|deadline| deadline_reached(Instant::now(), deadline));
+            let (arrived, message) = match arrival {
+                Some((arrived, message)) => (arrived, Some(message)),
+                None => (Instant::now(), None),
+            };
+            let late = deadline.is_some_and(|deadline| deadline_reached(arrived, deadline));
             match message {
                 Some(Ok(Some(Incoming::Event(event)))) => {
+                    let _ = self.taken.unbounded_send(event.kind.bytes());
                     if late {
                         return self.fail(self.timed_out()).await;
                     }
-                    self.last = Instant::now();
                     if event.kind.is_done() {
                         self.open_flushes = self.open_flushes.saturating_sub(1);
                     }
@@ -552,7 +644,7 @@ impl<T: Decode> Running<T> {
 
     fn start_waiting(&mut self) {
         if !self.waiting() {
-            self.last = Instant::now();
+            self.since = Instant::now();
         }
     }
 

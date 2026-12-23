@@ -2,8 +2,13 @@
 name = "voco-test-sse"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Test support: a scripted fake SSE server for voco-rs tests"
+keywords = ["voice", "testing", "sse", "mock", "ai"]
+categories = ["multimedia::audio"]
 
 [lints]
 workspace = true

@@ -7,6 +7,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::{Child, Command};
 use voco_core::Error;
 
+use crate::websocket::Boundaries;
+
 pub(crate) type BoxReader = Box<dyn AsyncRead + Send + Unpin>;
 pub(crate) type BoxWriter = Box<dyn AsyncWrite + Send + Unpin>;
 
@@ -16,9 +18,14 @@ pub struct Channel {
     pub(crate) reader: BoxReader,
     pub(crate) writer: BoxWriter,
     pub(crate) child: Option<Child>,
+    pub(crate) line_limited: bool,
+    /// Set for a transport of whole messages, which the reader checks.
+    pub(crate) boundaries: Option<Boundaries>,
 }
 
 impl Channel {
+    /// Wraps a reader and a writer as a channel with no child process, such
+    /// as the two halves of an in-memory pipe or a socket.
     pub fn new(
         reader: impl AsyncRead + Send + Unpin + 'static,
         writer: impl AsyncWrite + Send + Unpin + 'static,
@@ -27,25 +34,53 @@ impl Channel {
             reader: Box::new(reader),
             writer: Box::new(writer),
             child: None,
+            line_limited: true,
+            boundaries: None,
         }
+    }
+
+    /// Marks a peer that takes lines of any length, so long text is sent as
+    /// one line.
+    pub(crate) fn unlimited(mut self) -> Self {
+        self.line_limited = false;
+        self
+    }
+
+    pub(crate) fn framed(mut self, boundaries: Boundaries) -> Self {
+        self.boundaries = Some(boundaries);
+        self
     }
 }
 
 /// Opens a fresh connection to a backend. The adapter calls it once to read
 /// the backend's capabilities and once per `run`.
 pub trait Launch: Send + Sync + 'static {
+    /// Starts a connection. Fails with `voco_core::Error::Backend` when it
+    /// cannot be made, for example when the program does not exist.
     fn launch(&self) -> BoxFuture<'static, Result<Channel, Error>>;
 }
 
+/// A [`Launch`] that starts a program and talks to it over its stdin and
+/// stdout.
+///
+/// Each launch spawns a new process with piped stdin and stdout, stderr
+/// inherited from this process, and `kill_on_drop` set, so a child that is
+/// dropped without a clean exit is killed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ChildCommand {
+    /// The program to run, looked up on `PATH` if it has no directory part.
     pub program: OsString,
+    /// The arguments passed to the program, in order.
     pub args: Vec<OsString>,
+    /// Environment variables set for the child on top of the ones it
+    /// inherits, as (name, value) pairs in the order they were added.
     pub envs: Vec<(OsString, OsString)>,
 }
 
 impl ChildCommand {
+    /// Makes a command that runs `program` with no arguments and no extra
+    /// environment variables.
     pub fn new(program: impl Into<OsString>) -> Self {
         Self {
             program: program.into(),
@@ -54,11 +89,14 @@ impl ChildCommand {
         }
     }
 
+    /// Appends one argument.
     pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
         self.args.push(arg.as_ref().to_owned());
         self
     }
 
+    /// Sets an environment variable for the child, on top of the inherited
+    /// environment.
     pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
         self.envs
             .push((key.as_ref().to_owned(), value.as_ref().to_owned()));
@@ -87,6 +125,8 @@ impl ChildCommand {
             reader: Box::new(stdout),
             writer: Box::new(stdin),
             child: Some(child),
+            line_limited: true,
+            boundaries: None,
         })
     }
 }

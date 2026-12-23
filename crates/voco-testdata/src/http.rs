@@ -1,6 +1,7 @@
+use std::future::Future;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Body, Bytes};
@@ -36,6 +37,18 @@ static ARCHIVE_HOSTS: Pacer = Pacer::new(ARCHIVE_REQUEST_GAP);
 
 type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 
+/// A [`Fetcher`] that downloads clips over HTTPS (feature `fetch`).
+///
+/// A clip with a `url` is fetched from it; otherwise from the Hugging Face
+/// Hub path `<base>/datasets/<repo>/resolve/<revision>/<path>`. Only HTTPS is
+/// used, except plain HTTP to a loopback host. The `Authorization: Bearer`
+/// token, if any, goes only to the origin of the base URL, never to a clip URL
+/// on another host. A body larger than the cap is refused. Each call to
+/// [`fetch`](Fetcher::fetch) blocks the calling thread.
+///
+/// A clip with an archive member is fetched by requesting only the archive's
+/// first bytes and extracting the member; requests to one archive host are
+/// spaced at least 5 s apart within a process.
 #[derive(Debug, Clone)]
 pub struct HttpFetcher {
     base_url: String,
@@ -44,6 +57,7 @@ pub struct HttpFetcher {
     max_redirects: usize,
     timeout: Duration,
     idle_timeout: Duration,
+    header_timeout: Option<Duration>,
     retries: u32,
     retry_delay: Duration,
     max_retry_after: Duration,
@@ -92,6 +106,7 @@ impl Default for HttpFetcher {
             max_redirects: DEFAULT_MAX_REDIRECTS,
             timeout: DEFAULT_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            header_timeout: None,
             retries: 0,
             retry_delay: DEFAULT_RETRY_DELAY,
             max_retry_after: DEFAULT_MAX_RETRY_AFTER,
@@ -100,10 +115,17 @@ impl Default for HttpFetcher {
 }
 
 impl HttpFetcher {
+    /// A fetcher with the Hub at `https://huggingface.co`, no token, one attempt
+    /// (no retries), a 64 MiB cap, 5 redirects, a 60 s timeout per attempt, a 15 s
+    /// idle timeout, no header timeout, a 3 s retry delay and a 30 s cap on `Retry-After`. Same as
+    /// [`Default`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Like [`HttpFetcher::new`] with 5 retries, and the token from the `HF_TOKEN`
+    /// environment variable when it is set and not blank (it is trimmed). This is
+    /// what the `voco-fetch` tool uses.
     pub fn from_env() -> Self {
         let fetcher = Self::new().with_retries(ENV_RETRIES);
         match std::env::var("HF_TOKEN") {
@@ -112,46 +134,82 @@ impl HttpFetcher {
         }
     }
 
+    /// Sets the Hub's base URL, without a trailing `/` (any are removed). Used for
+    /// clips with no `url`, and as the only origin that receives the token.
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into().trim_end_matches('/').to_string();
         self
     }
 
+    /// Sets the bearer token sent to the base URL's origin.
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
         self
     }
 
+    /// Sets the most bytes a download, or an extracted archive member, may have.
+    /// A larger one is refused, from its declared length or as it arrives. The
+    /// default is 64 MiB.
     pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
         self.max_bytes = max_bytes;
         self
     }
 
+    /// Sets how many redirects are followed before the fetch fails (default 5).
     pub fn with_max_redirects(mut self, max_redirects: usize) -> Self {
         self.max_redirects = max_redirects;
         self
     }
 
+    /// Sets the time allowed for one attempt, from request to the end of the body
+    /// (default 60 s). Each retry gets a fresh timeout.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
     }
 
+    /// Sets how long a body may send no data before the attempt fails as stalled
+    /// (default 15 s). The wait restarts on every received frame, and a gap of
+    /// exactly `idle_timeout` counts as a stall.
     pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
         self.idle_timeout = idle_timeout;
         self
     }
 
+    /// Sets how long a request may wait for its response headers before the
+    /// attempt fails as transient, so it can be retried (default: no limit
+    /// beyond the attempt timeout). The wait counts from sending the request, each
+    /// redirect hop gets its own, and headers that arrive exactly at
+    /// `header_timeout` are too late. A request to an archive host keeps its
+    /// turn in the 5 s spacing only for this wait; giving up stamps that time as
+    /// the last request sent, so the next one goes 5 s after it. It does not
+    /// limit the body, which the idle timeout watches. A value over the attempt
+    /// timeout never fires; zero fails every request.
+    pub fn with_header_timeout(mut self, header_timeout: Duration) -> Self {
+        self.header_timeout = Some(header_timeout);
+        self
+    }
+
+    /// Sets how many more attempts follow a transient failure: a 429, 500, 502,
+    /// 503 or 504, a dropped connection, a cut-off or stalled body, or a timeout.
+    /// Other failures are never retried. The default is 0.
     pub fn with_retries(mut self, retries: u32) -> Self {
         self.retries = retries;
         self
     }
 
+    /// Sets the wait before the first retry (default 3 s); it doubles after each
+    /// retry.
     pub fn with_retry_delay(mut self, delay: Duration) -> Self {
         self.retry_delay = delay;
         self
     }
 
+    /// Sets the longest wait honoured from a `Retry-After` on a 429 or 503 (default
+    /// 30 s), given as a whole number of seconds or as an IMF-fixdate (measured
+    /// against the system clock; a date already past waits not at all); a longer
+    /// one waits `max`. Without a usable `Retry-After` the doubling retry delay
+    /// applies.
     pub fn with_max_retry_after(mut self, max: Duration) -> Self {
         self.max_retry_after = max;
         self
@@ -179,11 +237,17 @@ impl HttpFetcher {
                 Some(_) => Some(ARCHIVE_HOSTS.turn(&host_key(&current)).await),
                 None => None,
             };
-            let response = client
-                .request(self.request(&current, token_origin.as_ref(), prefix)?)
-                .await
-                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
+            let request = client.request(self.request(&current, token_origin.as_ref(), prefix)?);
+            let answered = await_headers(self.header_timeout, request).await;
             drop(turn);
+            let response = answered
+                .ok_or_else(|| {
+                    Failure::transient(format!(
+                        "GET {current}: no response headers within {} ms",
+                        self.header_timeout.map_or(0, |wait| wait.as_millis())
+                    ))
+                })?
+                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
             let status = response.status().as_u16();
             if REDIRECTS.contains(&status) {
                 if hop == self.max_redirects {
@@ -375,10 +439,22 @@ impl Fetcher for HttpFetcher {
     }
 }
 
+async fn await_headers<T>(wait: Option<Duration>, request: impl Future<Output = T>) -> Option<T> {
+    let Some(wait) = wait else {
+        return Some(request.await);
+    };
+    let started = Instant::now();
+    let answered = timeout(wait, request).await.ok()?;
+    (started.elapsed() < wait).then_some(answered)
+}
+
 fn host_key(uri: &Uri) -> String {
-    uri.authority()
-        .map(|a| a.as_str().to_ascii_lowercase())
-        .unwrap_or_default()
+    let (Some(scheme), Some(host)) = (uri.scheme_str(), uri.host()) else {
+        return String::new();
+    };
+    let default_port = if scheme == "http" { 80 } else { 443 };
+    let port = uri.port_u16().unwrap_or(default_port);
+    format!("{scheme}://{}:{port}", host.to_ascii_lowercase())
 }
 
 type Gate = Arc<AsyncMutex<Option<Instant>>>;
@@ -452,12 +528,76 @@ fn limit_error(max_bytes: u64) -> Failure {
 }
 
 fn retry_after_wait(value: &str, max: Duration) -> Option<Duration> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO);
+    retry_after_wait_at(value, max, now)
+}
+
+fn retry_after_wait_at(value: &str, max: Duration, now: Duration) -> Option<Duration> {
     let value = value.trim();
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+    let wait = if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        Duration::from_secs(value.parse().unwrap_or(u64::MAX))
+    } else {
+        Duration::from_secs(http_date_to_unix(value)?).saturating_sub(now)
+    };
+    Some(wait.min(max))
+}
+
+const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Reads the IMF-fixdate form of RFC 9110 section 5.6.7, such as
+/// `Sun, 06 Nov 1994 08:49:37 GMT`, and nothing else: names are case-sensitive,
+/// every number has its full width, and the obsolete RFC 850 and asctime forms
+/// are refused. The weekday name must be one of the seven but is not checked
+/// against the date, and second 60 (a leap second) is refused.
+fn http_date_to_unix(value: &str) -> Option<u64> {
+    let b = value.as_bytes();
+    if b.len() != 29
+        || !WEEKDAYS.contains(&value.get(..3)?)
+        || &b[3..5] != b", "
+        || b[7] != b' '
+        || b[11] != b' '
+        || b[16] != b' '
+        || b[19] != b':'
+        || b[22] != b':'
+        || &b[25..] != b" GMT"
+    {
         return None;
     }
-    let seconds = Duration::from_secs(value.parse().unwrap_or(u64::MAX));
-    Some(if seconds <= max { seconds } else { max })
+    let number = |range: std::ops::Range<usize>| -> Option<u64> { decimal(value.get(range)?) };
+    let day = number(5..7)?;
+    let month_name = value.get(8..11)?;
+    let month = MONTHS.iter().position(|m| *m == month_name)? as u64 + 1;
+    let year = number(12..16)?;
+    let (hour, minute, second) = (number(17..19)?, number(20..22)?, number(23..25)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if year < 1970 || day < 1 || day > month_days || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// Days from 1970-01-01 to the given date, for a year from 1970 on. Years are
+/// counted from 1 March so the leap day falls at the end of each year.
+fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year / 400;
+    let year_of_era = year % 400;
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn fetch_error(message: String) -> Error {
@@ -589,10 +729,131 @@ mod tests {
             "+1",
             "1.5",
             "1s",
-            "Wed, 21 Oct 2015 07:28:00 GMT",
+            "Wednesday, 21-Oct-15 07:28:00 GMT",
         ] {
             assert_eq!(retry_after_wait(value, SECOND), None, "{value:?}");
         }
+    }
+
+    const RFC_EXAMPLE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
+    const RFC_EXAMPLE_UNIX: u64 = 784_111_777;
+
+    fn unix(value: &str) -> Option<u64> {
+        http_date_to_unix(value)
+    }
+
+    #[test]
+    fn the_rfc_example_date_is_its_known_unix_time() {
+        assert_eq!(unix(RFC_EXAMPLE), Some(RFC_EXAMPLE_UNIX));
+    }
+
+    #[test]
+    fn boundary_days_convert_exactly() {
+        assert_eq!(unix("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(unix("Thu, 01 Jan 1970 00:00:01 GMT"), Some(1));
+        assert_eq!(unix("Thu, 29 Feb 2024 00:00:00 GMT"), Some(1_709_164_800));
+        assert_eq!(unix("Fri, 01 Mar 2024 00:00:00 GMT"), Some(1_709_251_200));
+        assert_eq!(unix("Tue, 31 Dec 2024 23:59:59 GMT"), Some(1_735_689_599));
+        assert_eq!(unix("Wed, 31 Dec 1969 23:59:59 GMT"), None);
+        assert_eq!(unix("Sat, 29 Feb 2000 12:00:00 GMT"), Some(951_825_600));
+    }
+
+    #[test]
+    fn impossible_dates_and_times_are_refused() {
+        for value in [
+            "Thu, 29 Feb 2023 00:00:00 GMT",
+            "Sat, 29 Feb 1900 00:00:00 GMT",
+            "Mon, 31 Apr 2024 00:00:00 GMT",
+            "Mon, 00 Jan 2024 00:00:00 GMT",
+            "Mon, 32 Jan 2024 00:00:00 GMT",
+            "Mon, 01 Jan 2024 24:00:00 GMT",
+            "Mon, 01 Jan 2024 00:60:00 GMT",
+            "Mon, 01 Jan 2024 00:00:60 GMT",
+            "Mon, 01 Jan 2024 00:00:61 GMT",
+        ] {
+            assert_eq!(unix(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_exact_imf_fixdate_form_is_read() {
+        for value in [
+            "sun, 06 Nov 1994 08:49:37 GMT",
+            "SUN, 06 Nov 1994 08:49:37 GMT",
+            "Xyz, 06 Nov 1994 08:49:37 GMT",
+            "Sun, 06 nov 1994 08:49:37 GMT",
+            "Sun, 06 NOV 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 08:49:37 gmt",
+            "Sun, 06 Nov 1994 08:49:37",
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+            "Sun, 06 Nov 1994 08:49:37 +0000",
+            "Sun, 6 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 94 08:49:37 GMT",
+            "Sun, 06 Nov 1994 8:49:37 GMT",
+            "Sun,06 Nov 1994 08:49:37 GMT",
+            "Sun, 06  Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 08:49:37 GMT ",
+            "Sun, 06 Nov 1994 08:49:37 GMTX",
+            "Sun, +6 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+            "",
+        ] {
+            assert_eq!(unix(value), None, "{value:?}");
+        }
+        assert_eq!(unix(&format!(" {RFC_EXAMPLE}\t")), None);
+    }
+
+    #[test]
+    fn the_weekday_name_is_not_checked_against_the_date() {
+        assert_eq!(
+            unix("Mon, 06 Nov 1994 08:49:37 GMT"),
+            Some(RFC_EXAMPLE_UNIX)
+        );
+    }
+
+    fn wait_at(value: &str, max: Duration, now: u64) -> Option<Duration> {
+        retry_after_wait_at(value, max, Duration::from_secs(now))
+    }
+
+    #[test]
+    fn a_date_waits_until_it_and_is_clamped_at_both_ends() {
+        let max = Duration::from_secs(30);
+        let now = RFC_EXAMPLE_UNIX - 10;
+        assert_eq!(
+            wait_at(RFC_EXAMPLE, max, now),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(wait_at(RFC_EXAMPLE, max, now + 10), Some(Duration::ZERO));
+        assert_eq!(wait_at(RFC_EXAMPLE, max, now + 11), Some(Duration::ZERO));
+        assert_eq!(
+            wait_at(RFC_EXAMPLE, max, u64::MAX / 2),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(wait_at(RFC_EXAMPLE, max, RFC_EXAMPLE_UNIX - 30), Some(max));
+        assert_eq!(wait_at(RFC_EXAMPLE, max, RFC_EXAMPLE_UNIX - 31), Some(max));
+        assert_eq!(
+            wait_at(RFC_EXAMPLE, max, RFC_EXAMPLE_UNIX - 29),
+            Some(Duration::from_secs(29))
+        );
+        assert_eq!(wait_at(RFC_EXAMPLE, max, 0), Some(max));
+    }
+
+    #[test]
+    fn a_fractional_now_shortens_the_wait() {
+        let now = Duration::from_millis(1_000 * (RFC_EXAMPLE_UNIX - 10) + 250);
+        assert_eq!(
+            retry_after_wait_at(RFC_EXAMPLE, Duration::from_secs(30), now),
+            Some(Duration::from_millis(9_750))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_date_has_no_wait() {
+        assert_eq!(
+            wait_at("Sunday, 06-Nov-94 08:49:37 GMT", Duration::from_secs(30), 0),
+            None
+        );
     }
 
     #[test]
@@ -816,6 +1077,145 @@ mod tests {
             let started = Instant::now();
             drop(pacer.turn("b").await);
             assert_eq!(started.elapsed(), Duration::ZERO);
+        });
+    }
+
+    fn key(url: &str) -> String {
+        host_key(&url.parse::<Uri>().expect("uri"))
+    }
+
+    #[test]
+    fn equivalent_authorities_share_one_key() {
+        for (a, b) in [
+            ("https://h", "https://h:443"),
+            ("http://h", "http://h:80"),
+            ("https://H.Example", "https://h.example"),
+            ("https://user@h", "https://h"),
+            ("https://user:pw@h:443/x?y", "https://h/z"),
+            ("http://[::1]", "http://[::1]:80"),
+        ] {
+            assert_eq!(key(a), key(b), "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn different_hosts_ports_or_schemes_keep_their_own_key() {
+        for (a, b) in [
+            ("https://h", "https://h:444"),
+            ("https://h:442", "https://h:443"),
+            ("https://h", "https://g"),
+            ("https://h", "http://h"),
+            ("http://h", "http://h:443"),
+            ("https://h:80", "http://h:80"),
+            ("http://[::1]", "http://[::2]"),
+        ] {
+            assert_ne!(key(a), key(b), "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn equivalent_authorities_are_paced_through_one_gate() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn(&key("https://h")).await);
+            let sent = Instant::now();
+            drop(pacer.turn(&key("https://user@H:443")).await);
+            assert_eq!(sent.elapsed(), GAP);
+        });
+    }
+
+    #[test]
+    fn different_ports_and_schemes_are_paced_apart() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            drop(pacer.turn(&key("https://h")).await);
+            let started = Instant::now();
+            drop(pacer.turn(&key("https://h:8443")).await);
+            drop(pacer.turn(&key("http://h")).await);
+            assert_eq!(started.elapsed(), Duration::ZERO);
+        });
+    }
+
+    const HEADER_WAIT: Duration = Duration::from_secs(4);
+
+    async fn answering_after(delay: Duration) -> &'static str {
+        tokio::time::sleep(delay).await;
+        "headers"
+    }
+
+    #[test]
+    fn no_header_timeout_is_the_default() {
+        assert_eq!(HttpFetcher::new().header_timeout, None);
+        assert_eq!(HttpFetcher::from_env().header_timeout, None);
+        assert_eq!(
+            HttpFetcher::new()
+                .with_header_timeout(HEADER_WAIT)
+                .header_timeout,
+            Some(HEADER_WAIT)
+        );
+    }
+
+    #[test]
+    fn without_a_header_timeout_the_wait_has_no_limit() {
+        paused(async {
+            let got = await_headers(None, answering_after(Duration::from_secs(3600))).await;
+            assert_eq!(got, Some("headers"));
+        });
+    }
+
+    #[test]
+    fn headers_just_under_the_wait_are_taken() {
+        paused(async {
+            let got = await_headers(Some(HEADER_WAIT), answering_after(HEADER_WAIT - MS)).await;
+            assert_eq!(got, Some("headers"));
+        });
+    }
+
+    #[test]
+    fn headers_exactly_at_the_wait_count_as_too_late() {
+        paused(async {
+            let got = await_headers(Some(HEADER_WAIT), answering_after(HEADER_WAIT)).await;
+            assert_eq!(got, None);
+        });
+    }
+
+    #[test]
+    fn headers_just_over_the_wait_are_too_late() {
+        paused(async {
+            let got = await_headers(Some(HEADER_WAIT), answering_after(HEADER_WAIT + MS)).await;
+            assert_eq!(got, None);
+        });
+    }
+
+    #[test]
+    fn a_zero_wait_is_always_too_late() {
+        paused(async {
+            let got = await_headers(Some(Duration::ZERO), answering_after(Duration::ZERO)).await;
+            assert_eq!(got, None);
+        });
+    }
+
+    #[test]
+    fn giving_up_ends_the_wait_at_the_limit_not_at_the_answer() {
+        paused(async {
+            let started = Instant::now();
+            let got = await_headers(Some(HEADER_WAIT), answering_after(SECOND * 3600)).await;
+            assert_eq!(got, None);
+            assert_eq!(started.elapsed(), HEADER_WAIT);
+        });
+    }
+
+    #[test]
+    fn a_turn_given_up_is_stamped_when_the_wait_ends() {
+        paused(async {
+            let pacer = Pacer::new(GAP);
+            let started = Instant::now();
+            let turn = pacer.turn("h").await;
+            let got = await_headers(Some(HEADER_WAIT), answering_after(SECOND * 3600)).await;
+            drop(turn);
+            assert_eq!(got, None);
+            drop(pacer.turn("h").await);
+            assert_eq!(started.elapsed(), HEADER_WAIT + GAP);
         });
     }
 }

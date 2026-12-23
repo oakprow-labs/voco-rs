@@ -12,12 +12,16 @@ use crate::types::{
 const TTS_SAMPLE_RATE: u32 = 16_000;
 const TTS_SAMPLES_PER_BYTE: usize = 16;
 
+/// A speech-to-text stage that ignores its audio and plays back a fixed script.
+///
+/// Each script event is emitted in order, numbered from zero, under one turn id.
 pub struct ScriptedStt {
     turn_id: TurnId,
     script: Vec<SttEvent>,
 }
 
 impl ScriptedStt {
+    /// Creates a stage that emits `script` as turn `turn_id`.
     pub fn new(turn_id: TurnId, script: Vec<SttEvent>) -> Self {
         Self { turn_id, script }
     }
@@ -74,9 +78,13 @@ fn done() -> MidOutput {
     }
 }
 
+/// A mid stage that answers each final user text with `echo: ` followed by that text.
+///
+/// It takes and emits text and ignores partial transcripts.
 pub struct EchoMid;
 
 impl EchoMid {
+    /// Creates the stage.
     pub fn new() -> Self {
         Self
     }
@@ -116,12 +124,16 @@ impl Mid for EchoMid {
 
 type Reply = dyn Fn(&str) -> Vec<String> + Send + Sync;
 
+/// A mid stage that answers with replies chosen by a function, and records what it was asked.
+///
+/// It answers each final user text, and each speculative partial, with the function's deltas followed by a done event.
 pub struct ScriptedMid {
     reply: Arc<Reply>,
     requests: Arc<Mutex<Vec<MidInput>>>,
 }
 
 impl ScriptedMid {
+    /// Creates a stage that answers a request with `reply(text)`, one delta per string.
     pub fn new(reply: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) -> Self {
         Self {
             reply: Arc::new(reply),
@@ -129,6 +141,7 @@ impl ScriptedMid {
         }
     }
 
+    /// Returns every request the stage has received, oldest first.
     pub fn requests(&self) -> Vec<MidInput> {
         self.requests
             .lock()
@@ -187,9 +200,11 @@ impl Mid for ScriptedMid {
     }
 }
 
+/// A mid stage that takes audio in and sends the same frames back out, then finishes.
 pub struct LoopbackAudioMid;
 
 impl LoopbackAudioMid {
+    /// Creates the stage.
     pub fn new() -> Self {
         Self
     }
@@ -219,9 +234,13 @@ impl Mid for LoopbackAudioMid {
     }
 }
 
+/// A text-to-speech stage that turns each text delta into silent audio.
+///
+/// Every byte of text becomes 16 samples at 16 kHz, and each audio frame reports the byte range of text it covers. A flush ends the output; a cancel stops it.
 pub struct ScriptedTts;
 
 impl ScriptedTts {
+    /// Creates the stage.
     pub fn new() -> Self {
         Self
     }

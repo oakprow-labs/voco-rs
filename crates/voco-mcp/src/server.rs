@@ -32,6 +32,11 @@ struct Registry {
     next_id: u64,
 }
 
+/// An MCP server that runs voice sessions for a client.
+///
+/// Make one with [`McpServer::new`] or [`McpServer::with_fakes`] and run it
+/// with [`McpServer::serve`]. It is cheap to clone; clones share their
+/// sessions.
 #[derive(Clone)]
 pub struct McpServer {
     inner: Arc<Inner>,
@@ -81,6 +86,11 @@ fn failure(code: &str, message: impl Into<String>) -> CallToolResult {
 }
 
 impl McpServer {
+    /// Makes a server whose sessions answer through `mid` and speak through
+    /// `tts`.
+    ///
+    /// Fails with [`ServeError::Unsupported`] unless `mid` takes and emits
+    /// text and `tts` takes text and emits audio, as its capabilities say.
     pub fn new(
         mid: Arc<dyn Mid>,
         tts: Arc<dyn Tts>,
@@ -101,6 +111,9 @@ impl McpServer {
         Ok(Self::build(mid, tts, options))
     }
 
+    /// Makes a server backed by the fakes of `voco-core`: `EchoMid`, which
+    /// answers with `echo: ` and the text it was sent, and `ScriptedTts`.
+    /// For tests and demos; it cannot fail.
     pub fn with_fakes(options: ServerOptions) -> Self {
         Self::build(
             Arc::new(EchoMid::new()),
@@ -124,6 +137,13 @@ impl McpServer {
         }
     }
 
+    /// Serves one MCP client over `reader` and `writer` until the client
+    /// closes the connection.
+    ///
+    /// The messages are JSON-RPC, one per line, ending in a newline. When it
+    /// returns, whatever the reason, every session is cancelled. A clean
+    /// close by the client is `Ok`; a failed handshake or a broken transport
+    /// is [`ServeError::Transport`].
     pub async fn serve<R, W>(self, reader: R, writer: W) -> Result<(), ServeError>
     where
         R: AsyncRead + Send + Unpin + 'static,
@@ -136,6 +156,15 @@ impl McpServer {
         };
         inner.cancel_all();
         result
+    }
+
+    fn forget(&self, id: &str) {
+        self.inner
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sessions
+            .remove(id);
     }
 
     fn session(&self, id: &str) -> Option<SharedSession> {
@@ -257,6 +286,9 @@ impl McpServer {
             };
             let waiting = page.events.is_empty() && page.state == State::Responding;
             if !waiting || Instant::now() >= deadline {
+                if page.state == State::Cancelled && page.events.is_empty() {
+                    self.forget(&args.session_id);
+                }
                 return Ok(page_result(page));
             }
             if !matches!(
@@ -270,7 +302,8 @@ impl McpServer {
 
     #[tool(
         description = "Cancel a session: stop its running turn and its audio at once. \
-                       The session takes no more text; its events stay readable."
+                       The session takes no more text; its events stay readable \
+                       until a read has reached their end, which removes the session."
     )]
     async fn cancel(
         &self,

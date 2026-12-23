@@ -2,8 +2,13 @@
 name = "voco-vad"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Voice activity detection and end-of-turn hold logic for the voco-rs voice pipeline"
+keywords = ["voice", "vad", "audio", "turn-taking", "ai"]
+categories = ["multimedia::audio"]
 
 [lints]
 workspace = true
@@ -12,4 +17,4 @@ workspace = true
 earshot = "2.0.0"
 
 [dev-dependencies]
-voco-testdata = { version = "0.1.0", path = "../voco-testdata" }
+voco-testdata = { version = "0.2.0", path = "../voco-testdata" }

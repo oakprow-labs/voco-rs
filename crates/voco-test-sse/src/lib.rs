@@ -8,31 +8,42 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Notify, oneshot};
 
+/// One step of a [`Script`], run in order after the response head is written.
 #[derive(Clone, Debug)]
 pub enum Step {
+    /// Write these bytes to the connection and flush.
     Send(Vec<u8>),
+    /// Pause for this long. The pause ends early if the client closes the connection, which also ends the script.
     Wait(Duration),
+    /// Hold the connection open until the client closes it, then end the script.
     WaitForClose,
 }
 
 impl Step {
+    /// A [`Step::Send`] of the UTF-8 bytes of `text`.
     pub fn send(text: &str) -> Self {
         Step::Send(text.as_bytes().to_vec())
     }
 
+    /// A [`Step::Wait`] of `ms` milliseconds.
     pub fn wait_ms(ms: u64) -> Self {
         Step::Wait(Duration::from_millis(ms))
     }
 }
 
+/// What the fake server answers to one connection: the response head, then the steps.
 #[derive(Clone, Debug)]
 pub struct Script {
+    /// The HTTP status code of the response head.
     pub status: u16,
+    /// The `content-type` header of the response head.
     pub content_type: String,
+    /// The steps run after the head, in order. The server closes its write side after the last one.
     pub steps: Vec<Step>,
 }
 
 impl Script {
+    /// A `200` response with `content-type: text/event-stream` that runs `steps`.
     pub fn sse(steps: Vec<Step>) -> Self {
         Self {
             status: 200,
@@ -41,6 +52,7 @@ impl Script {
         }
     }
 
+    /// A response with the given status and a `content-type: application/json` body sent in one step.
     pub fn status(status: u16, body: &str) -> Self {
         Self {
             status,
@@ -50,15 +62,21 @@ impl Script {
     }
 }
 
+/// The request a client sent to the fake server.
 #[derive(Clone, Debug)]
 pub struct CapturedRequest {
+    /// The HTTP method, such as `POST`.
     pub method: String,
+    /// The request target, such as `/v1/messages`.
     pub path: String,
+    /// The request headers in the order sent, with their names as sent.
     pub headers: Vec<(String, String)>,
+    /// The request body decoded as UTF-8, with invalid bytes replaced.
     pub body: String,
 }
 
 impl CapturedRequest {
+    /// The value of the header called `name`, matched without regard to case, or `None` if it was not sent.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -82,6 +100,7 @@ impl State {
     }
 }
 
+/// A fake server on `127.0.0.1` that answers each connection with the next script and records the requests it receives.
 pub struct FakeServer {
     addr: SocketAddr,
     state: Arc<Mutex<State>>,
@@ -89,10 +108,12 @@ pub struct FakeServer {
 }
 
 impl FakeServer {
+    /// Starts a server that answers its first connection with `script`. Fails if the port cannot be bound.
     pub async fn start(script: Script) -> std::io::Result<Self> {
         Self::start_each(vec![script]).await
     }
 
+    /// Starts a server that answers the n-th connection with `scripts[n]` and accepts no connection after the last script. Fails if the port cannot be bound.
     pub async fn start_each(scripts: Vec<Script>) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
@@ -114,22 +135,27 @@ impl FakeServer {
         })
     }
 
+    /// The base URL of the server, such as `http://127.0.0.1:41234`, with no trailing slash.
     pub fn url(&self) -> String {
         format!("http://{}", self.addr)
     }
 
+    /// The first request received, waiting up to five seconds for it. `None` if none arrives in that time.
     pub async fn request(&self) -> Option<CapturedRequest> {
         self.request_nth(0).await
     }
 
+    /// When the client closed the first connection, waiting up to five seconds. `None` if it stayed open.
     pub async fn closed_at(&self) -> Option<Instant> {
         self.closed_at_nth(0).await
     }
 
+    /// The n-th request received (counting from 0), waiting up to five seconds. `None` if none arrives in that time.
     pub async fn request_nth(&self, n: usize) -> Option<CapturedRequest> {
         self.wait(|s| s.requests.get(n).cloned().flatten()).await
     }
 
+    /// When the client closed the n-th connection (counting from 0), waiting up to five seconds. `None` if it stayed open.
     pub async fn closed_at_nth(&self, n: usize) -> Option<Instant> {
         self.wait(|s| s.closed_at.get(n).copied().flatten()).await
     }

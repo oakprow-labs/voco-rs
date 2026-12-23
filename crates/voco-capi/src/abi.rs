@@ -7,28 +7,39 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{ptr, slice};
 
 use voco_core::AudioFrame;
+use voco_ffi::{Session, SessionError};
 
-use crate::session::{Session, SessionError};
-
+/// The version of this C interface, returned by [`voco_abi_version`].
 pub const VOCO_ABI_VERSION: u32 = 1;
 
+/// Success.
 pub const VOCO_OK: i32 = 0;
+/// Success, but no event was queued.
 pub const VOCO_NO_EVENT: i32 = 1;
+/// An argument was null, out of range or otherwise invalid.
 pub const VOCO_ERR_INVALID_ARG: i32 = -1;
+/// The caller's buffer is too small for the event or audio.
 pub const VOCO_ERR_BUFFER_TOO_SMALL: i32 = -2;
+/// The call is not allowed in the session's current state.
 pub const VOCO_ERR_BAD_STATE: i32 = -3;
+/// The session's backend failed.
 pub const VOCO_ERR_BACKEND: i32 = -4;
+/// A panic was caught at the interface. The session, if any, may be in an unspecified state.
 pub const VOCO_ERR_PANIC: i32 = -5;
 
+/// An opaque handle to a session. Create it with `voco_session_new_scripted` and release it with `voco_session_free`.
 #[repr(C)]
 pub struct voco_session {
     _private: [u8; 0],
 }
 
+/// Options for `voco_session_new_scripted`. The caller sets `size` to the size of the struct it was built against.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct voco_session_options {
+    /// The size in bytes of this struct as the caller defines it. It lets later versions add fields; a value smaller than the first version's struct is refused.
     pub size: u32,
+    /// Reserved. Must be 0.
     pub flags: u32,
 }
 
@@ -94,9 +105,11 @@ fn session_error(handle: &mut Handle, error: SessionError) -> i32 {
     match error {
         SessionError::BadState(text) => fail(handle, VOCO_ERR_BAD_STATE, text),
         SessionError::Backend(text) => fail(handle, VOCO_ERR_BACKEND, &text),
+        other => fail(handle, VOCO_ERR_BACKEND, &other.to_string()),
     }
 }
 
+/// The [`VOCO_ABI_VERSION`] this library was built with.
 #[unsafe(no_mangle)]
 pub extern "C" fn voco_abi_version() -> u32 {
     VOCO_ABI_VERSION

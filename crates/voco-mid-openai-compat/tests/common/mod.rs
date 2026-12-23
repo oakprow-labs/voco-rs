@@ -1,5 +1,6 @@
 #![allow(dead_code, clippy::expect_used)]
 
+pub mod prefix;
 pub mod spec;
 
 use std::time::Duration;
@@ -16,6 +17,11 @@ pub type Out = Result<Event<MidOutput>, Error>;
 pub fn mid(server: &FakeServer) -> OpenAiCompatMid {
     let config = OpenAiCompatConfig::new(format!("{}/v1", server.url()), "test-model");
     OpenAiCompatMid::new(config).expect("build")
+}
+
+pub fn mid_with_cap(server: &FakeServer, cap: usize) -> OpenAiCompatMid {
+    OpenAiCompatMid::new(OpenAiCompatConfig::new(server.url(), "test-model").max_event_bytes(cap))
+        .expect("build")
 }
 
 pub fn user_text(text: &str) -> Event<MidInput> {

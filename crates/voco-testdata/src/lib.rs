@@ -1,3 +1,10 @@
+//! Audio test data for voco: a manifest of licence-checked clips with ground-truth
+//! segments, a hash-checked download cache, WAV and FLAC readers, and a seeded
+//! synthetic clip generator.
+//!
+//! The [`Store`] ties them together. The HTTPS fetcher, `HttpFetcher`, is
+//! behind the `fetch` feature.
+
 mod audio;
 mod cache;
 mod error;

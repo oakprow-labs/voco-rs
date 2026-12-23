@@ -12,14 +12,19 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   # A push to a bot branch that has an open PR is tested by the PR's run.
-  # Required checks are named check and deny; on a push they are named
-  # "push check" and "push deny" (a skipped one shows its name unevaluated),
-  # so a push run skipped for an open PR never stands in for the PR's own.
+  # Required checks are named check and deny, and now "dev gate" (dev) and
+  # "main gate" (main); on a push they are named "push check", "push deny",
+  # "push dev gate" and "push main gate" (a skipped one shows its name
+  # unevaluated), so a push run skipped for an open PR never stands in for the
+  # PR's own. This planner job keeps its old name, "gate"; it is not required.
   gate:
     runs-on: ubuntu-latest
     permissions:
@@ -51,24 +56,44 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: |
+          # apt-get update exits 0 when some index files fail to download, so
+          # its W: and E: lines count as a failed attempt too (on the last
+          # attempt only E: does; what matters then is that the install works).
+          set -o pipefail
+          { sudo grep -rlsZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
+          log=$RUNNER_TEMP/apt-update.log
+          for attempt in 1 2 3; do
+            if sudo apt-get update 2>&1 | tee "$log"; then
+              if [ "$attempt" -lt 3 ]; then pat='^(W|E):'; else pat='^E:'; fi
+              if ! grep -qE "$pat" "$log" && sudo apt-get install -y libasound2-dev; then
+                exit 0
+              fi
+            fi
+            echo "::warning::apt attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::libasound2-dev could not be installed after 3 attempts"
+          exit 1
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
 
+  # Windows runs on every PR; required on main only (main gate).
   windows:
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --all-features
 
   test-release:
@@ -76,43 +101,97 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: |
+          # apt-get update exits 0 when some index files fail to download, so
+          # its W: and E: lines count as a failed attempt too (on the last
+          # attempt only E: does; what matters then is that the install works).
+          set -o pipefail
+          { sudo grep -rlsZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
+          log=$RUNNER_TEMP/apt-update.log
+          for attempt in 1 2 3; do
+            if sudo apt-get update 2>&1 | tee "$log"; then
+              if [ "$attempt" -lt 3 ]; then pat='^(W|E):'; else pat='^E:'; fi
+              if ! grep -qE "$pat" "$log" && sudo apt-get install -y libasound2-dev; then
+                exit 0
+              fi
+            fi
+            echo "::warning::apt attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::libasound2-dev could not be installed after 3 attempts"
+          exit 1
       - run: cargo test --workspace --all-features --release
 
   cpal:
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: |
+          # apt-get update exits 0 when some index files fail to download, so
+          # its W: and E: lines count as a failed attempt too (on the last
+          # attempt only E: does; what matters then is that the install works).
+          set -o pipefail
+          { sudo grep -rlsZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
+          log=$RUNNER_TEMP/apt-update.log
+          for attempt in 1 2 3; do
+            if sudo apt-get update 2>&1 | tee "$log"; then
+              if [ "$attempt" -lt 3 ]; then pat='^(W|E):'; else pat='^E:'; fi
+              if ! grep -qE "$pat" "$log" && sudo apt-get install -y libasound2-dev; then
+                exit 0
+              fi
+            fi
+            echo "::warning::apt attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::libasound2-dev could not be installed after 3 attempts"
+          exit 1
+      - run: cargo clippy -p voco-audio --all-targets --features cpal -- -D warnings
+      - run: cargo test -p voco-audio --features cpal -- --nocapture
+
+  # macOS and Windows run on every PR but are required on main only (main
+  # gate), not by the dev gate: a failure there does not block the dev queue.
+  cpal-macos:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy -p voco-audio --all-targets --features cpal -- -D warnings
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
   c-abi:
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: sh crates/voco-capi/tests/c/run.sh
+
+  c-abi-macos:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: sh crates/voco-capi/tests/c/run.sh
 
   deny:
@@ -121,7 +200,127 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check licenses bans sources
+
+  # The one check gpullela/dev requires, with the name "dev gate". It passes
+  # only when every needed job succeeded. There is no docs-only path filter, so
+  # a skipped job is a failure, except those the planner job skips on purpose
+  # for a push to a bot branch. It fails closed: the needed job names and their
+  # number must match.
+  dev-gate:
+    name: ${{ github.event_name == 'push' && 'push dev gate' || 'dev gate' }}
+    needs: [gate, check, test-release, cpal, c-abi, deny]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          RUN: ${{ needs.gate.outputs.run }}
+          FULL: ${{ needs.gate.outputs.full }}
+        run: |
+          expected="gate check test-release cpal c-abi deny"
+          allowed=""
+          if [ "$EVENT" = push ]; then
+            [ "$RUN" = true ] || allowed="check test-release deny"
+            [ "$FULL" = true ] || allowed="$allowed cpal c-abi"
+          fi
+          want=$(set -- $expected; echo $#)
+          have=$(jq -er 'keys | length' <<<"$NEEDS") \
+            || { echo "::error::needs is not valid JSON"; exit 1; }
+          if [ "$have" != "$want" ]; then
+            echo "::error::expected $want needed jobs, got $have"; exit 1
+          fi
+          bad=0
+          for job in $expected; do
+            result=$(jq -er --arg j "$job" '.[$j].result' <<<"$NEEDS") \
+              || { echo "::error::no result for $job"; bad=1; continue; }
+            if [ "$result" = success ]; then echo "ok: $job"; continue; fi
+            if [ "$result" = skipped ]; then
+              case " $allowed " in *" $job "*) echo "skipped by design: $job"; continue;; esac
+            fi
+            echo "::error::$job finished as $result"; bad=1
+          done
+          exit $bad
+
+  # The check main requires, "main gate": the dev gate, the Windows and macOS jobs, and a
+  # green nightly: a nightly-good-* tag must point at exactly the head commit of
+  # the PR into main (a pull_request run reads it from the event; a merge_group
+  # run takes the PR number from the queue branch name and reads the PR's head
+  # from the API). The Windows and macOS jobs and the nightly are not required by
+  # the dev gate. Pushes and PRs into other branches skip the nightly check.
+  main-gate:
+    name: ${{ github.event_name == 'push' && 'push main gate' || 'main gate' }}
+    needs: [gate, dev-gate, windows, cpal-macos, c-abi-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ needs.gate.outputs.full }}
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_ref }}
+          MQ_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          expected="gate dev-gate windows cpal-macos c-abi-macos"
+          allowed=""
+          if [ "$EVENT" = push ] && [ "$FULL" != true ]; then
+            allowed="windows cpal-macos c-abi-macos"
+          fi
+          want=$(set -- $expected; echo $#)
+          have=$(jq -er 'keys | length' <<<"$NEEDS") \
+            || { echo "::error::needs is not valid JSON"; exit 1; }
+          if [ "$have" != "$want" ]; then
+            echo "::error::expected $want needed jobs, got $have"; exit 1
+          fi
+          bad=0
+          for job in $expected; do
+            result=$(jq -er --arg j "$job" '.[$j].result' <<<"$NEEDS") \
+              || { echo "::error::no result for $job"; bad=1; continue; }
+            if [ "$result" = success ]; then echo "ok: $job"; continue; fi
+            if [ "$result" = skipped ]; then
+              case " $allowed " in *" $job "*) echo "skipped by design: $job"; continue;; esac
+            fi
+            echo "::error::$job finished as $result"; bad=1
+          done
+          # A green nightly on the exact commit: a nightly-good-* tag whose
+          # target is the PR head. A tag on another commit does not count.
+          head=""
+          if [ "$EVENT" = pull_request ] && [ "$PR_BASE" = main ]; then
+            head=$PR_HEAD
+          elif [ "$EVENT" = merge_group ] && [ "$MQ_BASE" = refs/heads/main ]; then
+            # head_ref is refs/heads/gh-readonly-queue/main/pr-<number>-<sha>
+            n=${MQ_HEAD_REF##*/pr-}; n=${n%%-*}
+            case $n in ''|*[!0-9]*) echo "::error::no PR number in $MQ_HEAD_REF"; bad=1;; *)
+              head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n" --jq .head.sha) \
+                || { echo "::error::cannot read the head of PR #$n"; bad=1; head=""; };;
+            esac
+          else
+            echo "not a merge into main: nightly tag not required"
+          fi
+          if [ -n "$head" ]; then
+            case $head in *[!0-9a-f]*|'') echo "::error::bad head sha"; exit 1;; esac
+            [ ${#head} = 40 ] || { echo "::error::bad head sha"; exit 1; }
+            if refs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/nightly-good-" \
+                        | jq -s --arg sha "$head" '[.[][] | select(.object.type == "commit" and .object.sha == $sha)] | length'); then
+              if [ "$refs" -ge 1 ] 2>/dev/null; then
+                echo "ok: a nightly-good tag points at $head"
+              else
+                echo "::error::no nightly-good-* tag points at the PR head $head; wait for a green scheduled nightly on exactly this commit"; bad=1
+              fi
+            else
+              echo "::error::cannot list the nightly-good tags"; bad=1
+            fi
+          fi
+          exit $bad

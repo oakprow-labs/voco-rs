@@ -111,11 +111,10 @@ fn interrupt_at(device_rate: u32, device_sample: u64) -> Result<Outcome, Error> 
     let tts_rate = tts_rate.ok_or_else(|| Error::Backend("no TTS audio".into()))?;
 
     play(&playback, device_sample);
-    conversation.played_up_to(PlayedUpTo::from_device_frames(
-        playback.played_frames() - baseline,
-        device_rate,
-        tts_rate,
-    )?);
+    conversation.played_up_to(
+        TurnId(0),
+        PlayedUpTo::from_device_frames(playback.played_frames() - baseline, device_rate, tts_rate)?,
+    );
     for action in conversation.handle(TurnSignal::SpeechStarted)?.actions {
         if action == TurnAction::PausePlayback {
             playback.pause();

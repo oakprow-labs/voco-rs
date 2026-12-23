@@ -2,14 +2,19 @@
 name = "voco-mid-anthropic"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Anthropic Messages streaming as a voco-rs model stage"
+keywords = ["voice", "ai", "anthropic", "claude", "streaming"]
+categories = ["multimedia::audio", "api-bindings"]
 
 [lints]
 workspace = true
 
 [dependencies]
-voco-core = { version = "0.1.0", path = "../voco-core" }
+voco-core = { version = "0.2.0", path = "../voco-core" }
 futures = "0.3.34"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", default-features = false, features = ["http1", "client"] }
@@ -20,6 +25,6 @@ serde_json = "1.0.157"
 tokio = { version = "1.54.2", default-features = false, features = ["time"] }
 
 [dev-dependencies]
-voco-test-sse = { version = "0.1.0", path = "../voco-test-sse" }
+voco-test-sse = { version = "0.2.0", path = "../voco-test-sse" }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync"] }

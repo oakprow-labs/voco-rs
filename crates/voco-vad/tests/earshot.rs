@@ -116,3 +116,117 @@ fn endpointer_over_earshot_rejects_a_10_ms_frame() {
         })
     );
 }
+
+fn frame_with(index: usize, value: f32) -> Vec<f32> {
+    let mut frame = vec![0.0; FRAME_LEN];
+    frame[index] = value;
+    frame
+}
+
+#[test]
+fn refuses_a_non_finite_sample_and_names_its_index() {
+    let mut vad = EarshotVad::new(16_000).unwrap();
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for index in [0, 100, FRAME_LEN - 1] {
+            assert_eq!(
+                vad.process(&frame_with(index, value)),
+                Err(VadError::NonFiniteSample { index }),
+                "{value} at {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reports_the_first_non_finite_sample() {
+    let mut vad = EarshotVad::new(16_000).unwrap();
+    let mut frame = vec![0.0; FRAME_LEN];
+    frame[200] = f32::INFINITY;
+    frame[50] = f32::NAN;
+    frame[FRAME_LEN - 1] = f32::NEG_INFINITY;
+    assert_eq!(
+        vad.process(&frame),
+        Err(VadError::NonFiniteSample { index: 50 })
+    );
+}
+
+#[test]
+fn accepts_extreme_but_finite_samples() {
+    let mut vad = EarshotVad::new(16_000).unwrap();
+    for value in [
+        f32::MAX,
+        f32::MIN,
+        f32::MIN_POSITIVE,
+        f32::MIN_POSITIVE / 2.0,
+        1.0e-45,
+        -1.0e-45,
+        -0.0,
+    ] {
+        for index in [0, 100, FRAME_LEN - 1] {
+            assert!(
+                vad.process(&frame_with(index, value)).is_ok(),
+                "{value} at {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_frame_length_is_checked_before_the_samples() {
+    let mut vad = EarshotVad::new(16_000).unwrap();
+    assert_eq!(
+        vad.process(&[f32::NAN; 100]),
+        Err(VadError::InvalidFrameLength {
+            expected: FRAME_LEN,
+            got: 100
+        })
+    );
+}
+
+#[test]
+fn a_refused_non_finite_frame_leaves_the_detector_unchanged() {
+    let clean: Vec<Vec<f32>> = (0..8)
+        .map(|index| common::tone_frame(16_000, index, FRAME_LEN))
+        .collect();
+
+    let mut fresh = EarshotVad::new(16_000).unwrap();
+    let expected: Vec<f32> = clean.iter().map(|f| fresh.process(f).unwrap()).collect();
+
+    let mut vad = EarshotVad::new(16_000).unwrap();
+    let mut scores = Vec::new();
+    for frame in &clean {
+        assert!(vad.process(&frame_with(3, f32::NAN)).is_err());
+        scores.push(vad.process(frame).unwrap());
+    }
+    assert_eq!(scores, expected);
+}
+
+#[test]
+fn endpointer_refuses_a_non_finite_frame_without_counting_it() {
+    let config = EndpointerConfig::default().with_threshold(0.0);
+    let mut ep = Endpointer::new(EarshotVad::new(16_000).unwrap(), config).unwrap();
+    for _ in 0..6 {
+        ep.push(&vec![0.0; FRAME_LEN]).unwrap();
+    }
+    assert!(ep.is_speaking());
+    assert_eq!(
+        ep.push(&frame_with(7, f32::NAN)),
+        Err(VadError::NonFiniteSample { index: 7 })
+    );
+    assert!(ep.is_speaking());
+    let stopped = ep.finish().unwrap();
+    assert_eq!(
+        stopped,
+        Some(voco_vad::VadEvent::SpeechStopped {
+            at: std::time::Duration::from_millis(96)
+        })
+    );
+}
+
+#[test]
+fn non_finite_sample_error_says_which_sample() {
+    assert_eq!(
+        VadError::NonFiniteSample { index: 17 }.to_string(),
+        "sample 17 is not finite"
+    );
+}

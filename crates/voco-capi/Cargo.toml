@@ -2,8 +2,13 @@
 name = "voco-capi"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "C ABI over the voco-rs voice pipeline, for embedding it from other languages"
+keywords = ["voice", "ffi", "c-api", "audio", "ai"]
+categories = ["multimedia::audio", "external-ffi-bindings"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -18,6 +23,5 @@ panic = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
-voco-core = { version = "0.1.0", path = "../voco-core" }
-voco-wire = { version = "0.1.0", path = "../voco-wire" }
-futures = "0.3.34"
+voco-core = { version = "0.2.0", path = "../voco-core" }
+voco-ffi = { version = "0.2.0", path = "../voco-ffi" }

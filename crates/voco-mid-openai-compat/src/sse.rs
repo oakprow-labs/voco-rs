@@ -1,10 +1,6 @@
-/// The longest line accepted, in bytes before its `\n`, counting any `\r`.
-pub(crate) const LINE_LIMIT: usize = 1 << 20;
-/// The longest event accepted: its `data` values joined with `\n`, in bytes.
-pub(crate) const EVENT_LIMIT: usize = 1 << 20;
-
-#[derive(Default)]
 pub(crate) struct SseParser {
+    /// The longest line accepted, in bytes before its `\n`, counting any `\r`, and the longest event: its `data` values joined with `\n`.
+    limit: usize,
     buf: Vec<u8>,
     scanned: usize,
     data: Vec<String>,
@@ -15,6 +11,19 @@ pub(crate) struct SseParser {
 }
 
 impl SseParser {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            buf: Vec::new(),
+            scanned: 0,
+            data: Vec::new(),
+            data_len: 0,
+            failed: false,
+            #[cfg(test)]
+            work: 0,
+        }
+    }
+
     /// Returns the events completed by `bytes`, in order. A line or an event
     /// over its limit ends the list with an error, and every later push
     /// returns nothing.
@@ -51,8 +60,8 @@ impl SseParser {
             self.buf.drain(..start);
             self.scanned -= start;
         }
-        if self.buf.len() > LINE_LIMIT {
-            return self.fail(events, line_too_long());
+        if self.buf.len() > self.limit {
+            return self.fail(events, self.line_too_long());
         }
         events
     }
@@ -62,8 +71,8 @@ impl SseParser {
         range: std::ops::Range<usize>,
         events: &mut Vec<Result<String, String>>,
     ) -> Result<(), String> {
-        if range.len() > LINE_LIMIT {
-            return Err(line_too_long());
+        if range.len() > self.limit {
+            return Err(self.line_too_long());
         }
         let line = String::from_utf8_lossy(&self.buf[range]);
         let line = line.strip_suffix('\r').unwrap_or(&line);
@@ -77,12 +86,16 @@ impl SseParser {
             let value = value.strip_prefix(' ').unwrap_or(value);
             let joiner = usize::from(!self.data.is_empty());
             self.data_len += joiner + value.len();
-            if self.data_len > EVENT_LIMIT {
-                return Err(format!("SSE event over {EVENT_LIMIT} bytes"));
+            if self.data_len > self.limit {
+                return Err(format!("SSE event over {} bytes", self.limit));
             }
             self.data.push(value.to_owned());
         }
         Ok(())
+    }
+
+    fn line_too_long(&self) -> String {
+        format!("SSE line over {} bytes", self.limit)
     }
 
     fn fail(
@@ -98,13 +111,19 @@ impl SseParser {
     }
 }
 
-fn line_too_long() -> String {
-    format!("SSE line over {LINE_LIMIT} bytes")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DEFAULT_MAX_EVENT_BYTES;
+
+    const LINE_LIMIT: usize = DEFAULT_MAX_EVENT_BYTES;
+    const EVENT_LIMIT: usize = DEFAULT_MAX_EVENT_BYTES;
+
+    impl Default for SseParser {
+        fn default() -> Self {
+            Self::new(DEFAULT_MAX_EVENT_BYTES)
+        }
+    }
 
     const CHUNK: usize = 4096;
 
@@ -291,5 +310,91 @@ mod tests {
         total += small.len();
         assert_eq!(events, 4 + 100_000);
         assert!(parser.work <= 2 * total, "{} > 2 * {total}", parser.work);
+    }
+
+    const SMALL: usize = 1000;
+
+    fn is_err_containing(out: &[Result<String, String>], text: &str) -> bool {
+        matches!(out, [Err(m)] if m.contains(text))
+    }
+
+    #[test]
+    fn a_configured_line_cap_passes_at_the_cap_and_fails_one_over() {
+        for len in [SMALL - 1, SMALL] {
+            let mut stream = data_line(len);
+            stream.extend_from_slice(b"\n\n");
+            assert_eq!(
+                SseParser::new(SMALL).push(&stream),
+                [Ok(payload_of(len))],
+                "{len}"
+            );
+        }
+        let mut stream = data_line(SMALL + 1);
+        stream.extend_from_slice(b"\n\n");
+        let out = SseParser::new(SMALL).push(&stream);
+        assert!(
+            is_err_containing(&out, "SSE line over 1000 bytes"),
+            "{out:?}"
+        );
+        let out = push_chunked(&mut SseParser::new(SMALL), &stream);
+        assert!(
+            is_err_containing(&out, "SSE line over 1000 bytes"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn a_configured_cap_ends_a_stream_with_no_newline() {
+        let mut parser = SseParser::new(SMALL);
+        assert!(parser.push(&[b'a'; SMALL]).is_empty());
+        let out = parser.push(b"a");
+        assert!(
+            is_err_containing(&out, "SSE line over 1000 bytes"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn a_configured_event_cap_passes_at_the_cap_and_fails_one_over() {
+        for len in [SMALL - 1, SMALL] {
+            let (stream, data) = event_of(len);
+            assert_eq!(SseParser::new(SMALL).push(&stream), [Ok(data)], "{len}");
+        }
+        let (stream, _) = event_of(SMALL + 1);
+        let out = SseParser::new(SMALL).push(&stream);
+        assert!(
+            is_err_containing(&out, "SSE event over 1000 bytes"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn a_raised_cap_passes_a_two_mib_line_and_event() {
+        let cap = 4 << 20;
+        let mut stream = data_line(2 << 20);
+        stream.extend_from_slice(b"\n\n");
+        assert_eq!(
+            push_chunked(&mut SseParser::new(cap), &stream),
+            [Ok(payload_of(2 << 20))]
+        );
+        let (stream, data) = event_of(2 << 20);
+        assert_eq!(push_chunked(&mut SseParser::new(cap), &stream), [Ok(data)]);
+    }
+
+    #[test]
+    fn the_default_parser_keeps_the_one_mib_caps() {
+        let mut stream = data_line(LINE_LIMIT);
+        stream.extend_from_slice(b"\n\n");
+        assert_eq!(
+            SseParser::default().push(&stream),
+            [Ok(payload_of(LINE_LIMIT))]
+        );
+        let mut stream = data_line(LINE_LIMIT + 1);
+        stream.extend_from_slice(b"\n\n");
+        let out = SseParser::default().push(&stream);
+        assert!(
+            is_err_containing(&out, "SSE line over 1048576 bytes"),
+            "{out:?}"
+        );
     }
 }

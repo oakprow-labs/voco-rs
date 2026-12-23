@@ -84,3 +84,63 @@ opened; it had not merged.
   MCP clients show to the model. The test now asserts `isError` and that the
   session is still `idle` with no events, so it checks more than before. The
   choice is recorded in [api-m5a.md](api-m5a.md), "Errors".
+
+## Retry-After: the example date is now a valid value
+
+`only_delta_seconds_are_read` (inline in `crates/voco-testdata/src/http.rs`) and
+`an_unusable_retry_after_falls_back_to_the_doubling_delay`
+(`tests/http_fetch.rs`) used `Wed, 21 Oct 2015 07:28:00 GMT` as a value the
+fetcher cannot use. It is a well-formed IMF-fixdate, which is now read, so both
+tests use unreadable date forms instead (the RFC 850 form
+`Wednesday, 21-Oct-15 07:28:00 GMT`, an asctime form and an IMF-fixdate with no
+`GMT`). Their assertions are otherwise unchanged. The date itself is now tested
+in `http::tests`.
+
+## PR 92: resampler phase limits
+
+`the_phase_limit_and_one_over_both_match_a_direct_windowed_sinc`
+(`crates/voco-audio/tests/resampler.rs`, added in #88) used the pair 3 to 3000
+as its far case. Upsampling now stops at 2560 phases, so that case is 3 to
+2560. The assertion is unchanged. A new test,
+`upsampling_of_up_to_2560_phases_is_accepted_and_one_over_is_invalid`, covers
+the new limit at, and one over, its edge.
+
+## AG-UI partial transcripts
+
+Two tests in `crates/voco-agui/tests/transcript.rs` asserted that an Stt
+partial produces nothing, which the new `voco.transcript` with `final: false`
+reverses. `partials_and_other_stt_events_produce_nothing_and_open_no_run` is
+now `other_stt_events_produce_nothing_and_open_no_run`: its two partial cases
+are removed, the other four events and assertions are unchanged.
+`partial_of_a_new_turn_does_not_cancel_the_open_run` is removed. Their
+replacements are in `tests/partials.rs`: a partial of a new turn opens its run
+(cancelling the open one), an empty partial emits nothing and does not cancel
+the open run, and the cases for partials are otherwise those of the final.
+
+## Peer-checked state: legend order and weights in `progress_map.rs` (PR #118)
+
+`crates/voco-core/tests/progress_map.rs` gained a state, `peer-checked`
+(weight ¾, mid green), between verified and unchecked. No assertion was
+weakened and no existing expected value was edited in the test file; the new
+tests are `peer_checked_sits_between_verified_and_unchecked` and one added
+line in `score_weights_each_state`. What moved is the generated data the tests
+compare: the legend of `docs/progress/map-dark.svg` and `map-light.svg` gains
+the new colour, and five rows (both streaming middles, the C ABI, the wire
+variants and the download client) go from verified to peer-checked, so the
+overall score goes from 58% to 55%, `score.svg` follows, Middles goes from
+Works to Mostly works in the README's status table, and the Test data,
+Bindings and Middles area percentages in the treemaps fall (GP, 2026-12-20:
+"keep with tweak").
+
+## PR 65: `played_up_to` takes a turn id
+
+`Conversation::played_up_to` gained a leading `TurnId` argument, so every
+existing call in `crates/voco-core/tests` (`barge_in.rs`,
+`conversation_speculation.rs`, `full_duplex.rs`, `full_duplex_rates.rs`,
+`overlap.rs` and `overlap_acceptance.rs`) now passes the turn the position
+belongs to. Expected values are unchanged, and no case was removed. All calls
+pass `TurnId(0)` except three in `barge_in.rs`, in
+`late_audio_of_the_cancelled_turn_is_not_played` and
+`the_next_turn_starts_with_a_fresh_tracker`, which pass `TurnId(1)`: they report
+a position in turn 1, and with `TurnId(0)` they would be the stale report that is
+now dropped. New cases for the turn id are in `tests/played_turn.rs`.

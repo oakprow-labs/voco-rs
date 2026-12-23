@@ -7,41 +7,25 @@ first, and where it came from. Remove an entry when a milestone takes it up.
 
 ## Public API
 
-### About 190 public items have no rustdoc
+### No lint keeps the public API documented
 
-**Limit.** Most public items of `voco-audio`, `voco-vad` and `voco-testdata`
-have no `///` comment; a script count at the 0.1.0 freeze found about 190
-undocumented items across the three crates. Their behaviour is written down in
-the `docs/api-m*.md` notes instead, so `cargo doc` shows bare signatures. No
-`missing_docs` lint is set, so CI does not catch it.
+**Limit.** Every public item of the library crates now has rustdoc: on
+`gpullela/dev` at ec31c4e, `RUSTFLAGS="-W missing_docs" cargo check --workspace --lib --bins`
+reports only the crate doc of the `voco-mcp` binary (`main.rs`), which is not
+public API. The `cpal` feature was not part of that check. No `missing_docs`
+lint is set, so a new public item without a `///` comment passes CI.
 
-**When it matters.** For anyone reading the API in generated documentation or in an editor,
-and before any crate is published.
+**When it matters.** As soon as a PR adds public API, and before any crate is
+published.
 
-**Options.** Write rustdoc for the public items, starting with the traits and
-error types, then turn on `missing_docs` for those crates (recommended; the
-lint is a change to the protected `[workspace.lints]`, or a per-crate lint
-table); keep the API notes as the only reference.
+**Options.** Turn on `missing_docs = "warn"` under `[workspace.lints.rust]`,
+so `clippy -D warnings` in CI rejects undocumented public items (recommended;
+`[workspace.lints]` is protected, so it needs GP's OK); or a per-crate
+`#![warn(missing_docs)]` in each library crate's `lib.rs`; or keep checking by
+hand with the one-off command above.
 
-**Source.** 0.1.0 freeze stress test (docs against code shard).
-
-### `voco_core::Error` has no `Display` or `std::error::Error`
-
-**Limit.** `voco_core::Error`, the error type of the core traits, derives
-only `Clone`, `Debug`, `PartialEq` and `Eq`. It cannot be printed with `{}`
-or boxed as `Box<dyn std::error::Error>`, so `?` into such a box does not
-compile.
-
-**When it matters.** For any caller that reports or propagates core errors
-with standard error handling.
-
-**Options.** Implement `Display` and `std::error::Error` by hand
-(recommended; additive, the enum is `#[non_exhaustive]`, no new
-dependency); derive them with a crate such as `thiserror`, which adds a
-dependency.
-
-**Source.** 0.1.0 freeze stress test (core shard);
-`crates/voco-core/src/types.rs`.
+**Source.** 0.1.0 freeze stress test (docs against code shard). The rustdoc
+gaps were closed by #68 to #73 and #76 to #78.
 
 ## Turn handling
 
@@ -109,6 +93,53 @@ language when a non-English STT backend lands.
 
 **Source.** [api-m8a.md](api-m8a.md), "Defaults" and "Text cue".
 
+### Direct turn signals leave a running speculation behind
+
+**Limit.** `Conversation::handle` accepts turn signals while a speculation is
+running without telling the `Speculator`. `handle(SpeechStarted)` returns
+`Cancel(Spec)`, but the next `end_of_turn` can still promote that cancelled
+speculation and hand its buffered text to TTS. After `handle(EndOfTurn)`, the
+next turn's `SpeechStarted` through `stt_event` returns `InvalidTransition`,
+and the step that carries `StartTurn` is lost. The `stt_event` and
+`end_of_turn` route is correct.
+
+**When it matters.** For a caller that uses speculation and drives these two
+signals through `handle`.
+
+**Options.** Make `handle` abandon the speculation on either signal
+(recommended: no signature change); refuse the two signals while speculating;
+document `stt_event` and `end_of_turn` as the only routes.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-core/src/duplex.rs`.
+
+### `LatencyTracer` can bring back an evicted turn
+
+**Limit.** The tracer remembers the last evicted turn id, not the largest. If
+turns are first recorded out of id order, an evicted turn can be recreated as a
+partial trace, pushing out a live one, where `record` should return
+`TurnEvicted`.
+
+**When it matters.** Only for a caller that records turns for the first time
+out of id order.
+
+**Options.** Keep the larger of the old and new evicted ids (recommended: one
+line); document that first records must come in id order.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-core/src/latency.rs`.
+
+### Speculation counters are not saturating
+
+**Limit.** `SpeculationStats` adds backend token counts and caller durations
+without overflow checks of its own: absurd values panic, or wrap the token
+count in a build without overflow checks.
+
+**When it matters.** Only with a backend that reports token counts near
+`u64::MAX`, or durations near `Duration::MAX`.
+
+**Options.** Use saturating additions (recommended); leave them.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-core/src/speculation.rs`.
+
 ## Voice activity detection
 
 ### Silero backend and its licence
@@ -132,7 +163,8 @@ open question 9.
 **Limit.** The silence endpointer's threshold (0.5), minimum speech (96 ms) and
 minimum silence (320 ms) are starting points.
 
-**When it matters.** When the M4 clip set exists (M4a).
+**When it matters.** Now that the real clips are pinned (M4b): before the
+defaults are relied on for real speech.
 
 **Options.** Tune them against the clip set (recommended).
 
@@ -158,60 +190,6 @@ minimum silence (320 ms) are starting points.
 
 **Source.** [PR #11](https://github.com/oakprow-labs/voco-rs/pull/11); [api-m3.md](api-m3.md).
 
-### `FakeDevice` restarted on a tick boundary plays a tick twice
-
-**Limit.** `FakeDevice` accepts a second `start`. When it comes exactly on a
-tick boundary that has already fired, the new engine renders that tick again,
-and `frames_played()` counts the same span twice (1440 frames by 20 ms at
-48 kHz with 480-frame buffers, where at most 960 were due). `CpalDevice`
-refuses a second `start`.
-
-**When it matters.** Only for a test that restarts the fake. No test does, so
-the M3 loopback evidence is unaffected.
-
-**Options.** Make the fake refuse a second `start` with
-`AudioError::Device("device already started")`, like `CpalDevice`
-(recommended); or resume at the tick after the last one fired.
-
-**Source.** 0.1.0 freeze stress test (audio engine shard);
-`crates/voco-audio/src/fake.rs`.
-
-### `FakeDevice::output()` includes an unfinished tick when started late
-
-**Limit.** If the fake's clock is advanced before `start`, `output()` returns
-the span of the tick in progress, while `frames_played()` correctly leaves it
-out; the fake clock rule says a span counts only once it has ended.
-`output()` measures ended ticks from time zero, but the recording only holds
-ticks since `start`.
-
-**When it matters.** Only for a test that starts the fake at a clock time
-above zero and reads `output()`. No test does, so the M3 loopback evidence is
-unaffected.
-
-**Options.** Count ended ticks from the tick of `start` in `output()`
-(recommended, a few lines); or refuse `start` when the clock is not at zero.
-
-**Source.** 0.1.0 freeze stress test (audio engine shard);
-`crates/voco-audio/src/fake.rs`.
-
-### `FakeDevice` reads a NaN sample as padding
-
-**Limit.** The fake marks the output buffer with NaN before each callback and
-counts the samples the callback overwrote. A NaN in the audio itself is
-therefore counted as padding: one NaN in 480 frames gives
-`frames_played() == 479` while `played_frames() == 480`, and the sample is
-recorded as 0.0.
-
-**When it matters.** Only for a test that plays NaN audio through the fake.
-No test does, so the M3 loopback evidence is unaffected.
-
-**Options.** Mark the buffer with a NaN payload no arithmetic produces and
-compare bit patterns (recommended); or keep a per-sample written flag, which
-needs a wrapper around the callback's buffer.
-
-**Source.** 0.1.0 freeze stress test (audio engine shard);
-`crates/voco-audio/src/fake.rs`.
-
 ### The counter can lead the speaker by a full buffer
 
 **Limit.** The played-frame counter leads what the speaker has emitted by up
@@ -230,26 +208,6 @@ note now says "up to one device buffer"); leave the name.
 **Source.** 0.1.0 freeze stress test (audio engine shard);
 [api-m3.md](api-m3.md), "Counter"; `crates/voco-audio/tests/engine.rs`.
 
-### The resampler refuses four common upsampling pairs
-
-**Limit.** `Resampler::new` refuses a pair whose reduced target rate needs
-more than 1024 filter phases (see [api-m3.md](api-m3.md), "Resampler").
-Four pairs of common rates are refused: 11025 to 32000 Hz (441:1280),
-11025 to 96000 Hz (147:1280), 11025 to 192000 Hz (147:2560) and 22050 to
-192000 Hz (147:1280). Among the common rates from 8 kHz to 192 kHz these are
-the only four; every pair with 16 kHz, the engine's capture rate, is accepted.
-
-**When it matters.** For a caller that resamples old 11.025 or 22.05 kHz
-material up to 32, 96 or 192 kHz, for example to play it on a device at one
-of those rates.
-
-**Options.** Compute a phase on the fly for large phase counts instead of
-holding a table (recommended, inside `resample.rs`, no API change); raise the
-phase limit, which grows the table; resample in two stages.
-
-**Source.** [PR #7](https://github.com/oakprow-labs/voco-rs/pull/7) and its
-Revisit line; named by the 0.1.0 freeze stress test (resampler shard).
-
 ### 4B: an open VAD model trained on data we disclose
 
 **Limit.** The `earshot` backend's weights don't say what data they were trained on. The research found no ready-made detector that passes the licence rule with permissive code, permissive weights, and training data that is both documented and permissively licensed. Silero, MarbleNet, pyannote and SpeechBrain each use, or may use, non-commercial, share-alike, research-only or paid data, or name none. FireRedVAD and earshot don't name theirs.
@@ -257,13 +215,25 @@ Revisit line; named by the 0.1.0 freeze stress test (resampler shard).
 **When it matters.** When anyone needs to know what the detector learned from, for commercial use, audits or reproducibility. It is also the open question in M4's acceptance check.
 
 **Options.**
-1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech, MUSAN and AMI (CC BY 4.0) and LJSpeech (public domain). The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights would be released under Apache-2.0, with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
+1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech, MUSAN and AMI (CC BY 4.0) and LJSpeech (public domain). The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights' licence is GP's call (the code is now under PolyForm Shield 1.0.0); they would ship with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
 2. Use FireRedVAD (Apache-2.0 code and weights), whose training data is undocumented.
 3. Keep earshot.
 
 Not a milestone yet: it waits on the owner's decision.
 
 **Source.** Licence checks of 2026-12-15: https://huggingface.co/FireRedTeam/FireRedVAD, https://huggingface.co/nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0, https://github.com/snakers4/silero-vad/wiki/FAQ, https://raw.githubusercontent.com/NVIDIA/NeMo/main/LICENSE, https://raw.githubusercontent.com/MontrealCorpusTools/Montreal-Forced-Aligner/main/LICENSE, https://mfa-models.readthedocs.io/en/latest/acoustic/English/English%20MFA%20acoustic%20model%20v3_0_0.html, https://github.com/sonos/tract.
+
+## Echo cancellation
+
+### Double talk with the sonora backend is unmeasured
+
+**Limit.** `SonoraAec` is tested on echo-only input and on near-end-only input. With a synthetic near-end voice (a 1 kHz tone, or low-passed noise with a 4 Hz envelope) over the echo, the output was 4 to 7 dB quieter than the voice and did not follow it closely, so barge-in speech that overlaps the agent's voice may be attenuated. Synthetic signals may not represent speech, so this is a measurement gap, not a verdict.
+
+**When it matters.** Before the backend is the default for speaker use: attenuated user speech delays the VAD and the barge-in decision.
+
+**Options.** Add double-talk cases to the M4a real-data run, with LibriSpeech or MUSAN near-end speech and LJSpeech as the far end, and report near-end level and echo return loss (recommended); try `EchoCanceller3Config` tuning through `sonora` (a larger public surface); switch to `webrtc-audio-processing` where a C++ build is allowed.
+
+**Source.** M7 part 2 PR; `crates/voco-aec/tests/sonora.rs`; [api-m7.md](api-m7.md), "Part 2".
 
 ## Test data
 
@@ -294,37 +264,35 @@ speech meanwhile.
 **Source.** M4b pull requests #26, #27 and #29; the LibriTTS PR; VCTK zip probed
 2026-12-15 (https://datashare.ed.ac.uk/bitstream/handle/10283/3443/VCTK-Corpus-0.92.zip).
 
-### Nightly real-data job
+### `read_flac` trusts the frames of a FLAC stream
 
-**Limit.** Spec M4a and M4b ask for a nightly job that runs the real-data
-checks (`VOCO_REAL_DATA=1`) and publishes pass or fail without gating PRs.
-None exists: it needs a new file under `.github/workflows/`, which is
-protected.
+**Limit.** `read_flac` checks only the stream info for 16-bit mono. A frame
+with more channels or another sample size is decoded anyway, and a fixed or LPC
+subframe can predict past 16 bits, so it returns `Ok` with interleaved samples
+or values outside `-1.0..=1.0`, against its documentation.
 
-**When it matters.** Until it exists, the real-data checks run only by hand.
+**When it matters.** Only for a crafted or damaged file. The bundled clips are
+pinned by SHA-256.
 
-**Options.** A scheduled workflow running
-`VOCO_REAL_DATA=1 cargo test -p voco-testdata --features fetch` with the
-user cache kept between runs (recommended, waits on GP); or a documented
-manual command only.
+**Options.** Check each frame's channels and sample size, and each sample's
+range, and return `InvalidFlac` (recommended); narrow the documentation to
+trusted files.
 
-**Source.** Spec section 8, M4a and M4b rows; M4b pull requests.
+**Source.** 0.2.0 freeze checks; `crates/voco-testdata/src/flac.rs`.
 
-### WAV files with an extensible header are refused
+### `read_flac` decodes everything before checking the sample count
 
-**Limit.** `read_wav` reads PCM16 mono with the plain PCM format tag only. A
-16-bit mono file written with a `WAVE_FORMAT_EXTENSIBLE` header (tag `0xFFFE`,
-PCM sub-format) is refused with `InvalidWav`, though its samples are the same.
+**Limit.** The whole stream is decoded before its length is compared with the
+stream info, so a small file of constant subframes allocates far more than its
+size before the error (about 260 MB of memory for 13 KB), and with no promised
+count there is no bound.
 
-**When it matters.** When a clip source or a recording tool writes extensible
-headers for mono 16-bit audio. The bundled clips do not.
+**When it matters.** Only if the reader is given untrusted files.
 
-**Options.** Accept tag `0xFFFE` when its sub-format is PCM, its bits are 16
-and it has one channel (recommended, a few lines in `parse_fmt`); convert such
-files when they are added.
+**Options.** Stop as soon as the decoded count passes the promised total, and
+set a fixed cap when none is promised (recommended); leave it for trusted files.
 
-**Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
-`crates/voco-testdata/src/audio.rs`.
+**Source.** 0.2.0 freeze checks; `crates/voco-testdata/src/flac.rs`.
 
 ### `write_wav` writes a short header past 4 GiB of data
 
@@ -342,105 +310,15 @@ unpublished is cheap); document the limit and leave it.
 **Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
 `crates/voco-testdata/src/audio.rs`.
 
-### An archive member name of only whitespace is refused
+### Retry-After in the obsolete date forms
 
-**Limit.** The manifest refuses an archive `member` made only of whitespace,
-while [api-m4a.md](api-m4a.md) says only "1 to 256 bytes, with no NUL".
+**Limit.** `HttpFetcher` reads `Retry-After` as delay-seconds or as an IMF-fixdate. The obsolete RFC 850 and asctime forms are not read and fall back to the doubling delay. The weekday name is not checked against the date. RFC 9110 section 5.6.7 says a recipient "MUST accept all three HTTP-date formats".
 
-**When it matters.** Practically never: such a name cannot be a real tar
-member.
+**When it matters.** If a host we fetch from sends an obsolete form. We then wait the doubling delay instead of the host's time, which is safe but may retry early or late.
 
-**Options.** Document the stricter rule in api-m4a.md and in the error message
-(recommended); drop the `trim()` so the docs hold as written.
+**Options.** Parse both obsolete forms in `crates/voco-testdata/src/http.rs`, about forty more lines (recommended if such a host appears); leave them on the fallback.
 
-**Source.** 0.1.0 freeze stress test (manifest and store shard);
-`crates/voco-testdata/src/manifest.rs`.
-
-### Retry-After as an HTTP date
-
-**Limit.** `HttpFetcher` honours `Retry-After` on a 429 or 503 only in its
-delay-seconds form; an HTTP-date value falls back to the doubling delay.
-
-**When it matters.** If a host we fetch from sends dates rather than seconds.
-
-**Options.** Parse the IMF-fixdate form ourselves, about thirty lines, and
-measure the wait against the system clock (recommended); add a date crate
-such as `httpdate`.
-
-**Source.** The Retry-After follow-up to M4b part 1.
-
-### No idle limit on the wait for response headers
-
-**Limit.** `HttpFetcher`'s idle timeout bounds only the gaps between body
-frames. A host that accepts the connection and never sends response headers
-is cut only by the per-attempt timeout (60 s).
-
-**When it matters.** If a host we fetch from hangs before its headers, each
-attempt waits the full minute before it is retried.
-
-**Options.** A separate header timeout, shorter than the attempt timeout,
-behind its own additive setter (recommended); count the header wait against
-the idle timeout too (rejected in PR #48: it mixes "slow to answer" with "no
-body data").
-
-**Source.** PR #48.
-
-### Concurrent fills of one clip both download
-
-**Limit.** Two threads that call `Store::ensure` on the same uncached (or
-corrupt) clip at once both fetch it; there is no in-process dedupe. Each
-writes its own temp file and renames it over the clip, so both succeed and
-the file is correct, but the bytes are downloaded twice.
-
-**When it matters.** When tests or tools fill the cache from many threads
-and one clip is large or comes from a rate-limited host (an archive clip
-then also waits out a second 5 s turn).
-
-**Options.** A per-path lock in the store, held across the cache check,
-fetch and rename, so the second caller finds a hit (recommended, a few
-lines with a `Mutex` per path); a lock file next to the clip, which also
-covers several processes but needs cleanup after a crash; keep both
-downloads (current).
-
-**Source.** The 0.1.0 freeze stress test (store shard), PR #56.
-
-### A host that never answers holds up its queue
-
-**Limit.** An archive request keeps its host's turn until the response
-headers arrive or the attempt fails, so the next request's 5 s run from a
-time the server has certainly seen. A host that accepts the connection and
-never sends headers holds the turn for the whole attempt timeout (60 s), and
-other requests to that host wait behind it, their own attempt timeouts
-running while they queue.
-
-**When it matters.** Several archive clips from one host fetched at once,
-from a host that hangs before its headers.
-
-**Options.** Give up the turn after a short header wait and stamp that time
-(recommended, with the header timeout of "No idle limit on the wait for
-response headers"); start the attempt timeout only once the turn is held;
-keep it (current).
-
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
-
-### The archive pacing key is the URL authority as written
-
-**Limit.** Requests are paced per lowercased URL authority, which includes
-any userinfo and an explicit port. `https://www.openslr.org` and
-`https://www.openslr.org:443`, or `http://user@h` and `http://h`, are paced
-separately.
-
-**When it matters.** Only if a redirect `Location` or a manifest URL names
-the same archive host in another form; the bundled archive URL is fixed and
-a test holds archive clips to `https://www.openslr.org`. Low.
-
-**Options.** Key on the lowercased host plus the port, with the scheme's
-default port filled in and userinfo dropped (recommended, a few lines in
-`host_key`); key on the host alone, which would also pace two services on
-different ports of one machine together; keep the authority string
-(current).
-
-**Source.** The 0.1.0 freeze stress test (range and HTTP shard), PR #56.
+**Source.** PR #85.
 
 ## Latency benchmark: text Mids only
 
@@ -464,26 +342,6 @@ conversations.
 the speculation label came with M8b part 2; the hardware label with the M9
 hardware-label follow-up.
 
-## Latency tracer: the first speech end of a turn is kept
-
-**Limit.** `TurnTrace` keeps the first time of each mark. If the user pauses,
-the endpointer starts speculating, and the user resumes within the same turn
-(spec section 3.5, Speculating back to UserSpeaking), the second speech end is
-ignored, so the Endpointing and Total rows count the pause as latency.
-
-**When it matters.** Once the engine records marks from a live conversation
-with speculation (M8b and the later M9 parts). The replay benchmark cannot
-produce a second speech end.
-
-**Options.**
-
-- Make `SpeechEnd` last-wins (and clear the marks that follow it) while the
-  turn has not reached its endpoint decision (recommended).
-- Have the turn manager start a new turn id on resume, so each speech end
-  belongs to its own turn.
-
-**Source.** [api-m9.md](api-m9.md), "Repeated mark"; M9 part 1 pull request.
-
 ## Full duplex
 
 ### Truncation is chunk level
@@ -502,24 +360,6 @@ keep chunks short in the chunker; interpolate characters across a chunk
 (rejected: a guess, and it can count a word the user never heard).
 
 **Source.** [api-m7.md](api-m7.md), "Heard rule"; spec section 3.6 step 4.
-
-### PlayedUpTo carries no turn id
-
-**Limit.** `Conversation::played_up_to` ignores reports outside the agent's
-turn, but a report from a flushed turn that arrives after the next agent turn
-has started is taken as a position in the new turn.
-
-**When it matters.** When the host reads `played_frames()` on one thread and
-reports it on another with enough delay to straddle a user turn and the next
-agent reply, typically only under heavy load.
-
-**Options.** Add the turn id to the report (`played_up_to(TurnId,
-PlayedUpTo)`) and drop reports for other turns (recommended, when M7 part 2
-wires `Conversation` to the engine); clamp each report to the frames queued
-in the turn (rejected for now: a report taken before the turn's audio arrives
-would be lost).
-
-**Source.** M7 part 1 review; [api-m7.md](api-m7.md), "Positions".
 
 ### `Reframer` refuses frames over 192000 samples
 
@@ -543,64 +383,46 @@ bound, which still lets an overcommitted allocation fail later on the zero-fill.
 
 ## Speculative generation
 
-### Speculative TTS is not built
+### Speculative TTS is not routed by `Conversation`
 
-**Limit.** `speculative_tts` (spec section 3.4 item 3) is not implemented: a
-promoted speculation starts TTS only at the end of the turn.
+**Limit.** `Speculator` supports `speculative_tts` (private audio buffer,
+released on promotion, dropped on discard), but `Conversation::with_speculation`
+switches it off: the conversation does not route a private TTS request, and its
+heard-text and history bookkeeping assume promoted text is first spoken at the end
+of the turn. The buffer's overflow path regenerates the audio from text instead of
+resuming from the buffered part.
 
-**When it matters.** When TTS first audio dominates the latency after a hit.
+**When it matters.** When a caller wants speculative TTS through `Conversation`,
+or when a TTS request is so slow that a full buffer is common.
 
-**Options.** Add `speculative_tts` to `SpeculationConfig` (off by default)
-with a private audio buffer released on promotion and dropped on discard, and
-count its wasted audio (recommended, once a real TTS backend exists); leave
-speculation text-only.
+**Options.** Route the private TTS request and its audio through `Conversation`
+and record the text sent to the private request as agent text at promotion
+(recommended, once a real TTS backend exists); on a full buffer, keep the
+buffered start and resume the new request from the text range it covers; leave
+speculative TTS to direct `Speculator` users.
 
-**Source.** [api-m8b.md](api-m8b.md), "Not in M8b"; M8b pull request.
+**Source.** [api-m8b.md](api-m8b.md), "Part 3: speculative TTS"; pull request #93.
 
-### The Mid crates do not answer speculative partials
+### The Mid crates take history and tools only as a fixed snapshot
 
-**Limit.** `voco-mid-anthropic` makes no request for a `Partial` and does not
-declare `can_speculate`, so with it speculation does not run.
-`voco-mid-openai-compat` answers `UserText{speculative: true}` when its config
-sets `can_speculate(true)` (off by default). Neither crate sends history or
-tools, so the prefix-cache-friendly order of section 3.4 item 7 has nothing to
-order yet.
+**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take `history(..)`
+and `tools(..)` on their config and send them before the user text (see
+[api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt"), but a `Mid` is
+built once and `MidInput` carries no history, so the history cannot change from
+turn to turn. The Anthropic crate does not read `cache_read_input_tokens`, so
+the benefit of the breakpoint is not measured.
 
-**When it matters.** For speculation with Anthropic models, and for the M9 run
-with speculation on them.
+**When it matters.** When `Conversation` drives a Mid across several turns:
+the caller must rebuild the Mid (cheap, but it drops the HTTP client) with the
+latest history, or the prompt misses the turns since.
 
-**Options.** Make `voco-mid-anthropic` answer `UserText{speculative: true}`
-behind the same opt-in `can_speculate` setter as `voco-mid-openai-compat`, and
-when either crate takes history and tools, build each request as tools,
-system, history, then the user text, with the cache breakpoint before the user
-text (recommended); keep speculation to in-process Mids and the
-OpenAI-compatible crate.
+**Options.** A `MidInput` variant that sets the history and tools for the
+turn, written by `Conversation` from its `History` (recommended; a core
+change); rebuild the Mid per turn; a shared handle the caller updates between
+turns. Read the cache usage fields into `Usage` or a counter, then measure a
+hit on a real request.
 
-**Source.** [api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt" and
-"Mid crates"; M8b pull request; the OpenAI-compatible follow-up pull request.
-Checked again in M8b part 2: both crates still send only `[system?, user]`, so
-the order is left for the change that gives them history and tools.
-
-### The Anthropic Mid emits buffered output after a cancel
-
-**Limit.** `voco-mid-anthropic` parses every SSE event in a network frame
-before it emits the first, and checks for a cancel only while it waits on the
-network. After its `CancelToken` fires, or a `Cancel` arrives on its input, the
-run still emits the deltas, and possibly the `Done`, already read from that
-frame. `voco-mid-openai-compat` had the same limit and fixed it in PR #40.
-
-**When it matters.** When a provider or proxy packs several events into one
-frame and the caller cancels between them, for example a barge-in or a
-speculation discard: up to a frame of text from a cancelled run reaches the
-caller, which then has to drop it itself.
-
-**Options.** Check the token, and a `Cancel` waiting on the input, at the top
-of the run's `next()` before emitting buffered output, as the
-OpenAI-compatible crate now does (recommended, with the same one-frame tests);
-share one run loop between the two Mid crates, which would need a crate or
-module both depend on; leave it to callers to ignore output after they cancel.
-
-**Source.** PR #40 review; `crates/voco-mid-anthropic/src/run.rs`, `next()`.
+**Source.** [api-m8b.md](api-m8b.md); pull request #94.
 
 ### Matching ignores sentence punctuation, including a question mark
 
@@ -620,38 +442,86 @@ Mid with the promotion.
 
 **Source.** [api-m8b.md](api-m8b.md), "Match"; M8b pull request.
 
+## Streaming middles
+
+### A queued `Cancel` input can be missed for one event
+
+**Limit.** A Mid run checks its input for a waiting `MidInput::Cancel` without
+blocking. When the input is a tokio channel and the consuming task has used up
+tokio's cooperative budget, the check reads as empty, and one buffered text
+delta, possibly with `Done`, is emitted after the cancel. A `CancelToken` is not
+affected. Both Mid crates share this.
+
+**When it matters.** For a caller that cancels only through the input, from a
+busy task.
+
+**Options.** Run the check under `tokio::task::coop::unconstrained`
+(recommended, untried; it needs tokio's `rt` feature); cancel through the
+`CancelToken` as well (works today).
+
+**Source.** 0.2.0 freeze checks; `src/run.rs` in `voco-mid-anthropic` and
+`voco-mid-openai-compat`.
+
+### SSE parsing skips a byte order mark and lone carriage returns
+
+**Limit.** The Mid crates do not strip a leading UTF-8 byte order mark, so a
+stream whose first line is a `data:` line loses that line with no error. A stream whose lines
+end in a bare CR is not split and ends in an error. The SSE specification
+accepts both; [api-m5.md](api-m5.md) promises only CRLF and LF.
+
+**When it matters.** With a server or proxy that sends either. No real API is
+known to.
+
+**Options.** Strip one leading mark and accept a lone CR as a line end
+(recommended); strip the mark only.
+
+**Source.** 0.2.0 freeze checks; `src/sse.rs` in both Mid crates.
+
 ## Agent integrations
 
-### Cancelled MCP sessions are kept
+### An out-of-order event ends an MCP turn silently
 
-**Limit.** A cancelled session stays in the server with its events so a
-client can still read them; nothing removes it until the server exits.
+**Limit.** When the `TurnGate` refuses a repeated or late-seq event, `voco-mcp`
+stops reading that stream instead of skipping the event. For a Mid stream the
+later deltas and `done` are lost, and the session goes idle with no `done` and
+no `error`. The TTS stream is handled the same way.
 
-**When it matters.** A long-running server that starts and cancels many
-sessions.
+**When it matters.** With a Mid or TTS backend that breaks the rising-seq rule.
+The built-in ones do not.
 
-**Options.** Drop a cancelled session once its events are read to the end, or
-after a timeout (recommended); a cap on retained sessions, oldest first.
+**Options.** Skip the refused event and keep reading while the session is still
+responding (recommended); record an `error` event that gives the reason.
 
-**Source.** M5a part 1, [api-m5a.md](api-m5a.md), "Limit".
+**Source.** 0.2.0 freeze checks; `crates/voco-mcp/src/session.rs`.
 
-### An overlong Mid event at the last seq gets no error event
+### AG-UI: ending a turn with no events does not close it
 
-**Limit.** A Mid event over `voco_wire::MAX_LINE_BYTES` is replaced by a Mid
-`error` event at the next seq. At seq `u64::MAX` there is no next seq
-(`event.seq.checked_add(1)` in `record`, `crates/voco-mcp/src/session.rs`), so
-the turn ends with no replacement error event. In a debug build, `drive_mid`'s
-unchecked `event.seq + 1` in the same file would overflow first.
+**Limit.** `AguiMapper::cancel_turn` and `finish_turn` do nothing for a turn
+that was never started or given an event. A late event of that turn then opens a
+run; if a newer run is open, it is cancelled and the newer turn's later events
+are dropped.
 
-**When it matters.** Practically never: a producer would have to emit
-2^64 - 1 events in one turn.
+**When it matters.** For a caller that passes a cancelled turn's late events to
+the mapper without a `TurnGate`.
 
-**Options.** A checked add in `drive_mid` that ends the turn with an error
-event once the seq space is used up (recommended; it also removes the possible
-debug-build overflow at `seq + 1`); a rule that resets or bounds seqs per turn.
+**Options.** Mark the turn closed on either call even when it was never open
+(recommended); have callers filter with a `TurnGate` (works today).
 
-**Source.** 0.1.0 freeze stress rerun on 26498d3; [api-m5a.md](api-m5a.md),
-"Overlong event at seq `u64::MAX`".
+**Source.** 0.2.0 freeze checks; `crates/voco-agui/src/mapper.rs`.
+
+### An MCP session keeps every event
+
+**Limit.** A `voco-mcp` session stores every event of every turn for as long as
+it lives, about 7 KiB a turn with the fakes, and `stream_events` from cursor 0
+returns all of them in one reply.
+
+**When it matters.** For long conversations.
+
+**Options.** Keep a bounded window and report a cursor that has fallen out of it
+(recommended); trim events already read; cap the size of one reply, which does
+not bound memory.
+
+**Source.** 0.2.0 freeze checks; `crates/voco-mcp/src/session.rs`.
 
 ### TTS errors are not recorded in MCP sessions
 
@@ -665,32 +535,47 @@ M3b wire format has no TTS error variant.
 
 **Source.** M5a part 1.
 
-### AG-UI carries no audio, partial-transcript or heard-text events
+### AG-UI carries no audio or user-message events
 
-**Limit.** `voco-agui` maps text, tool calls, the run lifecycle and final Stt
-transcripts (`CUSTOM` `voco.transcript`). Audio frames, playback progress,
-partial transcripts and the heard text after an interruption are not mapped;
-an interrupted turn's message keeps the full generated text, not what was
-played.
+**Limit.** `voco-agui` maps text, tool calls, the run lifecycle, Stt
+transcripts, partial and final (`CUSTOM` `voco.transcript`), playback progress
+(`CUSTOM` `voco.playback`) and the heard text of an interrupted reply (`CUSTOM`
+`voco.heard`). Audio frames and user messages are not mapped, and the AG-UI
+message itself keeps the full generated text: a client has to apply
+`voco.heard` to show what was played.
 
-**When it matters.** A UI that shows the user's words as they are spoken, a
-speaking indicator, or the reply cut at the point the user interrupted (M7,
-M8).
+**When it matters.** A UI that plays audio from the AG-UI stream, or a client
+that keeps its history from AG-UI messages only (M7, M8).
 
-**Options.** A namespaced `CUSTOM` event `voco.playback` beside the standard
-ones, and a `MESSAGES_SNAPSHOT` restating the assistant message as heard
-after a cancel (recommended: both are additive); `voco.transcript` with
-`final: false` for partials, once revisions have a rule a consumer can
-follow; user messages as `TEXT_MESSAGE_START` with `role` `user` from Stt
-finals.
+**Options.** User messages as `TEXT_MESSAGE_START` with `role` `user` from Stt
+finals (recommended: additive); audio as `CUSTOM` events. A
+`MESSAGES_SNAPSHOT` holding only the assistant message is not an option: it is
+the complete history, so a client removes the messages missing from it.
 
 **Source.** M5a part 2, [api-m5a.md](api-m5a.md), "Not mapped"; narrowed by
-the M5a final-transcript follow-up.
+the M5a final-transcript, partials and playback, and heard-text follow-ups.
+
+### AG-UI drops heard text once the run has closed
+
+**Limit.** A run closes when Mid `done` and Tts `done` have both been seen,
+which can be before playback ends. It also closes when an event of a later turn
+arrives, such as a partial transcript of the user's barge-in. `AguiMapper::heard`
+(like `playback`) emits nothing after that.
+
+**When it matters.** A barge-in during playback, by a caller that passes Tts
+`done` to the mapper as soon as synthesis ends, or that passes the barge-in's
+transcripts before the interruption is settled (M7, M8).
+
+**Options.** The caller passes Tts `done` when playback ends and holds a later
+turn's events until it has called `heard` (works today, recommended); the mapper
+takes an explicit end-of-playback call and holds the run open until then.
+
+**Source.** The heard-text follow-up, [api-m5a.md](api-m5a.md).
 
 ### AG-UI events with an unknown `CUSTOM` name do not deserialise
 
 **Limit.** `AguiEvent` reads only the `CUSTOM` names voco emits
-(`voco.transcript`); any other name fails to deserialise, as an unknown
+(`voco.transcript`, `voco.playback`, `voco.heard`); any other name fails to deserialise, as an unknown
 outcome does.
 
 **When it matters.** A consumer that reads a stream mixing voco's events with
@@ -703,16 +588,18 @@ let such consumers parse `CUSTOM` themselves.
 
 **Source.** PR #47.
 
-### AG-UI mapper remembers every closed turn
+### AG-UI mapper forgets turns closed more than 1024 turns ago
 
-**Limit.** `AguiMapper` keeps the id of every closed turn so late events of a
-turn are dropped; the set grows by one id per turn.
+**Limit.** `AguiMapper` remembers the 1024 most recently closed turns (oldest
+evicted first), so its memory is bounded. A late event of a turn that closed
+more than 1024 turns earlier is no longer dropped: it starts a run again.
 
-**When it matters.** A session with very many turns (8 bytes per turn).
+**When it matters.** A caller that delivers an event more than 1024 turns late,
+which the engine's ordering does not produce.
 
-**Options.** Keep only the highest closed id, if turn ids become strictly
-increasing per session (recommended once the engine guarantees it); cap the
-set, oldest first.
+**Options.** Keep only the highest closed id, once every way of feeding the
+mapper guarantees strictly increasing turn ids (`TurnId` has a public
+constructor, so today any id can be passed); raise the bound.
 
 **Source.** M5a part 2.
 
@@ -745,74 +632,55 @@ to the runtime.
 
 **Source.** M8b part 2 (PR #36).
 
-### The benchmark never reaches `max_speech_duration`
-
-**Limit.** `run_benchmark_with` applies a turn's STT events at the turn's
-start, so a turn is never long enough to hit `max_speech_duration`; that cap
-is only covered by the `Conversation` tests.
-
-**When it matters.** For a benchmark of long turns, where the skip changes
-the latency with speculation on.
-
-**Options.** Replay STT events at their scripted times (recommended, with the
-hardware label below); add a benchmark-only duration field to `BenchTurn`.
-
-**Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
-
-### Benchmark speculation counts and multi-final turns
+### Benchmark speculation counts
 
 **Limit.** The fakes take no time, so a speculation's whole output is read
 when it starts: `wasted_tokens` counts every delta of a discarded
-speculation, more than a real stream cut short would. A turn with several
-finals is sent as one request (finals joined with spaces) with speculation
-on, but final by final without it.
+speculation, more than a real stream cut short would.
 
-**When it matters.** When comparing `wasted_tokens`, or the two modes, on
-scripts with several finals per turn.
+**When it matters.** When comparing `wasted_tokens` on a script where a
+speculation is discarded.
 
 **Options.** Pace the fake Mid's output with the clock and cut it at the
-cancel (recommended, with real backends); send finals one by one in both
-modes.
+cancel (recommended, with real backends).
 
 **Source.** M8b part 2 (PR #36), [api-m9.md](api-m9.md).
 
+### Out-of-process adapter: the hello wait counts the caller's delay
+
+**Limit.** The wait for the peer's hello is judged when the stream is polled. A
+caller that polls once and then leaves the stream alone for longer than
+`reply_timeout` gets a timeout, even if the hello came in time. Later messages
+are not affected.
+
+**When it matters.** For a caller that starts a run and is then busy elsewhere
+for longer than `reply_timeout` (5 s by default).
+
+**Options.** Poll the stream until its first event (works today); run the
+handshake in its own task (recommended if a caller needs it; it changes how a
+cancel and a dropped stream reach the child).
+
+**Source.** 0.2.0 freeze checks; [PR #128](https://github.com/oakprow-labs/voco-rs/pull/128).
+
 ### Out-of-process adapter: a fresh child per run
 
-**Limit.** `AdapterStt` and `AdapterTts` launch a new child for every `run`,
-plus one at `start` to read the capabilities. A backend that loads a model at
-start pays that load on every run.
+**Limit.** `AdapterStt`, `AdapterTts` and `AdapterMid` launch a new child, or
+open a new WebSocket connection, for every `run`, plus one at `start` to read
+the capabilities. A child process that loads a model at start pays that load on
+every run.
 
-**When it matters.** For real STT and TTS backends behind the adapter whose
+**When it matters.** For real STT, TTS and Mid backends behind the adapter whose
 model load takes longer than a turn can wait, especially a TTS run per turn.
 
 **Options.**
 
 - Keep one child per adapter and run turns on it, with a session id in the
-  wire format and a restart when the child dies (recommended, with M9a's
-  WebSocket part, which needs sessions too).
+  wire format and a restart when the child dies (recommended; the WebSocket
+  transport has no sessions yet: one connection is one run).
 - Keep a pool of warm children that have done the handshake, started ahead of
   each run.
 
 **Source.** [api-m9a.md](api-m9a.md), "Child per run"; M9a part 1.
-
-### Out-of-process adapter: the read-ahead of child messages is bounded in messages, not bytes
-
-**Limit.** The adapter's reader task holds at most six messages from the child
-(a channel of 4, one sender slot, one in hand) before it stops reading and the
-child blocks. The bound counts messages, so with frames at the reader's limit
-of 2^24 samples (64 MiB) it still allows about 384 MiB.
-
-**When it matters.** Only for a backend that sends very large audio frames
-while the caller is slow to poll; frames of 10 to 100 ms keep it under 128 KiB.
-
-**Options.**
-
-- A byte budget on the read-ahead: the reader waits while the decoded samples
-  not yet taken pass a cap (recommended if large frames appear).
-- A lower limit on the frame size the reader accepts.
-
-**Source.** [api-m9a.md](api-m9a.md), "Behaviour"; PR #42, whose bounded
-channel replaced the unbounded queue of M9a part 1.
 
 ### Out-of-process adapter: a TTS cancel behind a full read-ahead queue waits
 
@@ -857,21 +725,6 @@ text or more (escaping can double it), far above per-token deltas.
 
 **Source.** Freeze stress test of 0.1.0 (batch 2); [api-m3b-wire.md](api-m3b-wire.md).
 
-### Out-of-process adapter: the parent's own lines have no length limit
-
-**Limit.** The 1 MiB limit binds the child's lines. The parent writes a
-`TtsInput::Text` delta of any length as one `text` line, so a child whose
-reader uses the same limit would reject it.
-
-**When it matters.** For a TTS backend that limits its line length and a
-producer that sends a delta of a megabyte or more.
-
-**Options.** Split a long delta into several `text` lines on the parent side,
-which the adapter can do because the child's seq numbers for `text` are its
-own concern (recommended); document the parent's lines as unlimited (today).
-
-**Source.** Freeze stress test of 0.1.0 (batch 2); [api-m9a.md](api-m9a.md).
-
 ### Out-of-process adapter: a closed stdin is noticed only at the next write
 
 **Limit.** A child that closes its stdin but keeps its stdout open is
@@ -887,26 +740,19 @@ pipes); leave it at the next write (recommended).
 
 **Source.** Freeze stress test of 0.1.0 (batch 2).
 
-## Mid crates
+### MCP server: a line that is not valid JSON gets no -32700 reply
 
-### SSE lines and events are capped at a fixed 1 MiB
+**Limit.** JSON-RPC 2.0 asks for a parse error (-32700, null id) for a
+malformed request. The MCP transport library drops a line that is not valid
+JSON without replying, so `voco-mcp` sends nothing and the session goes on.
+`tests/protocol.rs` pins that behaviour.
 
-**Limit.** The SSE parsers of `voco-mid-anthropic` and
-`voco-mid-openai-compat` end the run with `MidOutput::Error` when a line is over
-1 MiB (bytes before its `\n`, counting a `\r`) or an event's joined `data` is
-over 1 MiB. The caps are private constants in each crate's `src/sse.rs`; no
-config setter changes them. Provider events are single text deltas of a few
-hundred bytes, so 1 MiB is the author's own headroom, not a figure from a
-provider's documentation.
+**When it matters.** A client that waits for the error to learn that its line
+was bad; it times out instead.
 
-**When it matters.** When a provider or proxy sends one event over 1 MiB, for
-example a large tool-call argument or a whole response in one event once the
-crates handle those: the run ends with an error though the stream is valid.
+**Options.** Put a line-validating reader and writer shim around the
+transport in `McpServer::serve`, sharing the output stream with the library
+(recommended when a client needs it; more than a small change); leave it
+(the recommended default today).
 
-**Options.** A `max_event_bytes` setter on `AnthropicConfig` and
-`OpenAiCompatConfig`, defaulting to 1 MiB (recommended when the crates take
-tool calls); raise the fixed constant; no cap, which brings back unbounded
-memory on a stream that never ends a line or an event.
-
-**Source.** 0.1.0 freeze stress test (mid shard); `src/sse.rs` in both crates;
-[api-m5.md](api-m5.md), "SSE".
+**Source.** [PR #113](https://github.com/oakprow-labs/voco-rs/pull/113); the MCP and JSON-RPC 2.0 public specifications.

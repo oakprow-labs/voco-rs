@@ -1,5 +1,8 @@
 #![allow(dead_code, clippy::expect_used)]
 
+pub mod prefix;
+pub mod spec;
+
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -14,6 +17,11 @@ pub type Out = Result<Event<MidOutput>, Error>;
 pub fn mid(server: &FakeServer) -> AnthropicMid {
     let config = AnthropicConfig::new(server.url(), "test-model");
     AnthropicMid::new(config).expect("build")
+}
+
+pub fn mid_with_cap(server: &FakeServer, cap: usize) -> AnthropicMid {
+    AnthropicMid::new(AnthropicConfig::new(server.url(), "test-model").max_event_bytes(cap))
+        .expect("build")
 }
 
 pub fn user_text(text: &str) -> Event<MidInput> {
@@ -81,6 +89,16 @@ pub fn done() -> Step {
 
 pub fn ping() -> Step {
     event("ping", "{\"type\": \"ping\"}")
+}
+
+pub fn one_frame(steps: Vec<Step>) -> Step {
+    let mut bytes = Vec::new();
+    for step in steps {
+        if let Step::Send(part) = step {
+            bytes.extend(part);
+        }
+    }
+    Step::Send(bytes)
 }
 
 /// A full well-formed reply: start, block start, the deltas, block stop, message delta, stop.
