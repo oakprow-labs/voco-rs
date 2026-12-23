@@ -14,10 +14,13 @@
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
 //!   stream. Every `Partial` is settled by a later `Final`, or taken back by an empty one. A
 //!   backend that ends its stream before the audio closes hears nothing more of the utterance.
+//! - **Read the audio as it comes.** The turn fails once more than 5 s of audio waits unread,
+//!   also when the backend is slow to start reading.
 //! - **Keep the model loaded.** Every turn starts a new run, so a backend loads
 //!   its model once and shares it between runs.
 //! - **Watch the cancel token.** The engine lets go of a run without waiting for it. A thread
-//!   that goes on computing holds the shared model, and the next turn waits for it.
+//!   that goes on computing holds the shared model, and the next turn waits for it. That wait
+//!   counts towards the 5 s of unread audio and the time limits.
 //! - **Never block in a poll.** The stage is polled from the task that runs the audio. A backend
 //!   that computes does so on a thread of its own, or it holds up the audio, the time limits and
 //!   a stop.

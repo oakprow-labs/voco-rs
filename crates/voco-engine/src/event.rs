@@ -22,7 +22,7 @@ pub enum EngineEvent {
         /// The whole transcript, replacing earlier ones of the turn.
         text: String,
     },
-    /// The turn is over and the engine is listening again, or has stopped. If speech to text or voice activity detection fails while the user speaks, the rest of what they say is ignored until they pause.
+    /// The turn is over and the engine is listening again, or has stopped. If it failed while the user was speaking, the rest of what they say is ignored until they pause. If the microphone timed out instead, what it delivers when it comes back can start a new turn.
     TurnEnded {
         /// The turn that ended.
         turn_id: TurnId,
@@ -36,9 +36,9 @@ pub enum EngineEvent {
         /// The detector's error.
         error: Error,
     },
-    /// Audio was lost while nobody was speaking, because the engine was held up for longer than the capture queue lasts. Speech in it was not heard.
+    /// Audio was lost between turns, because the engine was held up for longer than the capture queue lasts. Speech in it was not heard.
     CaptureLost {
-        /// How many samples were lost, at [`CAPTURE_SAMPLE_RATE`](voco_audio::CAPTURE_SAMPLE_RATE).
+        /// How many samples were not heard, at [`CAPTURE_SAMPLE_RATE`](voco_audio::CAPTURE_SAMPLE_RATE): those the full queue refused and those still in it, which are dropped too.
         samples: u64,
     },
 }

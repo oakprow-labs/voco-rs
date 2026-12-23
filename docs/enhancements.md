@@ -790,7 +790,8 @@ them until it returns, so its limit cannot end it.
 
 **When it matters.** With a backend that runs a model on the calling thread, or an
 `on_event` that blocks. Past the 2 s that the capture queue holds, audio is lost;
-the engine reports that and fails an utterance it hits.
+the engine reports that and fails an utterance it hits. What the user says next is
+ignored until they pause, even if the gap hid a pause.
 
 **Options.** Backends compute on a thread of their own (the documented rule,
 recommended); the engine gives each stage its own task, which needs a runtime

@@ -194,22 +194,24 @@ impl<'a, V: Vad> Session<'a, V> {
         }
     }
 
-    /// Forgets all audio up to now.
-    fn ignore_captured(&mut self) {
+    /// Forgets all audio up to now, and returns how many samples were never listened to.
+    fn ignore_captured(&mut self) -> u64 {
         self.read_captured();
+        let lost = self.audio.capture_dropped();
+        let ignored = self.captured.len() as u64 + (lost - self.lost);
         self.captured.clear();
         self.recent.clear();
         self.skipped = true;
-        self.lost = self.audio.capture_dropped();
+        self.lost = lost;
+        ignored
     }
 
     fn capture(&mut self, now: Instant) -> Result<(), TurnOutcome> {
         if self.read_captured() > 0 {
             self.captured_at = now;
         }
-        let samples = self.audio.capture_dropped() - self.lost;
-        if samples > 0 && self.is_open() {
-            return self.capture_lost(samples);
+        if self.audio.capture_dropped() > self.lost && self.is_open() {
+            return self.capture_lost();
         }
         while self.is_open() && self.captured.len() >= self.engine.frame_len {
             if self.skipped {
@@ -226,9 +228,13 @@ impl<'a, V: Vad> Session<'a, V> {
         Ok(())
     }
 
-    /// Goes on after a gap in the audio. Speech with a gap in it would give a wrong transcript.
-    fn capture_lost(&mut self, samples: u64) -> Result<(), TurnOutcome> {
-        self.ignore_captured();
+    /// Goes on after a gap in the audio. The queued audio from before the gap is dropped too, as
+    /// speech cut off by the gap would give a wrong transcript.
+    fn capture_lost(&mut self) -> Result<(), TurnOutcome> {
+        // An endpointer that was following speech keeps doing so, which ignores the rest of it.
+        let afresh = self.skipped || !self.engine.endpointer.is_speaking();
+        let samples = self.ignore_captured();
+        self.skipped = afresh;
         if matches!(self.phase, Phase::Hearing(_)) {
             return Err(TurnOutcome::Failed {
                 stage: EngineStage::Capture,
