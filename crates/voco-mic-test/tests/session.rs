@@ -1,0 +1,245 @@
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{BEGIN, Delivers, ENTER, FakeStt, LINE, READ, Step, Studio, run_test, spoken, tone};
+use voco_core::Error;
+use voco_mic_test::{LINES, words};
+
+const BUILT_IN: (&str, u32) = ("Built-in Microphone", 48_000);
+
+fn studio() -> Studio {
+    Studio::new(&[BUILT_IN])
+}
+
+fn total_words() -> usize {
+    LINES.iter().map(|line| words(line).len()).sum()
+}
+
+/// The steps of a full test that goes well.
+fn all() -> Vec<Step> {
+    let round = LINE.repeat(LINES.len());
+    [&BEGIN[..], &round, &[ENTER], &round].concat()
+}
+
+/// The part of the output that is meant to be pasted.
+fn summary(printed: &str) -> &str {
+    let (_, rest) = printed.split_once("--- copy from here ---").unwrap();
+    rest.split_once("--- to here ---").unwrap().0
+}
+
+#[test]
+fn a_perfect_reading_has_no_wrong_words_in_either_round() {
+    let stt = FakeStt::perfect(2);
+    let (ended, printed) = run_test(&studio(), &stt, all());
+    assert_eq!(ended, Ok(()));
+    let words = total_words();
+    let summary = summary(&printed);
+    for line in [
+        format!("quiet round: 0 of {words} words wrong"),
+        format!("noise round: 0 of {words} words wrong"),
+        format!("both rounds: 0 of {} words wrong", 2 * words),
+    ] {
+        assert!(summary.contains(&line), "{line} is not in {summary}");
+    }
+    for line in LINES {
+        assert_eq!(summary.matches(line).count(), 2, "{line}");
+    }
+    assert!(printed.contains("The fake model is never wrong."));
+    assert!(printed.contains("rough check"));
+}
+
+/// 0.15 s are cut from the end, where the key is heard.
+#[test]
+fn the_model_gets_the_recording_at_the_rate_it_asks_for() {
+    for rate in [8_000, 16_000, 44_100, 48_000] {
+        let stt = FakeStt::perfect(1);
+        let steps = [&BEGIN[..], &LINE].concat();
+        run_test(&Studio::new(&[("Microphone", rate)]), &stt, steps);
+        let (got, samples) = stt.got.lock().unwrap()[0];
+        assert_eq!(got, 16_000);
+        assert!(
+            samples.abs_diff(16_000 * 185 / 100) <= 320,
+            "{rate}: {samples}"
+        );
+    }
+}
+
+#[test]
+fn wrong_words_are_shown_and_counted_for_the_round_and_in_all() {
+    let mut texts = LINES.repeat(2);
+    texts[0] = "turn of the light in kitchen";
+    texts[14] = "stop the music now";
+    let stt = FakeStt::new(texts.into_iter().map(|text| Ok(text.into())));
+    let (_, printed) = run_test(&studio(), &stt, all());
+    let words = total_words();
+    assert!(printed.contains("Heard: turn of the light in kitchen"));
+    assert!(printed.contains("2 of 7 words wrong: \"off\" heard as \"of\", \"the\" missing"));
+    assert!(printed.contains("1 of 3 words wrong: \"now\" added"));
+    for line in [
+        format!("quiet round: 2 of {words} words wrong (1 misheard, 1 missing, 0 added)"),
+        format!("noise round: 1 of {words} words wrong (0 misheard, 0 missing, 1 added)"),
+        format!("both rounds: 3 of {} words wrong", 2 * words),
+        "turn of the light in kitchen".into(),
+    ] {
+        assert!(summary(&printed).contains(&line), "{line}: {printed}");
+    }
+}
+
+#[test]
+fn without_permission_it_names_the_setting_and_opens_the_microphone_again() {
+    let studio = studio().delivering(&[Delivers::Zeros]);
+    let steps = [
+        &[ENTER, ENTER, READ, ENTER, ENTER, READ, ENTER, ENTER][..],
+        &LINE,
+    ]
+    .concat();
+    let (_, printed) = run_test(&studio, &FakeStt::perfect(1), steps);
+    assert_eq!(
+        printed.matches("Privacy & Security > Microphone").count(),
+        1
+    );
+    assert_eq!(studio.started(), [BUILT_IN.0; 2]);
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
+#[test]
+fn a_microphone_that_stops_during_a_line_is_opened_again_and_the_line_is_not_scored() {
+    let studio = studio().delivering(&[Delivers::Nothing]);
+    let steps = [
+        &[ENTER, ENTER, READ, ENTER, ENTER, READ, ENTER, ENTER][..],
+        &LINE,
+    ]
+    .concat();
+    let (_, printed) = run_test(&studio, &FakeStt::perfect(1), steps);
+    assert_eq!(printed.matches("The microphone sent nothing.").count(), 1);
+    assert_eq!(studio.started().len(), 2);
+}
+
+#[test]
+fn enter_pressed_twice_is_not_a_reading() {
+    let steps = [&BEGIN[..], &[ENTER, ENTER], &LINE].concat();
+    let stt = FakeStt::perfect(1);
+    let (_, printed) = run_test(&studio(), &stt, steps);
+    assert_eq!(printed.matches("That was too short.").count(), 1);
+    assert_eq!(stt.got.lock().unwrap().len(), 1);
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
+#[test]
+fn the_microphone_can_be_chosen_by_number() {
+    let microphones = Studio::new(&[BUILT_IN, ("USB Microphone", 44_100)]);
+    let steps = vec![(None, "3"), (None, "0"), (None, "x"), (None, "2")];
+    let (_, printed) = run_test(&microphones, &FakeStt::perfect(0), steps);
+    assert!(printed.contains("1  Built-in Microphone (the Mac's own choice)"));
+    assert!(printed.contains("2  USB Microphone"));
+    assert_eq!(printed.matches("There is no number").count(), 3);
+    assert_eq!(microphones.started(), ["USB Microphone"]);
+}
+
+#[test]
+fn the_sound_check_can_be_repeated_or_send_back_to_the_choice() {
+    let microphones = Studio::new(&[BUILT_IN, ("USB Microphone", 44_100)]);
+    let again = [ENTER, READ, (None, "r")];
+    let other = [ENTER, READ, (None, "m"), (None, "2")];
+    let steps = [&[ENTER][..], &again, &other, &[ENTER, READ, ENTER]].concat();
+    run_test(&microphones, &FakeStt::perfect(0), steps);
+    assert_eq!(microphones.started(), [BUILT_IN.0, "USB Microphone"]);
+}
+
+#[test]
+fn no_microphone_is_an_error_that_says_so() {
+    let (ended, _) = run_test(&Studio::new(&[]), &FakeStt::perfect(0), vec![]);
+    assert!(ended.unwrap_err().contains("No microphone was found"));
+}
+
+#[test]
+fn a_rate_below_44_100_hz_brings_a_word_about_bluetooth() {
+    let warned = |rate| {
+        let studio = Studio::new(&[("Headset", rate)]);
+        run_test(&studio, &FakeStt::perfect(0), vec![ENTER])
+            .1
+            .contains("Bluetooth")
+    };
+    assert!(warned(44_099));
+    assert!(!warned(44_100));
+}
+
+#[test]
+fn a_line_read_again_replaces_the_first_try_and_is_reported() {
+    let first = [ENTER, READ, (None, "R")];
+    let steps = [&BEGIN[..], &first, &LINE].concat();
+    let stt = FakeStt::new([Ok("stop".into()), Ok(LINES[0].into())]);
+    let (_, printed) = run_test(&studio(), &stt, steps);
+    let summary = summary(&printed);
+    assert!(summary.contains(
+        "quiet round: 0 of 7 words wrong (0 misheard, 0 missing, 0 added), 1 read again"
+    ));
+    assert!(!summary.contains("stop"));
+}
+
+#[test]
+fn q_ends_the_test_and_keeps_what_was_read() {
+    let steps = [&BEGIN[..], &LINE, &[ENTER, READ, (None, "q")]].concat();
+    let (ended, printed) = run_test(&studio(), &FakeStt::perfect(1), steps);
+    assert_eq!(ended, Ok(()));
+    let summary = summary(&printed);
+    assert!(summary.contains("quiet round: 0 of 14 words wrong"));
+    assert!(summary.contains("2 of 10 lines"));
+    assert!(!summary.contains("noise round"));
+}
+
+#[test]
+fn q_before_the_first_line_leaves_no_summary() {
+    for steps in [vec![(None, "q")], vec![ENTER, (None, "Q")], BEGIN.to_vec()] {
+        let (ended, printed) = run_test(&studio(), &FakeStt::perfect(0), steps);
+        assert_eq!(ended, Ok(()));
+        assert!(!printed.contains("copy from here"));
+    }
+}
+
+/// People name their headsets after themselves.
+#[test]
+fn the_summary_does_not_name_the_microphone() {
+    let studio = Studio::new(&[("Ada's Headphones", 24_000)]);
+    let (_, printed) = run_test(&studio, &FakeStt::perfect(2), all());
+    assert!(printed.contains("Ada"));
+    assert!(!summary(&printed).contains("Ada"));
+    assert!(summary(&printed).contains("24000 Hz"));
+}
+
+#[test]
+fn a_model_that_fails_ends_the_test_after_the_summary_so_far() {
+    let steps = [&BEGIN[..], &LINE, &LINE].concat();
+    let stt = FakeStt::new([
+        Ok(LINES[0].into()),
+        Err(Error::Backend("out of order".into())),
+    ]);
+    let (ended, printed) = run_test(&studio(), &stt, steps);
+    assert!(ended.unwrap_err().contains("out of order"));
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
+#[test]
+fn a_problem_that_leaves_words_to_hear_is_shown_and_scored() {
+    fn quiet(rate: u32) -> Vec<f32> {
+        spoken(rate).into_iter().map(|s| s / 100.0).collect()
+    }
+    let steps = [&BEGIN[..], &[ENTER, (Some(quiet), ""), ENTER]].concat();
+    let (_, printed) = run_test(&studio(), &FakeStt::perfect(1), steps);
+    assert!(printed.contains("Very quiet."));
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
+#[test]
+fn a_recording_stops_after_30_seconds() {
+    fn forgotten(rate: u32) -> Vec<f32> {
+        [tone(rate, 0.5, 0.001), tone(rate, 31.0, 0.2)].concat()
+    }
+    let steps = [&BEGIN[..], &[ENTER, (Some(forgotten), ""), ENTER]].concat();
+    let stt = FakeStt::perfect(1);
+    let (_, printed) = run_test(&Studio::new(&[("Microphone", 16_000)]), &stt, steps);
+    assert!(printed.contains("stopped by itself after 30 seconds"));
+    assert!(!printed.contains("pressed Enter before the last word"));
+    assert_eq!(stt.got.lock().unwrap()[0], (16_000, 480_000));
+}
