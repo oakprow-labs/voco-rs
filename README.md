@@ -116,6 +116,7 @@ the next release.
 | [`voco-core`](crates/voco-core) | The traits, `Capabilities`, events, the event bus, the turn manager, and the scripted fakes and conversation harness used in tests |
 | [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad`, the silence `Endpointer` and the end-of-turn hold logic |
+| [`voco-engine`](crates/voco-engine) | `HalfDuplexEngine`: cuts microphone audio into utterances and has each one transcribed, one speech-to-text run per utterance; tested on fakes |
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
 | [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |

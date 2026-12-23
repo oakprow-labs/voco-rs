@@ -774,3 +774,33 @@ phrase as too long.
 boundaries (a dependency or a table of our own).
 
 **Source.** The text chunker pull request.
+
+## Engine
+
+### A stage that blocks its poll holds up the engine
+
+**Limit.** `HalfDuplexEngine` polls the audio, the stages, the limits and the
+stop token from one task. A backend that computes inside a poll stops all of
+them until it returns, so its limit cannot end it.
+
+**When it matters.** With a backend that runs a model on the calling thread.
+
+**Options.** Backends compute on a thread of their own (the documented rule,
+recommended); the engine gives each stage its own task, which needs a runtime
+with several threads and a way to end a task that never yields.
+
+**Source.** The engine's listening-half pull request.
+
+### New speech at the end of a pause can still end the turn
+
+**Limit.** Speech after a pause joins the utterance only once the `Endpointer`
+has confirmed it, 96 ms after it began by default. A user who goes on in the
+last 96 ms of the hold is cut off, and what they say until the engine listens
+again is lost.
+
+**When it matters.** For users who pause for about as long as the hold.
+
+**Options.** Let the `Endpointer` tell when a start is pending, and wait for it
+(recommended; one new method in `voco-vad`); lengthen the hold.
+
+**Source.** The engine's listening-half pull request.
