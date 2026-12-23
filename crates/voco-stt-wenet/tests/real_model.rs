@@ -200,6 +200,30 @@ fn the_size_of_the_frames_does_not_change_the_text() {
     }
 }
 
+/// Each clip ends at its last sound, at four places within a chunk. Silence after it, more than the
+/// model can need, must not bring another word.
+#[test]
+fn the_last_word_is_heard_when_the_audio_ends_with_the_speech() {
+    let Some(stt) = load(WenetModel::Fp32) else {
+        return;
+    };
+    let mut cut = Vec::new();
+    for (samples, (id, _)) in clips().iter().zip(CLIPS) {
+        let end = samples.iter().rposition(|s| s.abs() > 0.02);
+        let speech = &samples[..=end.expect("speech")];
+        for skipped in [0, 2_560, 5_120, 7_680] {
+            let speech = &speech[skipped..];
+            let longer = [speech, &[0.0; 20_480]].concat();
+            let [short, long] =
+                [speech, &longer].map(|samples| hear(&stt, samples, 16_000, 100).text);
+            if short != long {
+                cut.push(format!("{id} from {skipped}: {short:?} against {long:?}"));
+            }
+        }
+    }
+    assert!(cut.is_empty(), "{} of 40: {cut:#?}", cut.len());
+}
+
 #[test]
 fn audio_at_48_khz_is_heard_as_well() {
     let Some(stt) = load(WenetModel::Fp32) else {
