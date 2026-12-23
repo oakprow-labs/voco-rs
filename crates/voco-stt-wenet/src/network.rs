@@ -1,7 +1,14 @@
-use rten_tensor::Tensor;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+
+use rten::{ModelOptions, NodeId, RunOptions, ThreadPool, Value};
+use rten_tensor::prelude::*;
+use rten_tensor::{NdTensor, Tensor};
 use voco_core::Error;
 
-use crate::chunker::Chunk;
+use crate::Fbank;
+use crate::chunker::{CHUNK_FRAMES, Chunk};
+use crate::tokens::BLANK;
 
 /// Output frames of a chunk, 40 ms each.
 const OUTPUT_FRAMES: usize = 16;
@@ -12,6 +19,10 @@ const HEADS: usize = 4;
 const WIDTH: usize = 256;
 /// Frames the convolutions look back on.
 const KERNEL_FRAMES: usize = 14;
+/// Output frames the model has positions for: 200 s.
+const POSITIONS: usize = 5_000;
+/// Chunks after which the positions start again, so that an utterance can be of any length.
+const RESTART: usize = (POSITIONS - CACHE_FRAMES) / OUTPUT_FRAMES;
 
 /// Turns chunks of features into tokens.
 pub(crate) trait Network: Send + Sync {
@@ -33,5 +44,111 @@ impl Default for Memory {
             attention: Tensor::zeros(&[BLOCKS, HEADS, CACHE_FRAMES, 2 * WIDTH / HEADS]),
             convolution: Tensor::zeros(&[BLOCKS, 1, WIDTH, KERNEL_FRAMES]),
         }
+    }
+}
+
+/// The streaming ONNX export of the model, run by `rten`.
+pub(crate) struct Wenet {
+    model: rten::Model,
+    options: RunOptions,
+    inputs: [NodeId; 6],
+    outputs: [NodeId; 3],
+}
+
+impl Wenet {
+    pub(crate) fn load(onnx: Vec<u8>, threads: NonZeroUsize) -> Result<Self, Error> {
+        // The export gives the lengths of three inputs the same name, `T`, though they differ. The
+        // optimiser takes them for equal and the model then fails on its first chunk.
+        Self::load_with(onnx, threads, false)
+    }
+
+    fn load_with(onnx: Vec<u8>, threads: NonZeroUsize, optimize: bool) -> Result<Self, Error> {
+        let model = ModelOptions::with_all_ops()
+            .enable_optimization(optimize)
+            .load(onnx)
+            .map_err(failed)?;
+        let id = |name| model.node_id(name).map_err(failed);
+        Ok(Self {
+            inputs: [
+                id("x")?,
+                id("offset")?,
+                id("required_cache_size")?,
+                id("attn_cache")?,
+                id("conv_cache")?,
+                id("attn_mask")?,
+            ],
+            outputs: [
+                id("log_probs")?,
+                id("next_att_cache")?,
+                id("next_conv_cache")?,
+            ],
+            options: RunOptions::default()
+                .with_thread_pool(Some(Arc::new(ThreadPool::with_num_threads(threads.get())))),
+            model,
+        })
+    }
+}
+
+impl Network for Wenet {
+    fn score(&self, chunk: &Chunk, memory: &mut Memory) -> Result<Vec<usize>, Error> {
+        let before = std::mem::take(memory);
+        let seen = before.chunks * OUTPUT_FRAMES;
+        let position = CACHE_FRAMES + before.chunks % RESTART * OUTPUT_FRAMES;
+        let filled: Vec<_> = (0..CACHE_FRAMES + OUTPUT_FRAMES)
+            .map(|frame| i32::from(frame + seen >= CACHE_FRAMES))
+            .collect();
+        let inputs: [Value; 6] = [
+            Tensor::from_data(&[1, CHUNK_FRAMES, Fbank::BINS], chunk.concat()).into(),
+            Tensor::from_data(&[1], vec![position as i32]).into(),
+            Tensor::from_data(&[1], vec![CACHE_FRAMES as i32]).into(),
+            before.attention.into(),
+            before.convolution.into(),
+            Tensor::from_data(&[1, 1, CACHE_FRAMES + OUTPUT_FRAMES], filled).into(),
+        ];
+        let inputs = self.inputs.into_iter().zip(inputs.map(Into::into));
+        let [scores, attention, convolution] = self
+            .model
+            .run_n(inputs.collect(), self.outputs, Some(self.options.clone()))
+            .map_err(failed)?;
+        *memory = Memory {
+            chunks: before.chunks + 1,
+            attention: attention.try_into().map_err(failed)?,
+            convolution: convolution.try_into().map_err(failed)?,
+        };
+        let scores: NdTensor<f32, 3> = scores.try_into().map_err(failed)?;
+        Ok(scores.lanes(2).map(best).collect())
+    }
+}
+
+fn best<'a>(scores: impl Iterator<Item = &'a f32>) -> usize {
+    let best = scores.enumerate().max_by(|(_, a), (_, b)| a.total_cmp(b));
+    best.map_or(BLANK, |(id, _)| id)
+}
+
+fn failed(error: impl std::fmt::Display) -> Error {
+    Error::Backend(format!("the speech-to-text model failed: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::WenetModel;
+
+    /// Once this fails, `rten` loads the export correctly and `load` can optimise it.
+    #[test]
+    fn the_optimiser_still_breaks_the_model() {
+        let Some(dir) = std::env::var_os("VOCO_STT_WENET_DIR") else {
+            eprintln!("skipped: set VOCO_STT_WENET_DIR to the directory of the model files to run");
+            return;
+        };
+        let (onnx, _) = WenetModel::Fp32.read(Path::new(&dir)).expect("the files");
+        let score = |optimize| {
+            let network = Wenet::load_with(onnx.clone(), NonZeroUsize::MIN, optimize)?;
+            network.score(&[[0.0; Fbank::BINS]; CHUNK_FRAMES], &mut Memory::default())
+        };
+        assert_eq!(score(false).map(|ids| ids.len()), Ok(OUTPUT_FRAMES));
+        assert!(score(true).is_err());
     }
 }
