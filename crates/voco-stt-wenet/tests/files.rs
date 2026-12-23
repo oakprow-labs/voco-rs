@@ -30,3 +30,13 @@ fn the_models_share_the_token_table() {
     assert_eq!(WenetModel::Fp32.files()[1], WenetModel::Int8.files()[1]);
     assert_ne!(WenetModel::Fp32.files()[0], WenetModel::Int8.files()[0]);
 }
+
+#[test]
+fn each_model_lists_its_own_network_first() {
+    for (model, name) in [
+        (WenetModel::Fp32, "model-streaming.onnx"),
+        (WenetModel::Int8, "model-streaming.int8.onnx"),
+    ] {
+        assert_eq!(model.files()[0].name, name);
+    }
+}
