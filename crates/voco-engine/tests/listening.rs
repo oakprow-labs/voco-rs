@@ -355,6 +355,10 @@ async fn a_revision_of_final_text_fails_the_turn() {
             None,
         ),
         (
+            vec![heard(" Call"), heard(" Bob"), from(8), heard("now")],
+            None,
+        ),
+        (
             vec![partial("Call Bob"), from(5), heard("Call Rob")],
             Some("Call Rob"),
         ),
