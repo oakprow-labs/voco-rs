@@ -779,3 +779,20 @@ scripts when one is needed; cut on Unicode UAX #29 boundaries (a dependency or
 a table of our own).
 
 **Source.** The text chunker pull request.
+
+## CI
+
+### macOS breaks show only at the release
+
+**Limit.** The macOS jobs (`cpal-macos`, `c-abi-macos`) run only for changes
+going into `main`, so a change that breaks the macOS build or tests can merge
+into `gpullela/dev` unnoticed.
+
+**When it matters.** At a release: the fix is a new commit on `gpullela/dev`,
+which needs its own `nightly-good-*` tag before `main gate` passes.
+
+**Options.** Run the two jobs on a PR into `gpullela/dev` only when it touches
+platform code such as `voco-audio` or `voco-capi` (recommended if breaks turn
+up); or run them on every PR again.
+
+**Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.

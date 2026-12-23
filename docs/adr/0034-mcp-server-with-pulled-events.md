@@ -10,4 +10,4 @@ Dependency: `rmcp` 3.14.0, Apache-2.0, pinned `=3.14.0`, features `server`, `mac
 
 Sources: [spec.md](../spec.md) section 8 row M5a and section 3 (MCP stdio transport, dropped connection as backstop); MCP specification 2025-11-25, tools and tool errors, https://modelcontextprotocol.io/specification/2025-11-25/server/tools; [api-m5a.md](../api-m5a.md); [api-m3b-wire.md](../api-m3b-wire.md).
 
-Edit (2026-12-15): the `wait_ms` long-poll named in the Revisit line was taken up in PR #46 ([PR-46.md](PR-46.md)).
+Edit (2026-12-15): the `wait_ms` long-poll named in the Revisit line was taken up in PR #46 ([PR-46.md](0046-long-poll-mcp-events-with-cap.md)).

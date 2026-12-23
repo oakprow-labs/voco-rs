@@ -11,10 +11,11 @@ Every contributor other than the project owner must agree to the
 The design is in [docs/spec.md](docs/spec.md). Work is picked from the
 milestone checklist in [docs/plan.md](docs/plan.md), and progress is in
 [docs/STATUS.md](docs/STATUS.md). Tick a milestone's box in the PR that
-finishes it. Design choices go in `docs/decisions/PR-<number>.md`, one file per
-pull request, with the alternative you rejected; a changed existing test is
-explained in [docs/test-changes.md](docs/test-changes.md); a known limit that no
-milestone covers goes in [docs/enhancements.md](docs/enhancements.md).
+finishes it. Design choices go in `docs/adr/<number>-<plain-name>.md`, one file
+per pull request (its number, four digits), with the alternative you rejected;
+a changed existing test is explained in
+[docs/test-changes.md](docs/test-changes.md); a known limit that no milestone
+covers goes in [docs/enhancements.md](docs/enhancements.md).
 
 Before you open a pull request, run the checks CI runs:
 
