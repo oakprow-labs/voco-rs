@@ -1,7 +1,7 @@
 # Changelog
 
 What landed on `gpullela/dev`, grouped by release. The reasons behind a change
-are in [docs/decisions/](docs/decisions/) (from now on, one file per PR) and in
+are in [docs/adr/](docs/adr/) (from now on, one file per PR) and in
 the per-milestone API notes, [docs/api-m1.md](docs/api-m1.md) and its
 siblings.
 
