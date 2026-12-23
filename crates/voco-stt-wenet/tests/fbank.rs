@@ -113,3 +113,12 @@ fn silence_gives_the_floor() {
     let frames = Fbank::new().push(&[0.0; FRAME]);
     assert_eq!(frames, [[f32::EPSILON.ln(); Fbank::BINS]]);
 }
+
+#[test]
+fn frames_are_finite_whatever_the_samples() {
+    for loud in [f32::MAX, 1e30, 1e15, 1e12, f32::INFINITY, f32::NAN] {
+        let samples: Vec<f32> = noise(FRAME).iter().map(|s| s * loud).collect();
+        let frames = Fbank::new().push(&samples);
+        assert!(frames[0].iter().all(|bin| bin.is_finite()), "{loud}");
+    }
+}
