@@ -409,6 +409,21 @@ fn a_cancel_stops_a_speech_whose_audio_nobody_takes() {
 }
 
 #[test]
+fn a_cancel_stops_a_speech_that_gives_no_audio() {
+    let gate = Gate::default();
+    let mut steps = vec![Step::Audio(0); 50];
+    steps.insert(1, Step::Wait(gate.clone()));
+    let (tts, counts) = Fake::default().saying("Long.", steps).tts();
+    let mut open = open(&tts, [text(0, "Long.")]);
+    assert!(open.run.next().now_or_never().is_none());
+    wait_until("the speech has begun", || counts.chunks() == 1);
+    open.token.cancel();
+    gate.open();
+    wait_until("the speech stops", || counts.computing() == 0);
+    assert_eq!(counts.chunks(), 2);
+}
+
+#[test]
 fn a_cancel_wakes_a_caller_that_waits() {
     let (tts, _) = Fake::default().tts();
     let Open { input, token, run } = open(&tts, []);
@@ -466,6 +481,17 @@ fn text_is_read_ahead_only_up_to_a_limit() {
     }
     assert_eq!(read.load(Ordering::SeqCst), 64);
     gate.open();
+}
+
+#[test]
+fn a_turn_may_be_longer_than_what_is_read_ahead() {
+    let (tts, _) = Fake::default().saying("Hi.", [Step::Audio(9)]).tts();
+    let kib = " ".repeat(1024);
+    let mut input: Vec<_> = (0..200).map(|_| text(0, &kib)).collect();
+    input.push(text(0, "Hi."));
+    let start = 200 * 1024;
+    let expected = [(0, 0, Said::Audio(9, start..start + 3))];
+    assert_eq!(speak(&tts, input), expected);
 }
 
 #[test]
