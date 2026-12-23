@@ -45,6 +45,10 @@ pub(crate) struct Reply {
     resampler: Option<(u32, Resampler)>,
     /// Audio at the device's rate that playback has had no room for.
     unplayed: Vec<f32>,
+    /// Samples taken from the voice, at its own rate.
+    spoken: u64,
+    /// Samples given to playback.
+    queued: u64,
     /// The playback counter when the reply began.
     base: u64,
     played: u64,
@@ -93,6 +97,8 @@ impl Reply {
             device_rate,
             resampler: None,
             unplayed: Vec::new(),
+            spoken: 0,
+            queued: 0,
             played: 0,
             began: now,
             mid_since: now,
@@ -334,6 +340,7 @@ impl Reply {
             }
         };
         let samples = resampler.process(&frame.samples).map_err(audio_failed)?;
+        self.spoken += frame.samples.len() as u64;
         self.unplayed.extend(samples);
         Ok(())
     }
@@ -341,6 +348,7 @@ impl Reply {
     fn send_audio(&mut self) {
         let taken = self.playback.push(&self.unplayed);
         self.unplayed.drain(..taken);
+        self.queued += taken as u64;
     }
 
     fn follow_playback(&mut self, talk: &mut Talk, now: Instant) -> Result<(), TurnOutcome> {
@@ -352,8 +360,14 @@ impl Reply {
         self.playback_since = now;
         talk.mark(self.turn, Mark::FirstSpeakerSample, now);
         if let Some((rate, _)) = &self.resampler {
-            let heard = PlayedUpTo::from_device_frames(played, self.device_rate, *rate)
-                .map_err(failed(EngineStage::Playback))?;
+            // The resampler keeps back the last samples, under a millisecond, until more audio or
+            // the end comes. They are no reason to leave out a phrase that has otherwise played.
+            let heard = if self.unplayed.is_empty() && played == self.queued {
+                PlayedUpTo(self.spoken)
+            } else {
+                PlayedUpTo::from_device_frames(played, self.device_rate, *rate)
+                    .map_err(failed(EngineStage::Playback))?
+            };
             talk.conversation.played_up_to(self.turn, heard);
         }
         Ok(())

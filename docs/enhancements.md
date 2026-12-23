@@ -853,9 +853,11 @@ not one that leaves out some of the text. The turn is then `Completed` and the
 history has the whole reply.
 
 **When it matters.** With a voice that skips what it cannot say, such as an
-emoji, or that drops a phrase on an error of its own. Also with one that breaks
-the rule for `Done` and sends it after every phrase: once the engine has sent its
-`Flush`, it takes the next `Done` as the answer, and later audio is not played.
+emoji, or that drops a phrase on an error of its own. If it skips all of a reply,
+such as "...", the turn fails with "it was done without any audio". Also with a
+voice that breaks the rule for `Done` and sends it after every phrase: once the
+engine has sent its `Flush`, it takes the next `Done` as the answer, and later
+audio is not played.
 
 **Options.** Compare the last `covers_text_range` with the text that was sent and
 report the difference (recommended; it needs voices that report real ranges);

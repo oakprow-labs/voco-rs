@@ -174,7 +174,7 @@ async fn a_phrase_that_played_out_is_kept_at_any_rate() {
 #[tokio::test(start_paused = true)]
 async fn a_phrase_that_played_out_is_kept_when_the_middle_stalls_or_a_stop_comes() {
     let stalls = || {
-        let phrases = vec![(100, Ok(delta("Hello there. "))), (50, Ok(delta("Bye. ")))];
+        let phrases = vec![(100, Ok(delta("Hello there. "))), (50, Ok(delta("Bye.")))];
         Setup {
             mid: mid(move |_, input| timed(asked(input), phrases.clone()).chain(hang()).boxed()),
             device_rate: 48_000,
@@ -196,7 +196,8 @@ async fn a_phrase_that_played_out_is_kept_when_the_middle_stalls_or_a_stop_comes
 
 #[tokio::test(start_paused = true)]
 async fn a_phrase_counts_as_heard_from_its_last_sample_at_any_rate() {
-    // The device takes the last of the first phrase at 3375 ms and of the second at 3875 ms.
+    // The device takes the last of the first phrase at 3375 ms and of the second at 3875 ms, or
+    // 10 ms later if the capture is resampled too and ends the user's turn a frame later.
     let kept = [
         (3370, None),
         (3380, Some("Hello there.")),
@@ -204,7 +205,9 @@ async fn a_phrase_counts_as_heard_from_its_last_sample_at_any_rate() {
         (3880, Some("Hello there. Bye.")),
     ];
     for (rate, device_rate) in RATES {
+        let late = if device_rate == RATE { 0 } else { 10 };
         for (stop, heard) in kept {
+            let stop = stop + late;
             let out = Setup {
                 device_rate,
                 tts: fails_late(2, rate),

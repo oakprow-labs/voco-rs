@@ -415,7 +415,7 @@ impl Setup {
     /// Runs the engine, sets its stop token as `stop_when` says and drops it at `drop_ms`.
     pub async fn run_until(self, stop_when: Stop, drop_ms: u64) -> Outcome {
         let speech = self.speech;
-        let per_ms = u64::from(self.device_rate) / 1000;
+        let rate = u64::from(self.device_rate);
         let input = self.input;
         let period = (self.device_rate / 100) as usize;
         let mut device = FakeDevice::new(DeviceConfig::new(self.device_rate, period))
@@ -423,7 +423,7 @@ impl Setup {
             .with_input_fn(move |index| match input {
                 Some(input) => input(index),
                 None => {
-                    let at = index / per_ms;
+                    let at = index * 1000 / rate;
                     let loud = speech.iter().any(|&(from, to)| (from..to).contains(&at));
                     if loud { 0.5 } else { 0.0 }
                 }

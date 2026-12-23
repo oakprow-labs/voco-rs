@@ -114,6 +114,21 @@ async fn a_stop_while_every_queue_is_full_is_prompt_and_silent() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn audio_that_had_no_room_in_playback_is_not_counted_as_heard() {
+    // Playback holds 3 s of the 5 s phrase, and the device plays all of it just before the stop.
+    let out = Setup {
+        tts: tts(|_, input| voice(input, 80, 5 * RATE as usize, RATE)),
+        burst: Some((3505, 5000)),
+        ..talking()
+    }
+    .run(3505)
+    .await;
+    assert!(out.loud() >= 3 * RATE as usize);
+    assert_eq!(out.outcomes(), [TurnOutcome::Stopped]);
+    assert_eq!(out.history(), [("hi", false)]);
+}
+
 /// A stage that computes in its poll may give its result after the stop.
 #[tokio::test(start_paused = true)]
 async fn a_result_that_comes_with_the_stop_starts_no_other_stage() {
