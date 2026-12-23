@@ -14,6 +14,10 @@
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
 //!   stream. Every `Partial` is settled by a later `Final`, or taken back by an empty one. A
 //!   backend that ends its stream before the audio closes hears nothing more of the utterance.
+//! - **Never change a `Final`.** A `Partial` or a `Final` that follows one holds only the text
+//!   since then, not the whole transcript. A `Revision` whose `replaces_from`, a byte offset
+//!   into the whole transcript, lies before the end of the last `Final` fails the turn. Any
+//!   other one only announces that the next `Partial` or `Final` replaces the last `Partial`.
 //! - **Read the audio as it comes.** The turn fails once more than 5 s of audio waits unread,
 //!   also when the backend is slow to start reading.
 //! - **Keep the model loaded.** Every turn starts a new run, so a backend loads
