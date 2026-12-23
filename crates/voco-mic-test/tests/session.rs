@@ -66,6 +66,23 @@ fn the_model_gets_the_recording_at_the_rate_it_asks_for() {
             samples.abs_diff(16_000 * 185 / 100) <= 320,
             "{rate}: {samples}"
         );
+        // The microphone delivers whole steps of 10 ms, and none of the last one is lost.
+        assert_eq!(samples % 160, 0, "{rate}: {samples}");
+    }
+}
+
+#[test]
+fn a_model_that_accepts_the_microphones_rate_gets_it_unchanged() {
+    for (rates, expected) in [
+        (&[16_000, 44_100][..], 44_100),
+        (&[24_000, 16_000], 24_000),
+        (&[], 44_100),
+    ] {
+        let stt = FakeStt::perfect(1).with_rates(rates);
+        let steps = [&BEGIN[..], &LINE].concat();
+        let (ended, _) = run_test(&Studio::new(&[("Microphone", 44_100)]), &stt, steps);
+        assert_eq!(ended, Ok(()));
+        assert_eq!(stt.got.lock().unwrap()[0].0, expected, "{rates:?}");
     }
 }
 
@@ -171,6 +188,18 @@ fn a_rate_below_44_100_hz_brings_a_word_about_bluetooth() {
 }
 
 #[test]
+fn more_than_two_channels_bring_a_word_about_mixing() {
+    let warned = |channels| {
+        let studio = studio().with_channels(channels);
+        let (_, printed) = run_test(&studio, &FakeStt::perfect(0), vec![ENTER]);
+        assert!(printed.contains(&format!("channels: {channels}")));
+        printed.contains("mixed into one")
+    };
+    assert!(warned(3));
+    assert!(!warned(2));
+}
+
+#[test]
 fn a_line_read_again_replaces_the_first_try_and_is_reported() {
     let first = [ENTER, READ, (None, "R")];
     let steps = [&BEGIN[..], &first, &LINE].concat();
@@ -239,7 +268,7 @@ fn a_problem_that_leaves_words_to_hear_is_shown_and_scored() {
 #[test]
 fn a_recording_stops_after_30_seconds() {
     fn forgotten(rate: u32) -> Vec<f32> {
-        [tone(rate, 0.5, 0.001), tone(rate, 31.0, 0.2)].concat()
+        [tone(rate, 4.0, 0.001), tone(rate, 27.0, 0.2)].concat()
     }
     let steps = [&BEGIN[..], &[ENTER, (Some(forgotten), ""), ENTER]].concat();
     let stt = FakeStt::perfect(1);

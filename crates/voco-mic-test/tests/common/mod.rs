@@ -42,6 +42,7 @@ pub struct Studio(Arc<Mutex<Inner>>);
 
 struct Inner {
     microphones: Vec<(&'static str, u32)>,
+    channels: usize,
     device: Option<FakeDevice>,
     air: Arc<Mutex<VecDeque<f32>>>,
     deliveries: VecDeque<Delivers>,
@@ -52,11 +53,17 @@ impl Studio {
     pub fn new(microphones: &[(&'static str, u32)]) -> Self {
         Self(Arc::new(Mutex::new(Inner {
             microphones: microphones.to_vec(),
+            channels: 1,
             device: None,
             air: Arc::default(),
             deliveries: VecDeque::new(),
             opened: Vec::new(),
         })))
+    }
+
+    pub fn with_channels(self, channels: usize) -> Self {
+        self.0.lock().unwrap().channels = channels;
+        self
     }
 
     /// What the next starts deliver. Later ones deliver the room.
@@ -120,7 +127,7 @@ impl Microphones for Studio {
         )));
         Ok(Format {
             sample_rate: rate,
-            channels: 1,
+            channels: inner.channels,
         })
     }
 
@@ -158,9 +165,10 @@ pub const LINE: [Step; 3] = [ENTER, READ, ENTER];
 /// Everything up to the first line: the microphone, the sound check, a quiet room.
 pub const BEGIN: [Step; 5] = [ENTER, ENTER, READ, ENTER, ENTER];
 
-/// A stage at 16 kHz that gives the next of its texts whatever it hears, and notes the audio.
+/// A stage that gives the next of its texts whatever it hears, and notes the audio.
 pub struct FakeStt {
     texts: Mutex<VecDeque<Result<String, Error>>>,
+    rates: Vec<u32>,
     pub got: Mutex<Vec<(u32, usize)>>,
 }
 
@@ -168,8 +176,15 @@ impl FakeStt {
     pub fn new(texts: impl IntoIterator<Item = Result<String, Error>>) -> Self {
         Self {
             texts: Mutex::new(texts.into_iter().collect()),
+            rates: vec![16_000],
             got: Mutex::default(),
         }
+    }
+
+    /// Accepts these rates in place of 16 kHz.
+    pub fn with_rates(mut self, rates: &[u32]) -> Self {
+        self.rates = rates.to_vec();
+        self
     }
 
     /// Hears every line right for `rounds` rounds.
@@ -183,7 +198,7 @@ impl Stt for FakeStt {
         Capabilities::default()
             .takes_audio(true)
             .emits_text(true)
-            .sample_rates(vec![16_000])
+            .sample_rates(self.rates.clone())
     }
 
     fn run(&self, audio: BoxStream<'static, AudioFrame>, _: CancelToken) -> EventStream<SttEvent> {

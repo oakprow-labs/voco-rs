@@ -75,9 +75,11 @@ fn speech_that_runs_into_an_end_of_the_recording_is_reported() {
     let from = |seconds: f32| (RATE as f32 * seconds) as usize;
     assert_eq!(problems(&samples[from(0.5)..]), [StartCut]);
     assert_eq!(problems(&samples[..from(1.5)]), [EndCut]);
-    // A short click at an end is not speech.
+    // A pause that is just long enough is no problem, and neither is the click of a key.
     assert_eq!(problems(&samples[from(0.44)..]), []);
     assert_eq!(problems(&samples[..from(1.56)]), []);
+    let click = tone(RATE, 0.05, 0.2);
+    assert_eq!(problems(&[&click, &samples[..], &click].concat()), []);
 }
 
 /// In loud noise the check cannot tell speech from background, so it does not guess.
