@@ -3027,7 +3027,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25332be49bbb515c77ceedc1958c921aae733b2d4a4a8893c6387cf68518fe61"
 dependencies = [
  "byteorder",
- "cc",
  "half",
  "libm",
  "memmap2",
