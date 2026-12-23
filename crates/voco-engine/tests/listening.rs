@@ -567,15 +567,17 @@ async fn talk_during_a_slow_transcript_is_ignored() {
 
 #[tokio::test(start_paused = true)]
 async fn talk_not_yet_read_when_the_transcript_comes_is_ignored() {
-    let out = Setup {
-        stt: stt(|_, audio| timed(drained(audio), vec![(45, Ok(heard("hi")))])),
-        speech: vec![(1000, 2000), (2640, 3140)],
-        burst: Some((2645, 500)),
-        ..Setup::default()
+    for result in [Ok(heard("hi")), Err(backend("x"))] {
+        let out = Setup {
+            stt: stt(move |_, audio| timed(drained(audio), vec![(45, result.clone())])),
+            speech: vec![(1000, 2000), (2650, 3150)],
+            burst: Some((2645, 500)),
+            ..Setup::default()
+        }
+        .run(6000)
+        .await;
+        assert_eq!(out.starts(), [1100]);
     }
-    .run(6000)
-    .await;
-    assert_eq!(out.starts(), [1100]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -646,6 +648,21 @@ async fn a_microphone_that_stops_ends_the_turn_at_the_limit() {
     assert_eq!(out.outcomes(), [timed_out(EngineStage::Capture, 700)]);
     let at = out.turns()[0].0;
     assert!((2190..=2210).contains(&at), "{at}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_after_the_microphone_comes_back_is_a_new_turn() {
+    let out = Setup {
+        device_dies: 1500,
+        device_returns: 3000,
+        speech: vec![(1000, 2000)],
+        ..twice()
+    }
+    .run(6000)
+    .await;
+    assert_eq!(out.starts(), [1100, 3100]);
+    let outcomes = [timed_out(EngineStage::Capture, 700), TurnOutcome::Completed];
+    assert_eq!(out.outcomes(), outcomes);
 }
 
 /// The queue between the device and the engine holds 2000 ms.

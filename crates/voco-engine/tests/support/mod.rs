@@ -204,6 +204,8 @@ pub struct Setup {
     pub device_rate: u32,
     /// The device stops calling back after this many milliseconds.
     pub device_dies: u64,
+    /// The time from which it calls back again.
+    pub device_returns: u64,
     /// The microphone runs for this long before the engine does.
     pub captured_before: u64,
     /// From this time on, the device delivers this many milliseconds of audio at once.
@@ -219,6 +221,7 @@ impl Default for Setup {
             speech: vec![(1000, 2000)],
             device_rate: RATE,
             device_dies: u64::MAX,
+            device_returns: u64::MAX,
             captured_before: 0,
             burst: None,
             input: None,
@@ -276,14 +279,14 @@ impl Setup {
         let events = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&events);
         let stop = CancelToken::new();
-        let dies = self.device_dies;
+        let silent = self.device_dies..self.device_returns;
         let mut burst = self.burst;
         let world = async {
             sleep(ms(5)).await;
             device.advance(Duration::ZERO);
             loop {
                 sleep(ms(10)).await;
-                if now() < dies {
+                if !silent.contains(&now()) {
                     let due = burst.take_if(|(at, _)| now() >= *at);
                     device.advance(ms(due.map_or(10, |(_, length)| length)));
                 }
