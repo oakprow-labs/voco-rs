@@ -242,6 +242,24 @@ it needs the owner's decision; clean the audio before the model.
 
 **Source.** The WeNet speech-to-text pull requests.
 
+### WeNet: an invented word at the end
+
+**Limit.** The model sometimes makes up a short word, such as "but" or "again",
+in the silence after the speech. `voco-stt-wenet` adds 320 ms of silence at the
+end, because without it the last word is often lost. In 400 runs over 50
+LibriSpeech clips, each cut at the end of its speech, 13 ended in an invented
+word and none lost a word for want of silence. With only as much silence as
+fills the last chunk, 4 ended in an invented word and 41 missed the last word;
+9 still miss it with 320 ms, as they do with 480 ms.
+
+**When it matters.** When the last word decides something, as in a command.
+
+**Options.** Keep 320 ms (recommended: a lost word is worse, and there are fewer
+errors in all); 200 ms, with 8 invented words but 11 missed ones; drop a last
+word that the model is unsure of, which needs a measured limit.
+
+**Source.** The WeNet speech-to-text pull requests.
+
 ### WeNet: partials come every 640 ms
 
 **Limit.** The run sends text after each chunk of 640 ms, so a word can show

@@ -32,8 +32,8 @@
 //! ```
 //!
 //! End the audio stream when the speech ends, as a voice activity detector reports it: that is
-//! what brings the final transcript. Start the stream a little before the speech, so that its
-//! first sound is not cut.
+//! what brings the final transcript. No silence is needed after the last word. Start the stream a
+//! little before the speech, so that its first sound is not cut.
 //!
 //! Build with optimisation. A debug build of the model is many times slower than speech.
 //!

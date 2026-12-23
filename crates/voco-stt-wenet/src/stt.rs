@@ -10,9 +10,10 @@ use crate::{Fbank, WenetOptions, run};
 
 /// A streaming English speech-to-text stage. Its runs share one loaded model.
 ///
-/// A run transcribes one utterance: the audio stream has to end where the speech does. Until then
-/// the run sends a [`SttEvent::Partial`] after each 640 ms of audio that adds text, with all of
-/// the text so far; then it sends exactly one [`SttEvent::Final`], with empty text if it heard no
+/// A run transcribes one utterance: the audio stream has to end where the speech does. No silence
+/// is needed after the last word, because the run adds its own. Until the end it sends a
+/// [`SttEvent::Partial`] after each 640 ms of audio that adds text, with all of the text so far;
+/// then it sends exactly one [`SttEvent::Final`], with empty text if it heard no
 /// words, and ends. The text is in lower case and without punctuation, and it only ever grows, so
 /// there is no [`SttEvent::Revision`]. The stage does not judge when speech starts, stops or ends
 /// a turn. The events carry [`TurnId(0)`](voco_core::TurnId), since a run is not told its turn.

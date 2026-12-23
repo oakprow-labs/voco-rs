@@ -39,8 +39,10 @@ let stt = WenetStt::load("wenet", WenetOptions::default())?;
 `WenetStt` is a `voco_core::Stt`:
 
 - One run is one utterance. End the audio stream when the speech ends, as a
-  voice activity detector reports it: that is what brings the `Final`. Start
-  the stream a little before the speech, so that its first sound is not cut.
+  voice activity detector reports it: that is what brings the `Final`. No
+  silence is needed after the last word, because the run adds 320 ms of its own.
+  Start the stream a little before the speech, so that its first sound is not
+  cut.
 - A `Partial` with all of the text so far follows each 640 ms of audio that
   adds text. The text only ever grows, so there is no `Revision`.
   `stable_prefix_len` covers the words that are complete.
@@ -55,7 +57,8 @@ let stt = WenetStt::load("wenet", WenetOptions::default())?;
 Load the stage once: its runs share the model. `WenetOptions::threads` (default
 1) sets how many threads all runs together compute on.
 
-Build with optimisation. A debug build is many times slower than speech.
+Build with optimisation. A debug build is many times slower than speech. `rten`
+0.28.0 needs Rust 1.94 or newer.
 
 ## Accuracy and speed
 
@@ -67,13 +70,21 @@ times as rough:
 
 | Weights | Words wrong | Final after the end of the audio, median / worst |
 |---|---|---|
-| `Fp32` | 11 of 291 (3.8%) | 19 / 20 ms |
-| `Int8` | 12 of 291 (4.1%) | 16 / 17 ms |
+| `Fp32` | 11 of 291 (3.8%) | 34 / 34 ms |
+| `Int8` | 12 of 291 (4.1%) | 33 / 39 ms |
 | `Fp32`, 310 s in one run | 38 of 873 (4.4%) | not measured |
+
+After the end of the audio one or two chunks are left to compute, at about 17 ms
+each here.
 
 The 310 s took 9 s to transcribe. Ten clips are few: an earlier trial with 50
 clips of the same corpus had 4.9% of the words wrong with `Fp32` and 4.7% with
 `Int8`, and a final after about 40 to 55 ms on a busier machine.
+
+**Audio that ends with the speech.** Measured with `Fp32` on those 50 clips, each
+cut after its last sound and started at eight places: of 400 runs, none lost a
+spoken word that more silence would have brought. In 13 of them the text ends in
+a word that nobody said, such as "but" or "again".
 
 **Noise is the weak point.** In that trial, with white noise mixed in, 9.9% of
 the words were wrong at 15 dB and 58% at 5 dB. The model knows only English read
