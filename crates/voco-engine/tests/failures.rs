@@ -155,6 +155,46 @@ async fn audio_still_queued_when_a_reply_fails_is_not_played() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_was_heard_is_counted_from_the_start_of_each_reply() {
+    // The first reply plays for 2 s; the second fails 200 ms into its first second.
+    let setup = Setup {
+        tts: tts(|n, input| {
+            let speech = voice(input, 80, 16_000, RATE);
+            if n == 0 {
+                return speech;
+            }
+            let broken = futures::stream::once(async {
+                tokio::time::sleep(ms(200)).await;
+                Err(backend("x"))
+            });
+            speech.take(1).chain(broken).boxed()
+        }),
+        ..twice()
+    };
+    let out = setup.run(17_000).await;
+    let outcomes = [TurnOutcome::Completed, failed(EngineStage::Tts, "x")];
+    assert_eq!(out.outcomes(), outcomes);
+    let heard = [("hi", false), ("Hello there. Bye.", false), ("hi", false)];
+    assert_eq!(out.history(), heard);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_does_not_time_out_while_the_middle_is_slow() {
+    // The first text is spoken by 3330 ms at the latest and the next one comes at 4550 ms.
+    let items = vec![
+        (100, Ok(delta("Hello there."))),
+        (1800, Ok(delta("Bye."))),
+        (0, Ok(done())),
+    ];
+    let setup = Setup {
+        options: twice().options.with_tts_limit(ms(1000)),
+        ..mid_first(items, false)
+    };
+    let out = setup.run(9000).await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn audio_for_text_that_was_never_sent_fails_the_turn() {
     let setup = tts_first(|events| {
         events
