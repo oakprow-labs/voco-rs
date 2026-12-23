@@ -414,7 +414,9 @@ the benefit of the breakpoint is not measured.
 
 **When it matters.** When `Conversation` drives a Mid across several turns:
 the caller must rebuild the Mid (cheap, but it drops the HTTP client) with the
-latest history, or the prompt misses the turns since.
+latest history, or the prompt misses the turns since. `HalfDuplexEngine` holds
+one Mid for all its turns, so there the Mid itself has to keep them, for example
+by wrapping a client it rebuilds for each run.
 
 **Options.** A `MidInput` variant that sets the history and tools for the
 turn, written by `Conversation` from its `History` (recommended; a core
@@ -864,6 +866,57 @@ again is lost.
 (recommended; one new method in `voco-vad`); lengthen the hold.
 
 **Source.** The engine's listening-half pull request.
+
+### A reply counts as spoken when the voice says it is done
+
+**Limit.** `HalfDuplexEngine` fails a voice that is done without any audio, but
+not one that leaves out some of the text. The turn is then `Completed` and the
+history has the whole reply.
+
+**When it matters.** With a voice that skips what it cannot say, such as an
+emoji, or that drops a phrase on an error of its own. If it skips all of a reply,
+such as "...", the turn fails with "it was done without any audio". Also with a
+voice that breaks the rule for `Done` and sends it after every phrase: once the
+engine has sent its `Flush`, it takes the next `Done` as the answer, and later
+audio is not played.
+
+**Options.** Compare the last `covers_text_range` with the text that was sent and
+report the difference (recommended; it needs voices that report real ranges);
+trust the voice, as now.
+
+**Source.** The engine's reply-half pull request.
+
+### A stop can miss the last buffer the device took
+
+**Limit.** The device's callback takes samples from the playback queue first and
+adds them to the played count afterwards. If a stop or a failure reads the count
+between the two, that buffer is not counted as heard.
+
+**When it matters.** Only when a phrase ended in that very buffer: the history
+then leaves the phrase out. The gap is a few instructions wide. A reply that plays
+to its end is not affected, because the engine waits for the count.
+
+**Options.** Accept it (recommended); let `PlaybackBuffer::flush` return a count
+that includes a render still in progress, which makes the two sides wait for each
+other or adds a generation counter.
+
+**Source.** The engine's reply-half pull request; read from the code of
+`crates/voco-audio/src/playback.rs`, not reproduced.
+
+### The engine always sends whole phrases to the voice
+
+**Limit.** `HalfDuplexEngine` runs every reply through the `TextChunker`, while
+spec 6.5 gives a voice that takes text incrementally the raw deltas.
+`Capabilities` has no flag that tells the two kinds apart.
+
+**When it matters.** With Kyutai TTS or another streaming voice: its first audio
+waits for the first phrase.
+
+**Options.** A flag in `Capabilities` that skips the chunker (recommended, with
+the first such backend); small `ChunkerConfig` lengths, which still wait for a
+word or a clause.
+
+**Source.** The engine's reply-half pull request.
 
 ## CI
 

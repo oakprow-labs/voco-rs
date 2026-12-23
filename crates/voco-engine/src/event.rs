@@ -22,6 +22,13 @@ pub enum EngineEvent {
         /// The whole transcript, replacing earlier ones of the turn.
         text: String,
     },
+    /// A phrase of the reply was sent to the text-to-speech stage.
+    AgentText {
+        /// The turn being answered.
+        turn_id: TurnId,
+        /// The phrase, to be appended to the turn's earlier ones.
+        text: String,
+    },
     /// The turn is over and the engine is listening again, or has stopped. If it failed while the user was speaking, the rest of what they say is ignored until they pause. If the microphone timed out instead, what it delivers when it comes back can start a new turn.
     TurnEnded {
         /// The turn that ended.
@@ -47,7 +54,7 @@ pub enum EngineEvent {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum TurnOutcome {
-    /// The user's turn was transcribed.
+    /// The whole reply was played.
     Completed,
     /// The transcript had no words, so there was nothing to answer.
     NoSpeech,
@@ -60,9 +67,9 @@ pub enum TurnOutcome {
         /// Its error.
         error: Error,
     },
-    /// A stage kept the engine waiting for as long as its limit allows.
+    /// A stage kept the engine waiting for as long as its limit allows, or the reply was cut off at its longest.
     TimedOut {
-        /// The stage that was waited for.
+        /// The stage that was waited for. For a reply that was too long, the first stage that was not done.
         stage: EngineStage,
         /// The limit that passed.
         limit: Duration,
@@ -79,4 +86,10 @@ pub enum EngineStage {
     Vad,
     /// Speech to text.
     Stt,
+    /// The middle, which decides what the agent says.
+    Mid,
+    /// Text to speech.
+    Tts,
+    /// The speaker.
+    Playback,
 }

@@ -632,11 +632,8 @@ async fn talk_not_yet_read_when_the_transcript_comes_is_ignored() {
 #[tokio::test(start_paused = true)]
 async fn speech_past_the_longest_utterance_goes_on_in_new_turns() {
     let early = Arc::new(ScriptedStt::new(T0, vec![heard("hello")]));
-    let stages: [(Arc<dyn voco_core::Stt>, _); 2] = [
-        (answering_stt("hi"), [1100, 3150, 5200, 7250]),
-        (early, [1100, 3100, 5100, 7100]),
-    ];
-    for (stt, starts) in stages {
+    let stages: [(Arc<dyn voco_core::Stt>, _); 2] = [(answering_stt("hi"), 3050), (early, 3000)];
+    for (stt, transcribed) in stages {
         let out = Setup {
             stt,
             options: options().with_max_utterance(ms(2000)),
@@ -645,8 +642,12 @@ async fn speech_past_the_longest_utterance_goes_on_in_new_turns() {
         }
         .run(11_000)
         .await;
-        assert_eq!(out.starts(), starts);
         assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 4]);
+        assert_eq!(out.transcripts(0).last().unwrap().0, transcribed);
+        // Each turn begins with the speech after the one before, which takes 100 ms to confirm.
+        let ends = out.turns().into_iter().map(|turn| turn.0 + 100);
+        let expected: Vec<_> = std::iter::once(1100).chain(ends).take(4).collect();
+        assert_eq!(out.starts(), expected);
     }
 }
 
@@ -802,18 +803,18 @@ async fn the_rest_of_an_utterance_is_ignored_after_lost_audio() {
 
 #[tokio::test(start_paused = true)]
 async fn speech_past_the_longest_utterance_goes_on_after_lost_audio() {
-    // The first turn ends at 3042 ms and the audio is lost before the engine looks again.
+    // The first turn ends at 3050 ms and the audio is lost before the engine looks again.
     let out = Setup {
         stt: stt(|_, audio| timed(drained(audio), vec![(42, Ok(heard("hi")))])),
         options: options().with_max_utterance(ms(2000)),
         speech: vec![(1000, 6000)],
-        burst: Some((3045, TOO_MUCH)),
+        burst: Some((3055, TOO_MUCH)),
         ..Setup::default()
     }
     .run(6000)
     .await;
     assert_eq!(capture_lost(&out).len(), 1);
-    assert_eq!(out.starts(), [1100, 3150]);
+    assert_eq!(out.starts(), [1100, 3160]);
 }
 
 #[tokio::test(start_paused = true)]

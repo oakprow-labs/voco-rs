@@ -1,8 +1,8 @@
-//! Runs a half-duplex spoken conversation. This is its listening half: speech in, transcripts
-//! out. The replies come next.
+//! Runs a half-duplex spoken conversation over any `Stt`, `Mid` and `Tts`.
 //!
 //! [`HalfDuplexEngine`] listens on an [`AudioEngine`](voco_audio::AudioEngine), cuts the
-//! user's speech into utterances and has each one transcribed.
+//! user's speech into utterances, and speaks the reply to each one before it listens again.
+//! It is the only place where the stages of the pipeline run together.
 //!
 //! # What a backend must do
 //!
@@ -20,19 +20,24 @@
 //!   other one only announces that the next `Partial` or `Final` replaces the last `Partial`.
 //! - **Read the audio as it comes.** The turn fails once more than 5 s of audio waits unread,
 //!   also when the backend is slow to start reading.
-//! - **Keep the model loaded.** Every turn starts a new run, so a backend loads
+//! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
+//!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
+//!   last audio. Either is an error if its stream ends first. A reply is cut off at
+//!   [`EngineOptions::max_reply`].
+//! - **Keep the model loaded.** Every turn starts a new run of each stage, so a backend loads
 //!   its model once and shares it between runs.
 //! - **Watch the cancel token.** The engine lets go of a run without waiting for it. A thread
 //!   that goes on computing holds the shared model, and the next turn waits for it. That wait
 //!   counts towards the 5 s of unread audio and the time limits.
-//! - **Never block in a poll.** The stage is polled from the task that runs the audio. A backend
-//!   that computes does so on a thread of its own, or it holds up the audio, the time limits and
-//!   a stop.
+//! - **Never block in a poll.** All stages are polled from the task that runs the audio. A
+//!   backend that computes does so on a thread of its own, or it holds up the audio, the time
+//!   limits and a stop.
 
 mod engine;
 mod event;
 mod hearing;
 mod options;
+mod reply;
 mod session;
 
 pub use engine::HalfDuplexEngine;

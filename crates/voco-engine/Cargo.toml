@@ -6,7 +6,7 @@ license-file.workspace = true
 publish.workspace = true
 readme.workspace = true
 repository.workspace = true
-description = "Runs a half-duplex spoken conversation over the backends of the voco-rs voice pipeline"
+description = "Runs a half-duplex spoken conversation over any speech-to-text, middle and text-to-speech backend of the voco-rs voice pipeline"
 keywords = ["voice", "audio", "ai", "agents", "streaming"]
 categories = ["multimedia::audio"]
 
