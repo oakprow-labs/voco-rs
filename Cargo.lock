@@ -2748,6 +2748,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-mic-test"
+version = "0.2.0"
+dependencies = [
+ "futures",
+ "voco-audio",
+ "voco-core",
+]
+
+[[package]]
 name = "voco-mid-anthropic"
 version = "0.2.0"
 dependencies = [
