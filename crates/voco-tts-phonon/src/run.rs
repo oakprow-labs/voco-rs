@@ -12,6 +12,7 @@ use voco_core::{CancelToken, Error, Event, TextRange, TtsInput, TtsOutput, TurnI
 
 use crate::engine::Engine;
 use crate::phrase::Phrase;
+use crate::speeches::Speeches;
 
 #[cfg(test)]
 mod tests;
@@ -21,12 +22,12 @@ const OUTPUTS_AHEAD: usize = 4;
 /// Reading of the input stops once this much text waits to be spoken, in bytes.
 const TEXT_AHEAD: usize = 64 * 1024;
 /// How often a waiting thread looks at the cancel token, which cannot wake it.
-const TOKEN_CHECK: Duration = Duration::from_millis(5);
+pub(crate) const TOKEN_CHECK: Duration = Duration::from_millis(5);
 
 type Output = Result<Event<TtsOutput>, Error>;
 
 /// What the caller's stream and the run's speech thread share.
-struct Shared {
+pub(crate) struct Shared {
     token: CancelToken,
     stopped: AtomicBool,
     state: Mutex<State>,
@@ -71,7 +72,7 @@ impl Shared {
     }
 
     /// Whether nobody wants the rest of the run any more.
-    fn is_over(&self) -> bool {
+    pub(crate) fn is_over(&self) -> bool {
         self.stopped.load(Ordering::Acquire) || self.token.is_cancelled()
     }
 
@@ -168,6 +169,7 @@ pub(crate) struct Run {
 impl Run {
     pub(crate) fn new(
         engine: Arc<dyn Engine>,
+        speeches: Arc<Speeches>,
         input: BoxStream<'static, Event<TtsInput>>,
         token: CancelToken,
     ) -> Self {
@@ -175,6 +177,7 @@ impl Run {
         Self {
             speaker: Some(Speaker {
                 engine,
+                speeches,
                 shared: Arc::clone(&shared),
             }),
             shared,
@@ -250,6 +253,7 @@ impl Drop for Run {
 /// and the next run go on.
 struct Speaker {
     engine: Arc<dyn Engine>,
+    speeches: Arc<Speeches>,
     shared: Arc<Shared>,
 }
 
@@ -310,6 +314,7 @@ impl Speaker {
         if !text.chars().any(char::is_alphanumeric) {
             return Ok(());
         }
+        let _computing = self.speeches.admit(&self.shared)?;
         for chunk in self.engine.speak(text)? {
             for output in phrase.push(&chunk?) {
                 self.shared.send(turn.event(output))?;

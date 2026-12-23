@@ -14,6 +14,7 @@ mod files;
 mod options;
 mod phrase;
 mod run;
+mod speeches;
 mod tts;
 
 pub use options::PhononOptions;

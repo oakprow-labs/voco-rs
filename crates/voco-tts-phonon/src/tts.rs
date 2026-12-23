@@ -6,6 +6,7 @@ use voco_core::{CancelToken, Capabilities, Event, EventStream, Tts, TtsInput, Tt
 
 use crate::engine::{Engine, SAMPLE_RATE};
 use crate::run::Run;
+use crate::speeches::Speeches;
 
 /// An English text-to-speech stage.
 ///
@@ -16,10 +17,11 @@ use crate::run::Run;
 ///
 /// A run computes on a thread of its own and at most a few frames ahead of its caller. The
 /// cancel token, a [`TtsInput::Cancel`] for any turn and dropping the stream all end the run at
-/// once. The model itself stops a little later, on the run's thread, and a new run does not
-/// wait for it.
+/// once. The model itself stops a little later, on the run's thread; a new run does not wait
+/// for it unless three cancelled ones are still stopping.
 pub struct PhononTts {
     engine: Arc<dyn Engine>,
+    speeches: Arc<Speeches>,
 }
 
 impl PhononTts {
@@ -30,6 +32,7 @@ impl PhononTts {
     pub(crate) fn with_engine(engine: impl Engine + 'static) -> Self {
         Self {
             engine: Arc::new(engine),
+            speeches: Arc::default(),
         }
     }
 }
@@ -47,6 +50,7 @@ impl Tts for PhononTts {
         input: BoxStream<'static, Event<TtsInput>>,
         cancel: CancelToken,
     ) -> EventStream<TtsOutput> {
-        Run::new(Arc::clone(&self.engine), input, cancel).boxed()
+        let (engine, speeches) = (Arc::clone(&self.engine), Arc::clone(&self.speeches));
+        Run::new(engine, speeches, input, cancel).boxed()
     }
 }
