@@ -325,7 +325,7 @@ Chunking fallback **[ours]**: for batch engines the chunker flushes on sentence 
 4. Attribution (CC-BY-4.0): Kyutai STT/TTS/Moshi weights, NVIDIA Parakeet and Canary. Needs a NOTICE file and a runtime-visible credits listing.
 5. Pre-release or young: `ort` 2.0.0-rc.15, whisper-rs (archived mirror), sonora-aec3 and the Rust TTS crates.
 6. Per-voice Piper licences and per-LLM weight licences were not checked.
-7. voco-rs itself has no licence (open question 1).
+7. voco-rs itself is under the PolyForm Shield License 1.0.0 (open question 1, answered).
 8. **NemotronLabs VoiceChat** (speech-to-speech): licence disputed between sources (OpenMDW 1.1 per NVIDIA's catalogue, research-only per the model card, NVIDIA Open Model License per one tracker, separate evaluation licence for the container). **Not recommended** until the repository licence file is read. May be named only as an example plug-in whose user must check terms.
 9. **VAP-Realtime** weights: academic use only. **Not usable.** VAP code (MIT) has no stated weights licence.
 10. **VibeVoice-Realtime-0.5B**: MIT code but a research-use note; primary page unread. **Not recommended, unverified.**
@@ -414,7 +414,7 @@ Each is small and has an acceptance check.
 
 Deduplicated from the researcher's ten. Public names, licences and model choices are the owner's call.
 
-1. Licence for voco-rs itself (MIT OR Apache-2.0 dual?). The repo has none.
+1. Licence for voco-rs itself: answered. The PolyForm Shield License 1.0.0, source available ([decisions/PR-127.md](decisions/PR-127.md)).
 2. Is a GPU assumed? Kyutai models want about 2.5 GB (STT) and 5.3 GB (TTS) VRAM; the CPU-only path (Kokoro, sherpa-onnx, whisper.cpp) is lower quality or higher latency.
 3. Are hosted STT/TTS allowed as optional backends behind traits? Any paid API needs approval before the spec names one.
 4. Is CC-BY-4.0 attribution acceptable (Kyutai, NVIDIA models)?
