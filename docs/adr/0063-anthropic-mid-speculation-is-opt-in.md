@@ -12,7 +12,7 @@ Revisit: if the owner prefers speculation always on, change the default in `Anth
 
 Sources:
 - [spec.md](../spec.md) section 3.4 item 6 (`can_speculate`, line 134) and section 3.7 (`Capabilities`, line 196); row M8b in section 8
-- [PR-40.md](PR-40.md) (the OpenAI-compatible switch, and its Edit of 2026-12-15 on buffered output)
+- [PR-40.md](0040-openai-mid-speculation-is-opt-in.md) (the OpenAI-compatible switch, and its Edit of 2026-12-15 on buffered output)
 - [api-m8b.md](../api-m8b.md), "Mid crates" and "Not in M8b"; [api-m5.md](../api-m5.md), "Types", "Config", "Request", "Cancel"
 - `crates/voco-mid-anthropic/src/run.rs:122` and `:143` (the check before each buffered emit), `:297` (the speculative `Partial` path); `crates/voco-mid-anthropic/src/lib.rs:26`, `:62`, `:89` (field, setter, capability)
 - `crates/voco-mid-openai-compat/src/run.rs:122`, `:143`, `:297` (the PR #40 counterpart)
