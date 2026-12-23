@@ -193,6 +193,9 @@ impl<S: DrainStream> AsyncRead for MessageReader<S> {
                 this.at += take;
                 return Poll::Ready(Ok(()));
             }
+            if this.closed {
+                return Poll::Ready(Ok(()));
+            }
             let Some(stream) = this.stream.as_mut() else {
                 return Poll::Ready(Ok(()));
             };
