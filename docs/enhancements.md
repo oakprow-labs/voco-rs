@@ -757,6 +757,8 @@ transport in `McpServer::serve`, sharing the output stream with the library
 
 **Source.** [PR #113](https://github.com/oakprow-labs/voco-rs/pull/113); the MCP and JSON-RPC 2.0 public specifications.
 
+## Text chunking
+
 ### Text chunker: splits are rules over characters, abbreviations are English
 
 **Limit.** `TextChunker` knows a short English abbreviation list, so "Sra.
