@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use voco_audio::{AudioDevice, AudioError, CpalDevice};
+use voco_audio::{AudioDevice, AudioError, CpalDevice, CpalInput};
 
 fn open() -> Result<Option<CpalDevice>, AudioError> {
     match CpalDevice::new() {
@@ -73,5 +73,55 @@ fn a_second_start_is_a_device_error() {
         return;
     }
     let second = device.start(Box::new(|out| out.fill(0.0)), Box::new(|_| {}));
+    assert!(matches!(second, Err(AudioError::Device(_))));
+}
+
+fn microphones() -> Vec<String> {
+    CpalInput::names().unwrap_or_else(|reason| {
+        println!("skipping: no list of microphones ({reason:?})");
+        Vec::new()
+    })
+}
+
+#[test]
+fn each_microphone_is_listed_once() {
+    let mut names = microphones();
+    let count = names.len();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), count);
+}
+
+#[test]
+fn an_unknown_microphone_is_a_device_error_that_names_it() {
+    match CpalInput::open("no such microphone") {
+        Err(AudioError::Device(reason)) => assert!(reason.contains("no such microphone")),
+        Err(other) => panic!("expected a device error, got {other:?}"),
+        Ok(_) => panic!("opened a microphone that does not exist"),
+    }
+}
+
+#[test]
+fn a_microphone_delivers_sound_at_its_own_rate_and_starts_only_once() {
+    let Some(name) = microphones().into_iter().next() else {
+        println!("skipping: no microphone");
+        return;
+    };
+    let mut microphone = CpalInput::open(&name).expect("opening a listed microphone");
+    assert!(microphone.sample_rate() > 0);
+    assert!(microphone.channels() > 0);
+    let captured = Arc::new(AtomicU64::new(0));
+    let c = Arc::clone(&captured);
+    let started = microphone.start(Box::new(move |input| {
+        c.fetch_add(input.len() as u64, Ordering::Relaxed);
+    }));
+    if let Err(AudioError::Device(reason)) = started {
+        println!("skipping: the microphone would not start ({reason})");
+        return;
+    }
+    started.unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(captured.load(Ordering::Relaxed) > 0);
+    let second = microphone.start(Box::new(|_| {}));
     assert!(matches!(second, Err(AudioError::Device(_))));
 }
