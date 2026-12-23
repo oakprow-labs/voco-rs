@@ -35,7 +35,7 @@ pub struct EngineOptions {
     pub mid_limit: Duration,
     /// Longest wait for the next audio once the whole reply has been sent, or while the stage takes no more text. Default 10 s.
     pub tts_limit: Duration,
-    /// Longest wait for the speaker to take queued audio. Default 2 s.
+    /// Longest wait for the speaker to take queued audio. Default 2 s. A reply whose audio something else flushed ends at this limit too.
     pub playback_limit: Duration,
 }
 
