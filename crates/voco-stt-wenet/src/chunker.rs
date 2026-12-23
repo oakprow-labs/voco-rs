@@ -9,6 +9,9 @@ const STEP_FRAMES: usize = 64;
 pub(crate) const STEP_SAMPLES: usize = STEP_FRAMES * 160;
 /// Samples a chunk reads beyond its step.
 const LOOK_AHEAD: usize = (CHUNK_FRAMES - STEP_FRAMES - 1) * 160 + 400;
+/// Samples of silence the steps cover after the audio, 320 ms: the model gives a token up to that
+/// long after its sound.
+const SILENCE: usize = 5_120;
 
 pub(crate) type Chunk = [[f32; Fbank::BINS]];
 
@@ -36,14 +39,13 @@ impl Chunker {
         Ok(())
     }
 
-    /// Ends the utterance: adds silence until the steps of the chunks cover all of its audio.
-    ///
-    /// That takes one chunk, or two if the audio ends within the look-ahead of the last one.
+    /// Ends the utterance: adds silence until the steps of the chunks cover all of its audio and
+    /// 320 ms more, which takes one or two chunks.
     pub(crate) fn finish<E>(mut self, score: impl FnMut(&Chunk) -> Result<(), E>) -> Result<(), E> {
-        let steps = self.samples.div_ceil(STEP_SAMPLES);
-        if steps == 0 {
+        if self.samples == 0 {
             return Ok(());
         }
+        let steps = (self.samples + SILENCE).div_ceil(STEP_SAMPLES);
         let silence = steps * STEP_SAMPLES + LOOK_AHEAD - self.samples;
         self.push(&vec![0.0; silence], score)
     }
@@ -100,18 +102,19 @@ mod tests {
         assert!(chunks[1] == frames[64..131]);
     }
 
+    /// The steps have to reach 320 ms past the audio: up to 5,120 samples into a step leave room.
     #[test]
-    fn the_end_is_padded_until_the_steps_cover_the_audio() {
+    fn the_end_is_padded_until_the_steps_cover_the_audio_and_the_silence_after_it() {
         for (samples, live, all) in [
             (0, 0, 0),
             (1, 0, 1),
             (399, 0, 1),
-            (10_240, 0, 1),
-            (10_241, 0, 2),
+            (5_120, 0, 1),
+            (5_121, 0, 2),
             (10_959, 0, 2),
             (10_960, 1, 2),
-            (20_480, 1, 2),
-            (20_481, 1, 3),
+            (15_360, 1, 2),
+            (15_361, 1, 3),
             (21_199, 1, 3),
             (21_200, 2, 3),
         ] {
