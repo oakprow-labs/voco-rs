@@ -1,3 +1,5 @@
+use voco_core::Error;
+
 /// Settings of the Phonon backend.
 ///
 /// Build one from [`Default`] and the `with_*` setters.
@@ -20,5 +22,15 @@ impl PhononOptions {
     pub fn with_temperature(mut self, temperature: f32) -> Self {
         self.temperature = temperature;
         self
+    }
+
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        if self.temperature.is_finite() && self.temperature >= 0.0 {
+            return Ok(());
+        }
+        Err(Error::Unsupported(format!(
+            "a temperature of {}: it must be finite and 0.0 or more",
+            self.temperature
+        )))
     }
 }

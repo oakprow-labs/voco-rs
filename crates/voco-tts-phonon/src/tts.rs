@@ -1,10 +1,14 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use voco_core::{CancelToken, Capabilities, Event, EventStream, Tts, TtsInput, TtsOutput};
+use voco_core::{CancelToken, Capabilities, Error, Event, EventStream, Tts, TtsInput, TtsOutput};
 
+use crate::PhononOptions;
 use crate::engine::{Engine, SAMPLE_RATE};
+use crate::files::{self, MODEL_FILES};
+use crate::model::Model;
 use crate::run::Run;
 use crate::speeches::Speeches;
 
@@ -26,10 +30,24 @@ pub struct PhononTts {
 }
 
 impl PhononTts {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called once a model can be opened")
-    )]
+    /// Loads the model from `dir`, which must hold the four files of the pinned revision; the
+    /// [crate documentation](crate) says where to get them. Other files in it are ignored.
+    ///
+    /// This takes a while: it hashes about 65 MB, loads the model and speaks a word to nobody,
+    /// so that the first reply is as quick as the others.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] if an option is out of its range. [`Error::Backend`] if a file is
+    /// missing or is not the pinned one, which names each such file with its address and its
+    /// SHA-256, or if the model cannot be loaded.
+    pub fn open(dir: impl AsRef<Path>, options: PhononOptions) -> Result<Self, Error> {
+        options.check()?;
+        let dir = dir.as_ref();
+        files::check(dir, &MODEL_FILES)?;
+        Ok(Self::with_engine(Model::load(dir, &options)?))
+    }
+
     pub(crate) fn with_engine(engine: impl Engine + 'static) -> Self {
         Self {
             engine: Arc::new(engine),
