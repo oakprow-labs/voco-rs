@@ -1920,6 +1920,9 @@ dependencies = [
 [[package]]
 name = "voco-stt-wenet"
 version = "0.2.0"
+dependencies = [
+ "voco-core",
+]
 
 [[package]]
 name = "voco-test-sse"
