@@ -460,6 +460,92 @@ bound, which still lets an overcommitted allocation fail later on the zero-fill.
 **Source.** 0.1.0 freeze stress test (aec shard); `crates/voco-aec/src/reframe.rs`;
 [api-m7.md](api-m7.md), "Follow-up: reframing into the backend's fixed frames".
 
+## Text-to-speech
+
+### Phonon: a third quick interruption waits for the model
+
+**Limit.** The model stops only between two steps, so the speech of a
+cancelled run goes on computing for a while on its own thread. A new run starts
+beside at most two such speeches (`OLD_SPEECHES` in `speeches.rs`); with three
+of them left it waits until one has stopped. The count is per `PhononTts`, so
+conversations that share one also share the wait. Runs that nobody has cancelled
+are not limited: when many of them are cancelled together, all their speeches
+compute until they stop.
+
+**When it matters.** When someone interrupts several times within a second, or
+when many conversations share one `PhononTts`.
+
+**Options.** Keep it (recommended: without a bound, each interruption adds a
+speech that slows down all the others); count per conversation, once a server
+runs many of them on one model; ask the `ptts` authors for a way to stop within
+a step.
+
+**Source.** The Phonon run-loop pull request.
+
+### Phonon: a cancel token wakes a waiting caller only after the current step
+
+**Limit.** A `CancelToken` wakes nobody. A caller that polls again sees the
+cancel at once. One that is already waiting for audio is woken by the run's
+thread, which looks at the token every 5 ms while it waits but not while the
+model computes a chunk.
+
+**When it matters.** For a caller that cancels the token from one task, goes on
+waiting in another, and needs the stream to end within a few milliseconds.
+
+**Options.** Drop the stream or send `TtsInput::Cancel`, which both take effect
+at once (recommended, no change); give `CancelToken` a way to register a waker,
+which changes `voco-core` and would serve every backend.
+
+**Source.** The Phonon run-loop pull request.
+
+### Phonon: fast only when the program is built for AVX2
+
+**Limit.** The model's kernels are chosen when the program is compiled, and a
+library cannot set that flag for the program that uses it. A plain x86-64 build
+speaks, but starts several times later; [tts-phonon.md](tts-phonon.md) has
+measurements. `BUILT_WITHOUT_AVX2` lets a program warn about it.
+
+**When it matters.** For every x86-64 program that is built without
+`target-cpu=x86-64-v3`, above all on older or busy machines.
+
+**Options.** Document the flag and build our own command-line program with it
+(recommended); ask the authors of `xn`, the tensor crate under `ptts`, to
+choose the kernels at run time, which would remove the limit.
+
+**Source.** The Phonon model pull request; `src/quantized/k_quants.rs` in
+[xn 0.2.16](https://docs.rs/crate/xn/0.2.16/source/src/quantized/k_quants.rs).
+
+### Phonon: no times for words, so a phrase is heard as a whole
+
+**Limit.** `ptts` does not say which audio belongs to which word. A phrase's
+text counts as heard once its last sample has played, so a reply that is
+interrupted within a phrase leaves that phrase out of the history, even if most
+of it was heard.
+
+**When it matters.** With long sentences: the model then does not know that the
+user heard the start of one.
+
+**Options.** Send short phrases (recommended, no change here); estimate times
+from the length of the text, which would put text in the history that was
+perhaps not heard; use word times if `ptts` gives them one day.
+
+**Source.** The Phonon run-loop pull request; `phrase.rs`.
+
+### Phonon: one voice
+
+**Limit.** The backend speaks with the default voice of the model's repository
+only.
+
+**When it matters.** As soon as a product wants its own or a second voice.
+
+**Options.** Add the voices of
+[gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices) as an
+option (recommended, once their licence is clear: the repository is tagged
+Apache-2.0 but holds no licence file and does not say who recorded them); let
+the caller name a voice file of their own.
+
+**Source.** The Phonon model pull request.
+
 ## Speculative generation
 
 ### Speculative TTS is not routed by `Conversation`
@@ -493,7 +579,9 @@ the benefit of the breakpoint is not measured.
 
 **When it matters.** When `Conversation` drives a Mid across several turns:
 the caller must rebuild the Mid (cheap, but it drops the HTTP client) with the
-latest history, or the prompt misses the turns since.
+latest history, or the prompt misses the turns since. `HalfDuplexEngine` holds
+one Mid for all its turns, so there the Mid itself has to keep them, for example
+by wrapping a client it rebuilds for each run.
 
 **Options.** A `MidInput` variant that sets the history and tools for the
 turn, written by `Conversation` from its `History` (recommended; a core
@@ -835,3 +923,179 @@ transport in `McpServer::serve`, sharing the output stream with the library
 (the recommended default today).
 
 **Source.** [PR #113](https://github.com/oakprow-labs/voco-rs/pull/113); the MCP and JSON-RPC 2.0 public specifications.
+
+## Text chunking
+
+### Text chunker: splits are rules over characters, abbreviations are English
+
+**Limit.** `TextChunker` knows a short English abbreviation list, so "Sra.
+López" splits after "Sra.". A sentence ending in "plan B." or "5 p.m." is
+joined to the next. A number of up to three digits at the start of a line is
+taken for a list marker, so a reply "5. Then we go." stays one phrase. Sentence
+ends are known for the Latin, Chinese, Japanese, Arabic and Devanagari marks
+only, not for those of Armenian, Ethiopic, Burmese or Khmer, and the Arabic
+comma and semicolon do not end a clause. A hard cut at the maximum length, or
+an idle tick, can divide a grapheme or a word. The maximum counts characters,
+not the phonemes an engine limits.
+
+**When it matters.** With non-English replies, with text that has no spaces
+(Japanese or Chinese without punctuation), or if a TTS engine refuses a
+phrase as too long.
+
+**Options.** Set the abbreviation list per language with `with_abbreviations`
+and lower `with_max_chars` (recommended, no code change); add the marks of more
+scripts when one is needed; cut on Unicode UAX #29 boundaries (a dependency or
+a table of our own).
+
+**Source.** The text chunker pull request.
+
+## Engine
+
+### A stage that blocks its poll holds up the engine
+
+**Limit.** `HalfDuplexEngine` polls the audio, the stages, the limits and the
+stop token from one task. A backend that computes inside a poll stops all of
+them until it returns, so its limit cannot end it.
+
+**When it matters.** With a backend that runs a model on the calling thread, or an
+`on_event` that blocks. Past the 2 s that the capture queue holds, audio is lost;
+the engine reports that and fails an utterance it hits. What the user says next is
+ignored until they pause, even if the gap hid a pause.
+
+**Options.** Backends compute on a thread of their own (the documented rule,
+recommended); the engine gives each stage its own task, which needs a runtime
+with several threads and a way to end a task that never yields.
+
+**Source.** The engine's listening-half pull request.
+
+### The transcript waits for the end of the backend's stream
+
+**Limit.** The engine joins every `Final` until the speech-to-text stream ends,
+because no `SttEvent` says that a `Final` is the last one. The time between the
+last `Final` and the end is added to every turn, and `stt_limit` runs over both.
+Words that came before the limit are reported but not answered.
+
+**When it matters.** With a backend that ends its stream late. `AdapterStt` ends
+its stream only once the child process has exited, so a child that is slow to
+exit slows every turn.
+
+**Options.** Backends end their stream right after the last `Final` (the
+documented rule, recommended); an event in `voco-core` that marks the end of the
+transcript, which every backend and the wire format would have to learn.
+
+**Source.** The engine's listening-half pull request.
+
+### A `Final` cannot be revised
+
+**Limit.** `SttEvent::Revision` may point into any text the backend has reported.
+The engine fails a turn whose backend revises a `Final`, rather than answer the
+old and the new text joined. It also takes a `Partial` as the text since the last
+`Final`, while `voco-core` calls it the whole transcript so far. A backend that
+sends the whole text gets it doubled in the partial transcripts, but not in the
+final one.
+
+**When it matters.** With a backend that corrects its finals. None in this
+repository sends a `Revision` yet, but a child process behind `voco-adapter` can.
+
+**Options.** Such a backend sends its text as a `Partial` until it is sure (the
+documented rule, recommended); cut the transcript at `replaces_from`, which first
+needs `voco-core` to say how the offset counts the space between two finals.
+
+**Source.** The engine's listening-half pull request.
+
+### Words said after a backend ends its stream early are not heard
+
+**Limit.** A speech-to-text backend may end its stream while the user still
+speaks. The engine then answers what it got, and the rest of the utterance is in
+no transcript. Nothing reports it.
+
+**When it matters.** With a backend that has an end-of-speech detector of its own
+and ends its run on it, at a pause shorter than the engine's hold.
+
+**Options.** End the user's turn as soon as the stream ends (recommended, with
+the first such backend); start another run for the rest of the utterance and join
+the transcripts.
+
+**Source.** The engine's listening-half pull request.
+
+### New speech at the end of a pause can still end the turn
+
+**Limit.** Speech after a pause joins the utterance only once the `Endpointer`
+has confirmed it, 96 ms after it began by default. A user who goes on in the
+last 96 ms of the hold is cut off, and what they say until the engine listens
+again is lost.
+
+**When it matters.** For users who pause for about as long as the hold.
+
+**Options.** Let the `Endpointer` tell when a start is pending, and wait for it
+(recommended; one new method in `voco-vad`); lengthen the hold.
+
+**Source.** The engine's listening-half pull request.
+
+### A reply counts as spoken when the voice says it is done
+
+**Limit.** `HalfDuplexEngine` fails a voice that is done without any audio, but
+not one that leaves out some of the text. The turn is then `Completed` and the
+history has the whole reply.
+
+**When it matters.** With a voice that skips what it cannot say, such as an
+emoji, or that drops a phrase on an error of its own. If it skips all of a reply,
+such as "...", the turn fails with "it was done without any audio". Also with a
+voice that breaks the rule for `Done` and sends it after every phrase: once the
+engine has sent its `Flush`, it takes the next `Done` as the answer, and later
+audio is not played.
+
+**Options.** Compare the last `covers_text_range` with the text that was sent and
+report the difference (recommended; it needs voices that report real ranges);
+trust the voice, as now.
+
+**Source.** The engine's reply-half pull request.
+
+### A stop can miss the last buffer the device took
+
+**Limit.** The device's callback takes samples from the playback queue first and
+adds them to the played count afterwards. If a stop or a failure reads the count
+between the two, that buffer is not counted as heard.
+
+**When it matters.** Only when a phrase ended in that very buffer: the history
+then leaves the phrase out. The gap is a few instructions wide. A reply that plays
+to its end is not affected, because the engine waits for the count.
+
+**Options.** Accept it (recommended); let `PlaybackBuffer::flush` return a count
+that includes a render still in progress, which makes the two sides wait for each
+other or adds a generation counter.
+
+**Source.** The engine's reply-half pull request; read from the code of
+`crates/voco-audio/src/playback.rs`, not reproduced.
+
+### The engine always sends whole phrases to the voice
+
+**Limit.** `HalfDuplexEngine` runs every reply through the `TextChunker`, while
+spec 6.5 gives a voice that takes text incrementally the raw deltas.
+`Capabilities` has no flag that tells the two kinds apart.
+
+**When it matters.** With Kyutai TTS or another streaming voice: its first audio
+waits for the first phrase.
+
+**Options.** A flag in `Capabilities` that skips the chunker (recommended, with
+the first such backend); small `ChunkerConfig` lengths, which still wait for a
+word or a clause.
+
+**Source.** The engine's reply-half pull request.
+
+## CI
+
+### macOS breaks show only at the release
+
+**Limit.** The macOS jobs (`cpal-macos`, `c-abi-macos`) run only for changes
+going into `main`, so a change that breaks the macOS build or tests can merge
+into `gpullela/dev` unnoticed.
+
+**When it matters.** At a release: the fix is a new commit on `gpullela/dev`,
+which needs its own `nightly-good-*` tag before `main gate` passes.
+
+**Options.** Run the two jobs on a PR into `gpullela/dev` only when it touches
+platform code such as `voco-audio` or `voco-capi` (recommended if breaks turn
+up); or run them on every PR again.
+
+**Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.

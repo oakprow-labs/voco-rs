@@ -57,6 +57,7 @@ impl Default for EngineConfig {
 #[derive(Debug)]
 pub struct AudioEngine {
     playback: PlaybackBuffer,
+    playback_sample_rate: u32,
     capture: Arc<Ring>,
     dropped: Arc<AtomicU64>,
     far_end: Arc<Ring>,
@@ -132,6 +133,7 @@ impl AudioEngine {
         device.start(output, input)?;
         Ok(Self {
             playback,
+            playback_sample_rate: device_config.sample_rate,
             capture,
             dropped,
             far_end,
@@ -142,6 +144,11 @@ impl AudioEngine {
     /// Returns a handle to the playback buffer. Clones share one buffer, so the caller feeds, pauses and flushes it from any thread.
     pub fn playback(&self) -> PlaybackBuffer {
         self.playback.clone()
+    }
+
+    /// Returns the device's rate in Hz, which audio pushed to the [`PlaybackBuffer`] must have.
+    pub fn playback_sample_rate(&self) -> u32 {
+        self.playback_sample_rate
     }
 
     /// Moves up to `out.len()` captured samples, already at [`CAPTURE_SAMPLE_RATE`], from the capture queue into `out`, and returns how many it wrote. It never blocks: 0 means nothing is queued.

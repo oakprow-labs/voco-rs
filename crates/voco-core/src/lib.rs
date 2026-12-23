@@ -1,6 +1,7 @@
 //! Core types and traits of the voco-rs voice pipeline.
 
 mod bench;
+mod chunk;
 mod duplex;
 mod fakes;
 mod harness;
@@ -14,6 +15,7 @@ mod types;
 pub use bench::{
     BenchTurn, BenchmarkOptions, BenchmarkRun, StageDelays, run_benchmark, run_benchmark_with,
 };
+pub use chunk::{ChunkerConfig, Phrase, TextChunker};
 pub use duplex::{Conversation, ConversationStep};
 pub use fakes::{EchoMid, LoopbackAudioMid, ScriptedMid, ScriptedStt, ScriptedTts};
 pub use harness::{ConversationReport, Stage, run_conversation};
