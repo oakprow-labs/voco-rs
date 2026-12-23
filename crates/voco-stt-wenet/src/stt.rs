@@ -4,7 +4,7 @@ use std::sync::Arc;
 use futures::stream::BoxStream;
 use voco_core::{AudioFrame, CancelToken, Capabilities, Error, EventStream, Stt, SttEvent};
 
-use crate::network::Network;
+use crate::network::{Network, Wenet};
 use crate::tokens::Tokens;
 use crate::{Fbank, WenetOptions, run};
 
@@ -36,8 +36,11 @@ impl WenetStt {
     /// Returns [`Error::Backend`] if a file is missing or is not the pinned one. The text then
     /// names the file, where to get it and its checksum.
     pub fn load(dir: impl AsRef<Path>, options: WenetOptions) -> Result<Self, Error> {
-        options.model.read(dir.as_ref())?;
-        Err(Error::Backend("not written yet".into()))
+        let (onnx, tokens) = options.model.read(dir.as_ref())?;
+        Ok(Self {
+            network: Arc::new(Wenet::load(onnx, options.threads)?),
+            tokens: Arc::new(Tokens::parse(&tokens)?),
+        })
     }
 }
 
