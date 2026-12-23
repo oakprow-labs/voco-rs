@@ -6,6 +6,7 @@
 //! that `VOCO_STT_WENET_DIR` names; without that variable it does nothing. Run it with
 //! `cargo test --release`: unoptimised, the model is many times slower than speech.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
@@ -65,11 +66,14 @@ const CLIPS: [(&str, &str); 10] = [
 ];
 
 fn load(model: WenetModel) -> Option<WenetStt> {
+    load_with(WenetOptions::default().with_model(model))
+}
+
+fn load_with(options: WenetOptions) -> Option<WenetStt> {
     let Some(dir) = std::env::var_os(GATE) else {
         eprintln!("skipped: set {GATE} to the directory of the model files to run");
         return None;
     };
-    let options = WenetOptions::default().with_model(model);
     Some(WenetStt::load(PathBuf::from(dir), options).expect("the model"))
 }
 
@@ -210,15 +214,30 @@ fn audio_at_48_khz_is_heard_as_well() {
 }
 
 #[test]
+fn more_threads_hear_the_same() {
+    let Some(stt) = load(WenetModel::Fp32) else {
+        return;
+    };
+    let two = NonZeroUsize::new(2).expect("not zero");
+    let two = load_with(WenetOptions::default().with_threads(two)).expect("the model");
+    let samples = &clips()[5];
+    let [one, two] = [stt, two].map(|stt| hear(&stt, samples, 16_000, 100).text);
+    assert_eq!(one, two);
+}
+
+/// The model has positions for 200 s only; these are 310 s.
+#[test]
 fn a_long_utterance_is_transcribed_to_its_end() {
     let Some(stt) = load(WenetModel::Fp32) else {
         return;
     };
-    let clips = clips().concat();
-    let said = CLIPS.map(|(_, said)| said).join(" ");
-    let samples = clips.repeat(3);
-    println!("{} s", samples.len() / 16_000);
+    let samples = clips().concat().repeat(3);
+    let said = [CLIPS.map(|(_, said)| said).join(" ").as_str(); 3].join(" ");
     let heard = hear(&stt, &samples, 16_000, 100);
-    println!("{:?}", heard.text);
-    println!("{} wrong", errors(&[&*said; 3].join(" "), &heard.text));
+    let (wrong, words) = (errors(&said, &heard.text), said.split(' ').count());
+    println!(
+        "{} s: {wrong} of {words} words wrong",
+        samples.len() / 16_000
+    );
+    assert!(wrong <= 44, "{wrong} of {words} words: {:?}", heard.text);
 }
