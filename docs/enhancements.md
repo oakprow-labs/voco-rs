@@ -763,17 +763,22 @@ transport in `McpServer::serve`, sharing the output stream with the library
 
 **Limit.** `TextChunker` knows a short English abbreviation list, so "Sra.
 López" splits after "Sra.". A sentence ending in "plan B." or "5 p.m." is
-joined to the next. A hard cut at the maximum length, or an idle tick, can
-divide a grapheme or a word. The maximum counts characters, not the
-phonemes an engine limits.
+joined to the next. A number of up to three digits at the start of a line is
+taken for a list marker, so a reply "5. Then we go." stays one phrase. Sentence
+ends are known for the Latin, Chinese, Japanese, Arabic and Devanagari marks
+only, not for those of Armenian, Ethiopic, Burmese or Khmer, and the Arabic
+comma and semicolon do not end a clause. A hard cut at the maximum length, or
+an idle tick, can divide a grapheme or a word. The maximum counts characters,
+not the phonemes an engine limits.
 
 **When it matters.** With non-English replies, with text that has no spaces
 (Japanese or Chinese without punctuation), or if a TTS engine refuses a
 phrase as too long.
 
-**Options.** Set the list per language with `with_abbreviations` and lower
-`with_max_chars` (recommended, no code change); cut on Unicode UAX #29
-boundaries (a dependency or a table of our own).
+**Options.** Set the abbreviation list per language with `with_abbreviations`
+and lower `with_max_chars` (recommended, no code change); add the marks of more
+scripts when one is needed; cut on Unicode UAX #29 boundaries (a dependency or
+a table of our own).
 
 **Source.** The text chunker pull request.
 
@@ -785,11 +790,45 @@ boundaries (a dependency or a table of our own).
 stop token from one task. A backend that computes inside a poll stops all of
 them until it returns, so its limit cannot end it.
 
-**When it matters.** With a backend that runs a model on the calling thread.
+**When it matters.** With a backend that runs a model on the calling thread, or an
+`on_event` that blocks. Past the 2 s that the capture queue holds, audio is lost;
+the engine reports that and fails an utterance it hits.
 
 **Options.** Backends compute on a thread of their own (the documented rule,
 recommended); the engine gives each stage its own task, which needs a runtime
 with several threads and a way to end a task that never yields.
+
+**Source.** The engine's listening-half pull request.
+
+### The transcript waits for the end of the backend's stream
+
+**Limit.** The engine joins every `Final` until the speech-to-text stream ends,
+because no `SttEvent` says that a `Final` is the last one. The time between the
+last `Final` and the end is added to every turn, and `stt_limit` runs over both.
+Words that came before the limit are reported but not answered.
+
+**When it matters.** With a backend that ends its stream late. `AdapterStt` ends
+its stream only once the child process has exited, so a child that is slow to
+exit slows every turn.
+
+**Options.** Backends end their stream right after the last `Final` (the
+documented rule, recommended); an event in `voco-core` that marks the end of the
+transcript, which every backend and the wire format would have to learn.
+
+**Source.** The engine's listening-half pull request.
+
+### Words said after a backend ends its stream early are not heard
+
+**Limit.** A speech-to-text backend may end its stream while the user still
+speaks. The engine then answers what it got, and the rest of the utterance is in
+no transcript. Nothing reports it.
+
+**When it matters.** With a backend that has an end-of-speech detector of its own
+and ends its run on it, at a pause shorter than the engine's hold.
+
+**Options.** End the user's turn as soon as the stream ends (recommended, with
+the first such backend); start another run for the rest of the utterance and join
+the transcripts.
 
 **Source.** The engine's listening-half pull request.
 

@@ -24,7 +24,8 @@ fn failed(error: Error) -> TurnOutcome {
 
 /// The user's side of a turn: one run of the speech-to-text stage.
 ///
-/// The methods that may finish the utterance return its text when they do.
+/// The utterance is finished once the user's turn is over and the stage has ended its stream.
+/// The methods that may finish it return its text when they do.
 pub(crate) struct Hearing {
     _cancel: CancelOnDrop,
     pub(crate) turn: TurnId,
@@ -32,7 +33,7 @@ pub(crate) struct Hearing {
     pub(crate) events: Option<EventStream<SttEvent>>,
     gate: TurnGate,
     audio: Option<Sender<AudioFrame>>,
-    /// Finals sent while the user was still speaking.
+    /// The finals so far, joined.
     settled: String,
     partial: String,
     /// The stage's estimate that the user is done, since they last began to speak.
@@ -98,12 +99,24 @@ impl Hearing {
         talk: &mut Talk,
         speech_end: Instant,
         now: Instant,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, TurnOutcome> {
         talk.mark(self.turn, Mark::SpeechEnd, speech_end);
         talk.mark(self.turn, Mark::EndpointDecision, now);
         self.audio = None;
         self.closed_at = Some(now);
-        self.events.is_none().then(|| self.settled.clone())
+        self.finished()
+    }
+
+    fn finished(&self) -> Result<Option<String>, TurnOutcome> {
+        if self.closed_at.is_none() || self.events.is_some() {
+            return Ok(None);
+        }
+        if !self.partial.trim().is_empty() {
+            return Err(failed(Error::Backend(
+                "it ended its stream before its last words were final".into(),
+            )));
+        }
+        Ok(Some(self.settled.clone()))
     }
 
     pub(crate) fn on_event(
@@ -111,10 +124,9 @@ impl Hearing {
         item: Option<Result<Event<SttEvent>, Error>>,
         talk: &mut Talk,
     ) -> Result<Option<String>, TurnOutcome> {
-        let closed = self.closed_at.is_some();
         let Some(event) = item.transpose().map_err(failed)? else {
             self.events = None;
-            return Ok(closed.then(|| self.settled.clone()));
+            return self.finished();
         };
         if !self.gate.admit(&event) {
             return Ok(None);
@@ -123,9 +135,6 @@ impl Hearing {
             SttEvent::Final { text, .. } => {
                 self.settled = joined(&self.settled, &text);
                 self.partial.clear();
-                if closed {
-                    return Ok(Some(self.settled.clone()));
-                }
             }
             SttEvent::Partial { text, .. } => self.partial = text,
             SttEvent::EndOfTurnHint { p } => {

@@ -7,13 +7,20 @@
 //! # What a backend must do
 //!
 //! - **One run per utterance.** The engine starts [`Stt::run`](voco_core::Stt::run) when speech
-//!   begins and closes the audio stream when the user's turn is over. The backend then answers
-//!   with its `Final`, or ends its stream if it heard no words. The turn is over when the
-//!   silence has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks.
+//!   begins and closes the audio stream when the user's turn is over, which is when the silence
+//!   has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks.
+//! - **End the stream promptly after the last `Final`.** The transcript is every `Final` of the
+//!   run, joined, and it is complete only when the backend ends its stream: until then the user
+//!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
+//!   stream. Every `Partial` is settled by a later `Final`, or taken back by an empty one. A
+//!   backend that ends its stream before the audio closes hears nothing more of the utterance.
 //! - **Keep the model loaded.** Every turn starts a new run of each stage, so a backend loads
 //!   its model once and shares it between runs.
-//! - **Never block in a poll.** All stages are polled from one task. A backend that computes
-//!   does so on a thread of its own, or it holds up the audio, the time limits and a stop.
+//! - **Watch the cancel token.** The engine lets go of a run without waiting for it. A thread
+//!   that goes on computing holds the shared model, and the next turn waits for it.
+//! - **Never block in a poll.** All stages are polled from the task that runs the audio. A
+//!   backend that computes does so on a thread of its own, or it holds up the audio, the time
+//!   limits and a stop.
 
 mod engine;
 mod event;

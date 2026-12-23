@@ -62,7 +62,7 @@ async fn stopping_at_any_stage_is_prompt_and_leaves_nothing_running() {
 async fn dropping_the_run_at_any_stage_leaves_nothing_running() {
     for (stage, at, _) in STAGES {
         let fakes = Fakes::new();
-        let out = fakes.setup().run_until(None, at).await;
+        let out = fakes.setup().run_until(Stop::Never, at).await;
         assert_eq!(out.ended_ms, at, "{stage}");
         fakes.assert_nothing_runs(stage);
         assert!(out.playback.is_empty(), "{stage}");
@@ -100,7 +100,7 @@ async fn a_middle_that_never_pauses_cannot_hold_up_a_stop() {
             ),
         ..Setup::default()
     }
-    .run_until(Some(600), 20_000)
+    .run_until(Stop::At(600), 20_000)
     .await;
     assert_eq!(out.outcomes(), [TurnOutcome::Stopped]);
     assert_eq!(flooding.runs.live(), 0);

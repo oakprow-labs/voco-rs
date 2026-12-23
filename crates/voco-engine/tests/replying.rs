@@ -25,6 +25,14 @@ async fn a_full_turn_reports_each_step_and_plays_the_reply() {
                 2650,
                 EngineEvent::Transcript {
                     turn_id: T0,
+                    kind: TextKind::Partial,
+                    text: "hi".into()
+                }
+            ),
+            (
+                2650,
+                EngineEvent::Transcript {
+                    turn_id: T0,
                     kind: TextKind::Final,
                     text: "hi".into()
                 }

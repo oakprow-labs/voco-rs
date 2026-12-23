@@ -92,6 +92,8 @@ pub(crate) struct Session<'a, V: Vad> {
     listen_from: Instant,
     /// Audio was thrown away, so the endpointer has to start afresh.
     skipped: bool,
+    /// The audio engine's count of lost samples when it was last looked at.
+    lost: u64,
     vad_failing: bool,
 }
 
@@ -105,7 +107,7 @@ impl<'a, V: Vad> Session<'a, V> {
     pub(crate) fn new(engine: &'a mut HalfDuplexEngine<V>, audio: &'a mut AudioEngine) -> Self {
         let now = Instant::now();
         let clock = ManualClock::new();
-        Self {
+        let mut session = Self {
             phase: Phase::Listening,
             playback: audio.playback(),
             engine,
@@ -123,8 +125,11 @@ impl<'a, V: Vad> Session<'a, V> {
             recent: VecDeque::new(),
             listen_from: now,
             skipped: true,
+            lost: 0,
             vad_failing: false,
-        }
+        };
+        session.ignore_captured();
+        session
     }
 
     pub(crate) async fn run(
@@ -210,15 +215,34 @@ impl<'a, V: Vad> Session<'a, V> {
         }
     }
 
-    fn capture(&mut self, now: Instant) -> Result<(), TurnOutcome> {
+    /// Reads what the microphone has queued, and returns how many samples it read.
+    fn read_captured(&mut self) -> usize {
+        let before = self.captured.len();
         let mut chunk = [0.0; 1600];
         loop {
-            let read = self.audio.read_capture(&mut chunk);
-            if read == 0 {
-                break;
+            match self.audio.read_capture(&mut chunk) {
+                0 => return self.captured.len() - before,
+                read => self.captured.extend(&chunk[..read]),
             }
+        }
+    }
+
+    /// Forgets all audio up to now.
+    fn ignore_captured(&mut self) {
+        self.read_captured();
+        self.captured.clear();
+        self.recent.clear();
+        self.skipped = true;
+        self.lost = self.audio.capture_dropped();
+    }
+
+    fn capture(&mut self, now: Instant) -> Result<(), TurnOutcome> {
+        if self.read_captured() > 0 {
             self.captured_at = now;
-            self.captured.extend(&chunk[..read]);
+        }
+        let samples = self.audio.capture_dropped() - self.lost;
+        if samples > 0 && self.is_open(now) {
+            return self.capture_lost(samples);
         }
         while self.is_open(now) && self.captured.len() >= self.engine.frame_len {
             if self.skipped {
@@ -230,10 +254,21 @@ impl<'a, V: Vad> Session<'a, V> {
             self.hear(frame, now)?;
         }
         if !self.is_open(now) {
-            self.captured.clear();
-            self.recent.clear();
-            self.skipped = true;
+            self.ignore_captured();
         }
+        Ok(())
+    }
+
+    /// Goes on after a gap in the audio. Speech with a gap in it would give a wrong transcript.
+    fn capture_lost(&mut self, samples: u64) -> Result<(), TurnOutcome> {
+        self.ignore_captured();
+        if matches!(self.phase, Phase::Hearing(_)) {
+            return Err(TurnOutcome::Failed {
+                stage: EngineStage::Capture,
+                error: Error::Backend(format!("{samples} samples of audio were lost")),
+            });
+        }
+        self.talk.events.push(EngineEvent::CaptureLost { samples });
         Ok(())
     }
 
@@ -283,7 +318,7 @@ impl<'a, V: Vad> Session<'a, V> {
             return Ok(());
         }
         let speech_end = now.checked_sub(silence).unwrap_or(now);
-        match hearing.close(&mut self.talk, speech_end, now) {
+        match hearing.close(&mut self.talk, speech_end, now)? {
             Some(text) => self.answer(&text, now),
             None => Ok(()),
         }
@@ -411,6 +446,7 @@ impl<'a, V: Vad> Session<'a, V> {
         let Some(turn) = self.talk.conversation.current_turn() else {
             return Ok(());
         };
+        let was_open = self.is_open(now);
         if let Phase::Replying(mut reply) = std::mem::replace(&mut self.phase, Phase::Listening) {
             if outcome != TurnOutcome::Completed {
                 reply.silence(&mut self.talk, now);
@@ -418,6 +454,10 @@ impl<'a, V: Vad> Session<'a, V> {
             if reply.has_played() {
                 self.listen_from = now + self.engine.options.listen_delay;
             }
+        }
+        // The rest of an utterance that failed is not a new one, so it waits for a silence.
+        if !was_open || !matches!(outcome, TurnOutcome::Failed { .. }) {
+            self.ignore_captured();
         }
         let conversation = &mut self.talk.conversation;
         if conversation.state() == TurnState::AgentSpeaking && outcome != TurnOutcome::Completed {

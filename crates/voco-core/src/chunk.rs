@@ -7,10 +7,14 @@ const DEFAULT_ABBREVIATIONS: [&str; 20] = [
     "col", "capt", "sgt", "lt", "rev", "fig",
 ];
 
+const CASELESS_SENTENCE_ENDS: [char; 6] = [
+    '\u{061D}', '\u{061E}', '\u{061F}', '\u{06D4}', '\u{0964}', '\u{0965}',
+];
 const WIDE_SENTENCE_ENDS: [char; 3] = ['。', '！', '？'];
 const WIDE_CLAUSE_ENDS: [char; 5] = ['—', '，', '、', '；', '：'];
-const CLOSERS: [char; 13] = [
-    ')', ']', '}', '"', '\'', '”', '’', '»', '」', '』', '）', '*', '_',
+const CLOSERS: [char; 19] = [
+    ')', ']', '}', '"', '\'', '”', '’', '»', '」', '』', '）', '》', '】', '〉', '〕', '］', '｝',
+    '*', '_',
 ];
 
 /// Where a [`TextChunker`] may cut. Lengths are in `char`s.
@@ -51,6 +55,8 @@ impl ChunkerConfig {
     }
 
     /// Sets the longest phrase. Zero is taken as one. Default 200.
+    ///
+    /// White space that would fill a phrase on its own is not counted: it goes with the text after it.
     pub fn with_max_chars(mut self, chars: usize) -> Self {
         self.max_chars = chars.max(1);
         self
@@ -121,7 +127,7 @@ impl From<Phrase> for TtsInput {
 
 /// Splits streamed reply text into phrases for a text-to-speech engine that takes whole phrases.
 ///
-/// A phrase ends at a sentence end, at a line break, at a long enough clause, at [`ChunkerConfig::max_chars`], when the text stalls, or at [`TextChunker::flush`]. The phrases joined are exactly the text pushed. Without ticks they do not depend on how that text was cut into deltas.
+/// A phrase ends at a sentence end, at a line break, at a long enough clause, at [`ChunkerConfig::max_chars`], when the text stalls, or at [`TextChunker::flush`]. No phrase is only white space. The phrases joined are exactly the text pushed, less any white space still waiting for text to follow it. Without ticks they do not depend on how that text was cut into deltas.
 ///
 /// The chunker reads no clock: times are passed in, measured from any fixed origin.
 ///
@@ -141,8 +147,10 @@ pub struct TextChunker {
     config: ChunkerConfig,
     pending: String,
     pending_chars: usize,
+    blank_chars: usize,
     offset: usize,
     spoke: bool,
+    mid_line: bool,
     pushed_at: Duration,
 }
 
@@ -170,9 +178,12 @@ impl TextChunker {
             if let Some(end) = self.boundary_before(c) {
                 phrases.push(self.take(end));
             }
+            if c.is_whitespace() && self.blank_chars == self.pending_chars {
+                self.blank_chars += 1;
+            }
             self.pending.push(c);
             self.pending_chars += 1;
-            while self.pending_chars > self.config.max_chars {
+            while self.pending_chars > self.limit() {
                 let end = self.forced_cut();
                 phrases.push(self.take(end));
             }
@@ -194,10 +205,13 @@ impl TextChunker {
         due.then(|| self.take(self.pending.len()))
     }
 
-    /// Emits all waiting text, at the end of a reply or before a pause such as a tool call. The next phrase counts as a first one again, and ranges go on from here.
+    /// Emits all waiting text, at the end of a reply or before a pause such as a tool call. White space alone is not emitted; it waits to lead the next phrase.
+    ///
+    /// The text that follows starts afresh: its first phrase may be short again, and a number at its start may be a list marker. Ranges go on from here.
     pub fn flush(&mut self) -> Option<Phrase> {
-        let phrase = (!self.pending.is_empty()).then(|| self.take(self.pending.len()));
+        let phrase = (!self.pending.trim().is_empty()).then(|| self.take(self.pending.len()));
         self.spoke = false;
+        self.mid_line = false;
         phrase
     }
 
@@ -205,14 +219,23 @@ impl TextChunker {
     pub fn clear(&mut self) {
         self.pending.clear();
         self.pending_chars = 0;
+        self.blank_chars = 0;
         self.offset = 0;
         self.spoke = false;
+        self.mid_line = false;
     }
 
     fn take(&mut self, end: usize) -> Phrase {
         let rest = self.pending.split_off(end);
         let text = std::mem::replace(&mut self.pending, rest);
         self.pending_chars -= text.chars().count();
+        self.blank_chars = self
+            .pending
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .count();
+        let last_line = text.rsplit('\n').next();
+        self.mid_line = last_line.is_some_and(|line| !line.trim().is_empty());
         let range = self.offset..self.offset + text.len();
         self.offset = range.end;
         self.spoke = true;
@@ -243,13 +266,21 @@ impl TextChunker {
             '.' | '!' | '?' | '…' => {
                 !attached && !next.is_lowercase() && !(mark == '.' && self.dot_continues(core))
             }
-            _ => self.ends_clause(mark, attached) && self.long_enough(head),
+            _ if CASELESS_SENTENCE_ENDS.contains(&mark) => !attached,
+            _ => {
+                let after = gap.chars().next().unwrap_or(next);
+                self.ends_clause(mark, after) && self.long_enough(head)
+            }
         };
         ends.then_some(head.len())
     }
 
-    fn ends_clause(&self, mark: char, attached: bool) -> bool {
-        WIDE_CLAUSE_ENDS.contains(&mark) || (!attached && matches!(mark, ',' | ';' | ':'))
+    fn ends_clause(&self, mark: char, next: char) -> bool {
+        match mark {
+            '—' => next != '—',
+            ',' | ';' | ':' => next.is_whitespace(),
+            _ => WIDE_CLAUSE_ENDS.contains(&mark),
+        }
     }
 
     fn long_enough(&self, head: &str) -> bool {
@@ -278,33 +309,41 @@ impl TextChunker {
             });
         let list_number = (1..=3).contains(&word.len())
             && word.bytes().all(|b| b.is_ascii_digit())
-            && before
-                .chars()
-                .rev()
-                .take_while(|&c| c != '\n')
-                .all(char::is_whitespace);
+            && before.trim().is_empty()
+            && (before.contains('\n') || !self.mid_line);
         initial || dotted || list_number || self.config.abbreviations.contains(&word.to_lowercase())
     }
 
-    /// Where to cut text longer than the maximum: after its last clause, else its last word, else its last character that fits.
+    /// The longest the waiting text may grow before it is cut.
+    fn limit(&self) -> usize {
+        let max = self.config.max_chars;
+        if self.blank_chars < max {
+            max
+        } else {
+            self.blank_chars + max
+        }
+    }
+
+    /// Where to cut text over the limit: after its last clause, else its last word, else its last character that fits.
     fn forced_cut(&self) -> usize {
+        let limit = self.limit();
         let mut clause = None;
         let mut word = None;
         let mut hard = self.pending.len();
         let mut previous = None;
         for (chars, (at, next)) in self.pending.char_indices().enumerate() {
-            if chars > self.config.max_chars {
+            if chars > limit {
                 break;
             }
             if let Some(mark) = previous.filter(|c: &char| !c.is_whitespace()) {
-                if self.ends_clause(mark, !next.is_whitespace()) {
+                if self.ends_clause(mark, next) {
                     clause = Some(at);
                 }
                 if next.is_whitespace() {
                     word = Some(at);
                 }
             }
-            if chars == self.config.max_chars {
+            if chars == limit {
                 hard = at;
             }
             previous = Some(next);
