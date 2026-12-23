@@ -13,7 +13,17 @@ categories = ["multimedia::audio"]
 [lints]
 workspace = true
 
+[features]
+# The program itself. The rest builds and is tested without a sound system or a model.
+microphone = ["voco-audio/cpal", "dep:voco-stt-wenet"]
+
+[[bin]]
+name = "voco-mic-test"
+path = "src/main.rs"
+required-features = ["microphone"]
+
 [dependencies]
 voco-audio = { version = "0.2.0", path = "../voco-audio" }
 voco-core = { version = "0.2.0", path = "../voco-core" }
+voco-stt-wenet = { version = "0.2.0", path = "../voco-stt-wenet", optional = true }
 futures = "0.3.34"

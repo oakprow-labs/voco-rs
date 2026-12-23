@@ -2754,6 +2754,7 @@ dependencies = [
  "futures",
  "voco-audio",
  "voco-core",
+ "voco-stt-wenet",
 ]
 
 [[package]]
