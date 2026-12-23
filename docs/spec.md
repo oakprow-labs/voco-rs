@@ -372,7 +372,7 @@ voco-rs/
     voco-stt-*/              one crate per backend: kyutai, sherpa, whisper
     voco-tts-*/              one crate per backend: kokoro, kyutai, sherpa
     voco-cli/                example: talk to a model from the terminal; latency benchmark
-  docs/ spec.md, NOTICE guidance, decisions/
+  docs/ spec.md, NOTICE guidance, adr/
 ```
 
 Core traits (shape only, **[ours]**; exact signatures are milestone 1 work):
@@ -414,7 +414,7 @@ Each is small and has an acceptance check.
 
 Deduplicated from the researcher's ten. Public names, licences and model choices are the owner's call.
 
-1. Licence for voco-rs itself: answered. The PolyForm Shield License 1.0.0, source available ([decisions/PR-127.md](decisions/PR-127.md)).
+1. Licence for voco-rs itself: answered. The PolyForm Shield License 1.0.0, source available ([ADR 0127](adr/0127-move-to-polyform-shield-licence.md)).
 2. Is a GPU assumed? Kyutai models want about 2.5 GB (STT) and 5.3 GB (TTS) VRAM; the CPU-only path (Kokoro, sherpa-onnx, whisper.cpp) is lower quality or higher latency.
 3. Are hosted STT/TTS allowed as optional backends behind traits? Any paid API needs approval before the spec names one.
 4. Is CC-BY-4.0 attribution acceptable (Kyutai, NVIDIA models)?
