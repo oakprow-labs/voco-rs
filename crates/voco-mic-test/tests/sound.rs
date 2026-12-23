@@ -52,8 +52,8 @@ fn speech_under_the_limit_is_quiet() {
             .concat(),
         )
     };
-    assert_eq!(at(-49.9), []);
-    assert_eq!(at(-50.1), [Quiet]);
+    assert_eq!(at(-44.9), []);
+    assert_eq!(at(-45.1), [Quiet]);
 }
 
 #[test]

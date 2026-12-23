@@ -55,7 +55,8 @@ fn the_model_gets_the_recording_at_the_rate_it_asks_for() {
     for rate in [8_000, 16_000, 44_100, 48_000] {
         let stt = FakeStt::perfect(1);
         let steps = [&BEGIN[..], &LINE].concat();
-        run_test(&Studio::new(&[("Microphone", rate)]), &stt, steps);
+        let (ended, _) = run_test(&Studio::new(&[("Microphone", rate)]), &stt, steps);
+        assert_eq!(ended, Ok(()));
         let (got, samples) = stt.got.lock().unwrap()[0];
         assert_eq!(got, 16_000);
         assert!(
@@ -99,12 +100,12 @@ fn without_permission_it_names_the_setting_and_opens_the_microphone_again() {
         printed.matches("Privacy & Security > Microphone").count(),
         1
     );
-    assert_eq!(studio.started(), [BUILT_IN.0; 2]);
+    assert_eq!(studio.opened(), [BUILT_IN.0; 2]);
     assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
 }
 
 #[test]
-fn a_microphone_that_stops_during_a_line_is_opened_again_and_the_line_is_not_scored() {
+fn a_microphone_that_sends_nothing_is_opened_again() {
     let studio = studio().delivering(&[Delivers::Nothing]);
     let steps = [
         &[ENTER, ENTER, READ, ENTER, ENTER, READ, ENTER, ENTER][..],
@@ -113,7 +114,7 @@ fn a_microphone_that_stops_during_a_line_is_opened_again_and_the_line_is_not_sco
     .concat();
     let (_, printed) = run_test(&studio, &FakeStt::perfect(1), steps);
     assert_eq!(printed.matches("The microphone sent nothing.").count(), 1);
-    assert_eq!(studio.started().len(), 2);
+    assert_eq!(studio.opened().len(), 2);
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn the_microphone_can_be_chosen_by_number() {
     assert!(printed.contains("1  Built-in Microphone (the Mac's own choice)"));
     assert!(printed.contains("2  USB Microphone"));
     assert_eq!(printed.matches("There is no number").count(), 3);
-    assert_eq!(microphones.started(), ["USB Microphone"]);
+    assert_eq!(microphones.opened(), ["USB Microphone"]);
 }
 
 #[test]
@@ -143,8 +144,9 @@ fn the_sound_check_can_be_repeated_or_send_back_to_the_choice() {
     let again = [ENTER, READ, (None, "r")];
     let other = [ENTER, READ, (None, "m"), (None, "2")];
     let steps = [&[ENTER][..], &again, &other, &[ENTER, READ, ENTER]].concat();
-    run_test(&microphones, &FakeStt::perfect(0), steps);
-    assert_eq!(microphones.started(), [BUILT_IN.0, "USB Microphone"]);
+    let (ended, _) = run_test(&microphones, &FakeStt::perfect(0), steps);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(microphones.opened(), [BUILT_IN.0, "USB Microphone"]);
 }
 
 #[test]

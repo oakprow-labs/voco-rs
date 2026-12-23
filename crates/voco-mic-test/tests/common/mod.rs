@@ -45,7 +45,7 @@ struct Inner {
     device: Option<FakeDevice>,
     air: Arc<Mutex<VecDeque<f32>>>,
     deliveries: VecDeque<Delivers>,
-    started: Vec<String>,
+    opened: Vec<String>,
 }
 
 impl Studio {
@@ -55,7 +55,7 @@ impl Studio {
             device: None,
             air: Arc::default(),
             deliveries: VecDeque::new(),
-            started: Vec::new(),
+            opened: Vec::new(),
         })))
     }
 
@@ -65,9 +65,9 @@ impl Studio {
         self
     }
 
-    /// The names of the microphones started so far.
-    pub fn started(&self) -> Vec<String> {
-        self.0.lock().unwrap().started.clone()
+    /// The names of the microphones opened so far.
+    pub fn opened(&self) -> Vec<String> {
+        self.0.lock().unwrap().opened.clone()
     }
 
     fn pass(&self, time: Duration) {
@@ -110,25 +110,35 @@ impl Microphones for Studio {
         Ok(inner.microphones.iter().map(|m| m.0.into()).collect())
     }
 
-    fn start(&mut self, name: &str, sink: InputCallback) -> Result<Format, AudioError> {
+    fn open(&mut self, name: &str) -> Result<Format, AudioError> {
         let mut inner = self.0.lock().unwrap();
-        inner.started.push(name.into());
+        inner.opened.push(name.into());
         let (_, rate) = *inner.microphones.iter().find(|m| m.0 == name).unwrap();
-        let delivers = inner.deliveries.pop_front().unwrap_or(Delivers::Room);
-        let air = Arc::clone(&inner.air);
-        let mut device = FakeDevice::new(DeviceConfig::new(rate, rate as usize / 100))
-            .with_input_fn(move |_| match delivers {
-                Delivers::Room => air.lock().unwrap().pop_front().unwrap_or(0.0005),
-                _ => 0.0,
-            });
-        if !matches!(delivers, Delivers::Nothing) {
-            device.start(Box::new(|_| {}), sink)?;
-        }
-        inner.device = Some(device);
+        inner.device = Some(FakeDevice::new(DeviceConfig::new(
+            rate,
+            rate as usize / 100,
+        )));
         Ok(Format {
             sample_rate: rate,
             channels: 1,
         })
+    }
+
+    fn start(&mut self, sink: InputCallback) -> Result<(), AudioError> {
+        let mut inner = self.0.lock().unwrap();
+        let air = Arc::clone(&inner.air);
+        let sample: Box<dyn FnMut(u64) -> f32 + Send> =
+            match inner.deliveries.pop_front().unwrap_or(Delivers::Room) {
+                Delivers::Room => {
+                    Box::new(move |_| air.lock().unwrap().pop_front().unwrap_or(0.0005))
+                }
+                Delivers::Zeros => Box::new(|_| 0.0),
+                Delivers::Nothing => return Ok(()),
+            };
+        let mut device = inner.device.take().unwrap().with_input_fn(sample);
+        device.start(Box::new(|_| {}), sink)?;
+        inner.device = Some(device);
+        Ok(())
     }
 
     fn wait(&mut self, time: Duration) {
