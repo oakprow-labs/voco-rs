@@ -6,7 +6,8 @@ are in [known-limits.md](known-limits.md) and [enhancements.md](enhancements.md)
 and the design is [spec.md](spec.md).
 
 Release: 0.2.0, the second release into `main`, from the frozen `gpullela/dev`
-commit fc70c18 and the fixes from its freeze checks (#128, #129). 0.1.0 came
+commit fc70c18 and the fixes from its freeze checks (#128, #129,
+#130). 0.1.0 came
 from 26498d3.
 
 Licence: PolyForm Shield 1.0.0, source available (#127). 0.1.0 was Apache-2.0.

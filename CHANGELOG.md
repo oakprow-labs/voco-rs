@@ -15,7 +15,7 @@ at the top by every PR would make every PR in flight conflict. PRs into
 ## 0.2.0
 
 The second release from `gpullela/dev` into `main`: the pull requests merged
-into `gpullela/dev` since 0.1.0, #61 to #129 (nightly pull requests carried
+into `gpullela/dev` since 0.1.0, #61 to #130 (nightly pull requests carried
 their task pull requests with them). The public API is provisional; voco-rs
 stays below 1.0 until it is settled.
 
@@ -97,7 +97,7 @@ stays below 1.0 until it is settled.
   over-long Mid input line fails in the parent before it is written (#104).
 - The WebSocket adapter sends and answers Close frames (#124). It refuses a
   text message holding a newline, and samples that do not come as one binary
-  message of the promised size (#128).
+  message of the promised size (#128, #130).
 - `SonoraAec` refuses a frame holding NaN or infinity instead of returning
   non-finite output from then on (#129).
 - The adapter stops reading from a child once 1 MiB of decoded text and samples
