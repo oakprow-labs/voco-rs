@@ -4,13 +4,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
-/// The enabled features of every crate built for this machine, by name.
-fn crates() -> BTreeMap<String, Vec<String>> {
+/// The enabled features of every version of every crate, by name, over all targets.
+fn crates() -> BTreeMap<String, BTreeSet<Vec<String>>> {
     let tree = Command::new(env!("CARGO"))
         .args(["tree", "--workspace", "--all-features", "--locked"])
+        .args(["--target", "all"])
         .args(["--prefix", "none", "--format", "{p}|{f}"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -20,16 +21,17 @@ fn crates() -> BTreeMap<String, Vec<String>> {
         "{}",
         String::from_utf8_lossy(&tree.stderr)
     );
-    String::from_utf8(tree.stdout)
-        .unwrap()
-        .lines()
-        .filter_map(|line| line.trim_end_matches(" (*)").split_once('|'))
-        .filter_map(|(package, features)| {
-            let name = package.split(' ').next()?;
-            let features = features.split(',').filter(|f| !f.is_empty());
-            Some((name.into(), features.map(Into::into).collect()))
-        })
-        .collect()
+    let mut crates = BTreeMap::<_, BTreeSet<_>>::new();
+    for line in String::from_utf8(tree.stdout).unwrap().lines() {
+        let Some((package, features)) = line.trim_end_matches(" (*)").split_once('|') else {
+            continue;
+        };
+        let name = package.split(' ').next().unwrap();
+        let features = features.split(',').filter(|f| !f.is_empty());
+        let features = features.map(Into::into).collect();
+        crates.entry(name.into()).or_default().insert(features);
+    }
+    crates
 }
 
 #[test]
@@ -47,7 +49,9 @@ fn the_speech_crates_have_no_feature_we_did_not_check() {
     ];
     for (name, features) in expected {
         let found = crates.get(name).unwrap_or_else(|| panic!("no {name}"));
-        assert_eq!(found, features, "{name}");
+        for found in found {
+            assert_eq!(found, features, "{name}");
+        }
     }
     for name in ["hf-hub", "symphonia"] {
         assert!(!crates.contains_key(name), "{name} is in the build");
