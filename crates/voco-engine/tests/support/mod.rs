@@ -526,7 +526,7 @@ impl Outcome {
     pub fn outcomes(&self) -> Vec<TurnOutcome> {
         self.turns().into_iter().map(|turn| turn.2).collect()
     }
-    pub fn said(&self) -> String {
+    pub fn phrases(&self) -> Vec<&str> {
         self.events
             .iter()
             .filter_map(|(_, event)| match event {
@@ -534,6 +534,9 @@ impl Outcome {
                 _ => None,
             })
             .collect()
+    }
+    pub fn said(&self) -> String {
+        self.phrases().concat()
     }
     pub fn history(&self) -> Vec<(&str, bool)> {
         self.history

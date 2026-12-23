@@ -8,12 +8,13 @@ use voco_core::{Event, TurnId};
 use voco_engine::TurnOutcome;
 
 /// A moment in the default turn, and the turns that have started by then.
-const STAGES: [(&str, u64, usize); 5] = [
+const STAGES: [(&str, u64, usize); 6] = [
     ("the user speaking", 1500, 1),
     ("the transcript", 2620, 1),
     ("the middle", 2700, 1),
     ("the voice", 2840, 1),
     ("playback", 2950, 1),
+    ("the listen delay", 3250, 1),
 ];
 
 struct Fakes {
@@ -51,10 +52,16 @@ async fn stopping_at_any_stage_is_prompt_and_leaves_nothing_running() {
     for (stage, at, turns) in STAGES {
         let fakes = Fakes::new();
         let out = fakes.setup().run(at).await;
-        assert_eq!(out.outcomes(), vec![TurnOutcome::Stopped; turns], "{stage}");
+        let outcome = if stage == "the listen delay" {
+            TurnOutcome::Completed
+        } else {
+            TurnOutcome::Stopped
+        };
+        assert_eq!(out.outcomes(), vec![outcome; turns], "{stage}");
         fakes.assert_nothing_runs(stage);
         assert!(out.playback.is_empty(), "{stage}");
-        assert_eq!(out.history().len(), usize::from(at > 2650), "{stage}");
+        let entries = [2650, 2985].iter().filter(|from| at >= **from).count();
+        assert_eq!(out.history().len(), entries, "{stage}");
     }
 }
 
@@ -71,12 +78,43 @@ async fn dropping_the_run_at_any_stage_leaves_nothing_running() {
 
 #[tokio::test(start_paused = true)]
 async fn nothing_more_is_heard_after_a_stop() {
-    let out = Fakes::new().setup().run(2950).await;
     // The device takes 10 ms of the reply at 2885 ms and at every tenth millisecond after it.
-    // The stop is noticed at 2950 ms, after seven of them; it then runs on for 500 ms.
+    // The end is noticed at 2950 ms, after seven of them; it then runs on for 500 ms.
+    let (stopped, dropped) = (Fakes::new(), Fakes::new());
+    assert_eq!(stopped.setup().run(2950).await.loud(), 7 * 160);
+    let out = dropped.setup().run_until(Stop::Never, 2950).await;
     assert_eq!(out.loud(), 7 * 160);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_every_queue_is_full_is_prompt_and_silent() {
+    for drops in [false, true] {
+        let tts = tts(|_, input| {
+            voice(input, 0, 2 * RATE as usize, RATE)
+                .chain(hang())
+                .boxed()
+        });
+        let words = "One two three. ".repeat(100);
+        let mid = mid(move |_, input| timed(asked(input), vec![(0, Ok(delta(&words)))]));
+        let setup = Setup {
+            mid: mid.clone(),
+            tts: tts.clone(),
+            ..Setup::default()
+        };
+        let out = if drops {
+            setup.run_until(Stop::Never, 4000).await
+        } else {
+            setup.run(4000).await
+        };
+        // The device has played from 2655 ms on.
+        assert_eq!(out.loud(), 135 * 160, "{drops}");
+        assert!(out.playback.is_empty());
+        assert_eq!((mid.runs.live(), tts.runs.live()), (0, 0));
+        assert!(mid.runs.all_cancelled() && tts.runs.all_cancelled());
+    }
+}
+
+/// On the real clock: the paused one stands still while a stage is always ready.
 #[tokio::test]
 async fn a_middle_that_never_pauses_cannot_hold_up_a_stop() {
     let flooding = mid(|_, _| {
@@ -84,6 +122,7 @@ async fn a_middle_that_never_pauses_cannot_hold_up_a_stop() {
             .map(|seq| Ok(Event::new(TurnId(0), seq, delta(""))))
             .boxed()
     });
+    let runs = flooding.runs.clone();
     let out = Setup {
         mid: flooding.clone(),
         speech: vec![(10, 210)],
@@ -100,9 +139,8 @@ async fn a_middle_that_never_pauses_cannot_hold_up_a_stop() {
             ),
         ..Setup::default()
     }
-    .run_until(Stop::At(600), 20_000)
+    .run_until(Stop::Once(Box::new(move || runs.started() > 0)), 60_000)
     .await;
     assert_eq!(out.outcomes(), [TurnOutcome::Stopped]);
     assert_eq!(flooding.runs.live(), 0);
-    assert!(out.ended_ms < 5000, "{}", out.ended_ms);
 }

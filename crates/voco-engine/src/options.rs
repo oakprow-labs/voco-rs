@@ -23,6 +23,8 @@ pub struct EngineOptions {
     pub pre_roll: Duration,
     /// Length at which an utterance is ended even if the user is still speaking. Default 60 s.
     pub max_utterance: Duration,
+    /// Length at which a reply is cut off, from the request to the middle to the last audio played. It ends a middle or a voice that never stops. Default 5 min.
+    pub max_reply: Duration,
     /// How long the microphone stays ignored after a reply has played, so that the end of it is not heard as speech. Default 200 ms.
     pub listen_delay: Duration,
     /// Longest wait for audio from the microphone while the user speaks. Default 2 s.
@@ -45,6 +47,7 @@ impl Default for EngineOptions {
             chunker: ChunkerConfig::default(),
             pre_roll: Duration::from_millis(300),
             max_utterance: Duration::from_secs(60),
+            max_reply: Duration::from_secs(300),
             listen_delay: Duration::from_millis(200),
             capture_limit: Duration::from_secs(2),
             stt_limit: Duration::from_secs(5),
@@ -83,6 +86,12 @@ impl EngineOptions {
     /// Sets [`EngineOptions::max_utterance`].
     pub fn with_max_utterance(mut self, max_utterance: Duration) -> Self {
         self.max_utterance = max_utterance;
+        self
+    }
+
+    /// Sets [`EngineOptions::max_reply`].
+    pub fn with_max_reply(mut self, max_reply: Duration) -> Self {
+        self.max_reply = max_reply;
         self
     }
 
@@ -125,6 +134,7 @@ impl EngineOptions {
     pub(crate) fn validate(&self) -> Result<(), Error> {
         for (name, value) in [
             ("longest utterance", self.max_utterance),
+            ("longest reply", self.max_reply),
             ("capture limit", self.capture_limit),
             ("speech-to-text limit", self.stt_limit),
             ("middle limit", self.mid_limit),

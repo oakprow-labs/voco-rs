@@ -2,7 +2,7 @@ mod support;
 
 use futures::StreamExt;
 use support::*;
-use voco_core::{AudioFrame, Error, Event, EventStream, MidOutput, TtsOutput};
+use voco_core::{AudioFrame, Error, Event, EventStream, MidOutput, TtsOutput, TurnId};
 use voco_engine::{EngineStage, TurnOutcome};
 
 fn failed(stage: EngineStage, text: &str) -> TurnOutcome {
@@ -177,6 +177,88 @@ async fn audio_for_text_that_was_never_sent_fails_the_turn() {
             ..
         }
     ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_says_it_is_done_without_a_sound_fails_the_turn() {
+    let silent = tts_first(|events| {
+        events
+            .map(|event| {
+                event.map(|mut event| {
+                    if let TtsOutput::Audio { frame, .. } = &mut event.kind {
+                        frame.samples.clear();
+                    }
+                    event
+                })
+            })
+            .boxed()
+    });
+    let text = "it was done without any audio";
+    let out = first_fails(silent, failed(EngineStage::Tts, text)).await;
+    assert_eq!(out.history()[..2], [("hi", false), ("hi", false)]);
+}
+
+/// The reply starts at 2650 ms.
+const REPLY: u64 = 2650;
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_never_ends_is_cut_off_at_the_longest_reply() {
+    let endless = tts_first(|events| {
+        let numbered = futures::stream::iter(9..).then(|seq| async move {
+            tokio::time::sleep(ms(50)).await;
+            let kind = TtsOutput::Audio {
+                frame: AudioFrame::new(vec![0.5; 1600], RATE),
+                covers_text_range: 17..17,
+            };
+            Ok(Event::new(TurnId(0), seq, kind))
+        });
+        events.take(2).chain(numbered).boxed()
+    });
+    let setup = Setup {
+        options: endless.options.clone().with_max_reply(ms(3000)),
+        ..endless
+    };
+    let out = first_fails(setup, timed_out(EngineStage::Tts, 3000)).await;
+    assert_eq!(out.turns()[0].0, REPLY + 3000);
+    // From 2885 ms to the end of the first reply, and the whole second one.
+    assert_eq!(out.loud(), 277 * 160 + 3200);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_middle_that_never_ends_is_cut_off_at_the_longest_reply() {
+    let good = replying_mid();
+    let endless = mid(move |n, input| match n {
+        0 => futures::stream::once(asked(input))
+            .flat_map(|turn| {
+                futures::stream::iter(0..).then(move |seq| async move {
+                    tokio::time::sleep(ms(200)).await;
+                    Ok(Event::new(turn, seq, delta("Go on. ")))
+                })
+            })
+            .boxed(),
+        _ => voco_core::Mid::run(&*good, input, Default::default()),
+    });
+    let setup = Setup {
+        mid: endless,
+        options: twice().options.with_max_reply(ms(3000)),
+        ..twice()
+    };
+    let out = first_fails(setup, timed_out(EngineStage::Mid, 3000)).await;
+    assert_eq!(out.turns()[0].0, REPLY + 3000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_may_last_exactly_as_long_as_the_longest() {
+    let length = twice().run(6000).await.turns()[0].0 - REPLY;
+    for (limit, ok) in [(length + 10, true), (length, true), (length - 10, false)] {
+        let setup = Setup {
+            options: twice().options.with_max_reply(ms(limit)),
+            ..twice()
+        };
+        let cut = timed_out(EngineStage::Playback, limit);
+        let expected = if ok { TurnOutcome::Completed } else { cut };
+        assert_eq!(setup.run(6000).await.outcomes(), [expected], "{limit}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

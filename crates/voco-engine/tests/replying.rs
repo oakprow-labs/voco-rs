@@ -140,18 +140,125 @@ async fn a_reply_with_nothing_to_say_completes_without_a_voice() {
 
 #[tokio::test(start_paused = true)]
 async fn the_microphone_is_ignored_until_the_listen_delay_after_the_reply() {
-    // The reply plays from 2885 to 3165 ms, so listening starts again about 200 ms later.
-    let probe = |speech| {
-        Setup {
-            speech,
+    for delay in [0, 200, 400] {
+        let out = Setup {
+            options: options().with_listen_delay(ms(delay)),
+            speech: vec![(1000, 2000), (2700, 5000)],
             ..talking()
         }
-        .run(7000)
+        .run(8000)
+        .await;
+        let ended = out.turns()[0].0;
+        // Speech takes 100 ms to confirm, counted from the first tick that listens again.
+        let again = ended + delay.max(10) + 90;
+        assert_eq!(out.starts(), [1100, again], "{delay}");
+    }
+    let during = Setup {
+        speech: vec![(1000, 2000), (2700, 3250)],
+        ..talking()
     };
-    let during = probe(vec![(1000, 2000), (2900, 3250)]).await;
-    assert_eq!(during.turns().len(), 1);
-    let after = probe(vec![(1000, 2000), (3500, 4000)]).await;
-    assert_eq!(after.turns().len(), 2);
+    assert_eq!(during.run(7000).await.starts(), [1100]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn talk_during_a_reply_is_not_part_of_the_next_utterance() {
+    let lengths = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&lengths);
+    let counting = stt(move |_, audio| {
+        let log = Arc::clone(&log);
+        let count = async move {
+            let samples = audio
+                .fold(0, |n, f| async move { n + f.samples.len() })
+                .await;
+            log.lock().unwrap().push(samples / 16);
+            T0
+        };
+        timed(count, vec![(50, Ok(heard("hi")))])
+    });
+    // More audio arrives during the reply than the capture queue holds.
+    let out = Setup {
+        stt: counting,
+        speech: vec![(1000, 2000), (2900, 4000), (6000, 6500)],
+        burst: Some((2900, 2010)),
+        ..talking()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 2]);
+    assert_eq!(*lengths.lock().unwrap(), [1900, 1400]);
+    let lost = |e: &EngineEvent| matches!(e, EngineEvent::CaptureLost { .. });
+    assert!(!out.events.iter().any(|(_, e)| lost(e)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_voice_does_not_make_the_reply_choppy() {
+    // The voice takes 700 ms a phrase and the text stalls after 500 ms, but only the voice stalls.
+    let words = "One two three. ".repeat(20);
+    let text = words.clone();
+    let out = Setup {
+        mid: mid(move |_, input| {
+            let mut items: Vec<_> = text
+                .chars()
+                .map(|c| (0, Ok(delta(c.encode_utf8(&mut [0; 4])))))
+                .collect();
+            items.push((0, Ok(done())));
+            timed(asked(input), items)
+        }),
+        tts: tts(|_, input| voice(input, 700, 160, RATE)),
+        ..talking()
+    }
+    .run(20_000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    for phrase in out.phrases() {
+        assert_eq!(phrase.trim(), "One two three.");
+    }
+    assert_eq!(out.said(), words);
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_that_stalls_is_spoken_without_waiting_for_the_sentence() {
+    let out = Setup {
+        mid: mid(|_, input| {
+            let items = vec![
+                (100, Ok(delta("Let me see"))),
+                (900, Ok(delta(", yes."))),
+                (0, Ok(done())),
+            ];
+            timed(asked(input), items)
+        }),
+        ..talking()
+    }
+    .run(6000)
+    .await;
+    assert_eq!(out.phrases(), ["Let me see", ", yes."]);
+    assert!(out.events.iter().any(|(at, event)| {
+        *at == 3250 && matches!(event, EngineEvent::AgentText { text, .. } if text == "Let me see")
+    }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn audio_after_the_voice_is_done_is_not_played() {
+    let out = Setup {
+        tts: tts(|_, input| {
+            let late = futures::stream::once(async {
+                Ok(Event::new(
+                    T0,
+                    9,
+                    TtsOutput::Audio {
+                        frame: AudioFrame::new(vec![0.5; 1600], RATE),
+                        covers_text_range: 17..17,
+                    },
+                ))
+            });
+            voice(input, 80, 1600, RATE).chain(late).boxed()
+        }),
+        ..talking()
+    }
+    .run(5000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    assert_eq!(out.loud(), 3200);
 }
 
 #[tokio::test(start_paused = true)]
@@ -252,9 +359,14 @@ async fn the_core_fakes_hold_a_conversation() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_middle_gets_only_the_final_text() {
+async fn the_middle_gets_the_whole_final_text_once() {
     let mid = Arc::new(ScriptedMid::new(|_| vec!["ok".into()]));
+    let finals = |audio| {
+        let parts = vec![(50, Ok(heard("One."))), (50, Ok(heard("Two.")))];
+        timed(drained(audio), parts)
+    };
     Setup {
+        stt: stt(move |_, audio| finals(audio)),
         mid: mid.clone(),
         ..talking()
     }
@@ -264,7 +376,7 @@ async fn the_middle_gets_only_the_final_text() {
         mid.requests(),
         [MidInput::UserText {
             kind: TextKind::Final,
-            text: "hi".into(),
+            text: "One. Two.".into(),
             speculative: false
         }]
     );
@@ -287,6 +399,7 @@ fn a_middle_or_voice_that_does_not_fit_is_refused() {
         plain().with_mid_limit(ms(0)),
         plain().with_tts_limit(ms(0)),
         plain().with_playback_limit(ms(0)),
+        plain().with_max_reply(ms(0)),
     ] {
         assert_eq!(refused(replying_mid(), speaking_tts(), bad), Some(true));
     }
