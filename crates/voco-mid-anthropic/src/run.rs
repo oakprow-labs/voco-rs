@@ -17,7 +17,7 @@ use hyper_util::rt::TokioExecutor;
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::{ClientConfig, RootCertStore};
 use voco_core::{
-    CancelToken, Error, Event, EventStream, MidInput, MidOutput, TextKind, TurnId, Usage,
+    CancelToken, Error, Event, EventStream, History, MidInput, MidOutput, TextKind, TurnId, Usage,
 };
 
 use crate::sse::SseParser;
@@ -27,7 +27,7 @@ const ERROR_BODY_LIMIT: usize = 4096;
 
 pub(crate) type Client = HyperClient<HttpsConnector<HttpConnector>, Full<Bytes>>;
 type Input = BoxStream<'static, Event<MidInput>>;
-type Build = Box<dyn FnOnce(String) -> Request + Send>;
+type Build = Box<dyn FnOnce(History, String) -> Request + Send>;
 
 pub(crate) fn client(base_url: &str) -> Result<Client, Error> {
     let builder = HttpsConnectorBuilder::new();
@@ -95,7 +95,7 @@ pub(crate) fn run<P: Protocol>(
     cancel: CancelToken,
     speculate: bool,
     max_event_bytes: usize,
-    build: impl FnOnce(String) -> Request + Send + 'static,
+    build: impl FnOnce(History, String) -> Request + Send + 'static,
     protocol: P,
 ) -> EventStream<MidOutput> {
     let run = Run {
@@ -163,12 +163,13 @@ impl<P: Protocol> Run<P> {
         let Some(build) = self.build.take() else {
             return self.finish();
         };
-        let Some((turn, text)) = await_request(&mut self.input, &self.cancel, self.speculate).await
+        let Some((turn, history, text)) =
+            await_request(&mut self.input, &self.cancel, self.speculate).await
         else {
             return self.finish();
         };
         self.turn = turn;
-        let request = build(text);
+        let request = build(history, text);
         let mut builder = HttpRequest::builder().method(Method::POST).uri(request.uri);
         for (name, value) in request.headers {
             builder = builder.header(name, value);
@@ -285,7 +286,8 @@ async fn await_request(
     input: &mut Option<Input>,
     cancel: &CancelToken,
     speculate: bool,
-) -> Option<(TurnId, String)> {
+) -> Option<(TurnId, History, String)> {
+    let mut history = History::new();
     let mut cancelled = pin!(cancelled(cancel).fuse());
     let stream = input.as_mut()?;
     loop {
@@ -294,13 +296,14 @@ async fn await_request(
             event = stream.next().fuse() => {
                 let event = event?;
                 match event.kind {
+                    MidInput::History(earlier) => history = earlier,
                     MidInput::UserText { kind: TextKind::Final, text, .. } => {
-                        return Some((event.turn_id, text));
+                        return Some((event.turn_id, history, text));
                     }
                     MidInput::UserText { kind: TextKind::Partial, text, speculative: true }
                         if speculate =>
                     {
-                        return Some((event.turn_id, text));
+                        return Some((event.turn_id, history, text));
                     }
                     MidInput::Cancel(_) => return None,
                     _ => {}
