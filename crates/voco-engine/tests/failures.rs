@@ -2,7 +2,7 @@ mod support;
 
 use futures::StreamExt;
 use support::*;
-use voco_core::{AudioFrame, Error, Event, EventStream, MidOutput, TtsOutput, TurnId};
+use voco_core::{AudioFrame, Error, Event, EventStream, MidOutput, TtsInput, TtsOutput, TurnId};
 use voco_engine::{EngineStage, TurnOutcome};
 
 fn failed(stage: EngineStage, text: &str) -> TurnOutcome {
@@ -345,6 +345,47 @@ async fn a_voice_that_says_it_is_done_without_a_sound_fails_the_turn() {
     let text = "it was done without any audio";
     let out = first_fails(silent, failed(EngineStage::Tts, text)).await;
     assert_eq!(out.history()[..2], [("hi", false), ("hi", false)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_does_not_time_out_while_its_audio_waits_for_playback() {
+    // Each phrase is 8 s long and playback holds 3 s.
+    let setup = Setup {
+        tts: tts(|_, input| voice(input, 80, 8 * RATE as usize, RATE)),
+        options: options().with_tts_limit(ms(1000)),
+        ..talking()
+    };
+    let out = setup.run(25_000).await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    assert_eq!(out.loud(), 16 * RATE as usize);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_takes_text_slowly_has_not_stalled() {
+    // It reads a phrase every 700 ms and speaks after the last one. For the first 14 s more
+    // text waits than its queue holds.
+    let phrases = 30;
+    let items = vec![
+        (0, Ok(delta(&"One two three four five. ".repeat(phrases)))),
+        (0, Ok(done())),
+    ];
+    let slow = |_, input: futures::stream::BoxStream<'static, Event<TtsInput>>| {
+        let read = input.then(|event| async move {
+            tokio::time::sleep(ms(700)).await;
+            event
+        });
+        futures::stream::once(read.collect::<Vec<_>>())
+            .flat_map(|all| voice(futures::stream::iter(all).boxed(), 0, 1600, RATE))
+            .boxed()
+    };
+    let setup = Setup {
+        tts: tts(slow),
+        mid: mid(move |_, input| timed(asked(input), items.clone())),
+        options: options().with_tts_limit(ms(8000)),
+        ..talking()
+    };
+    let out = setup.run(40_000).await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
 }
 
 /// The reply starts at 2650 ms.
