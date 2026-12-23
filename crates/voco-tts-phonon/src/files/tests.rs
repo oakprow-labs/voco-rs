@@ -82,6 +82,16 @@ fn one_changed_byte_is_refused_with_both_hashes() {
 }
 
 #[test]
+fn a_hash_that_differs_only_at_its_end_is_refused() {
+    let dir = Dir::new("end").with("abc.bin", b"abc");
+    let other = ModelFile {
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ae",
+        ..ABC
+    };
+    assert!(check(&dir.0, &[other]).is_err());
+}
+
+#[test]
 fn a_file_that_cannot_be_read_is_refused() {
     let dir = Dir::new("unreadable").with("empty.bin", b"");
     fs::create_dir(dir.0.join("abc.bin")).unwrap();
