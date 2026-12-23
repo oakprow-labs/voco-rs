@@ -469,6 +469,35 @@ fn text_is_read_ahead_only_up_to_a_limit() {
 }
 
 #[test]
+fn old_speeches_stay_few_however_often_the_agent_is_interrupted() {
+    let gate = Gate::default();
+    let long = vec![Step::Audio(2400); 50];
+    let fake = Fake::default().saying("Long.", long);
+    let (tts, counts) = fake.stopping("Long.", &gate).tts();
+    for already in 0..3 {
+        assert_eq!(counts.computing(), already);
+        let mut open = open(&tts, [text(0, "Long.")]);
+        assert!(next(&mut open.run).is_some());
+    }
+    for _ in 0..20 {
+        let mut open = open(&tts, [text(0, "Long.")]);
+        assert!(open.run.next().now_or_never().is_none());
+        thread::sleep(Duration::from_millis(2));
+    }
+    let mut last = open(&tts, [text(0, "Hi."), flush(0)]);
+    assert!(last.run.next().now_or_never().is_none());
+    thread::sleep(WHILE);
+    assert!(last.run.next().now_or_never().is_none());
+    assert_eq!(counts.said().len(), 3);
+    assert_eq!(counts.computing(), 3);
+
+    gate.open();
+    assert_eq!(told(next(&mut last.run).unwrap()).1, 0);
+    wait_until("the old speeches stop", || counts.computing() <= 1);
+    assert_eq!(counts.said().len(), 4);
+}
+
+#[test]
 fn live_runs_speak_side_by_side() {
     let (tts, counts) = Fake::default()
         .saying("Long.", vec![Step::Audio(2400); 50])
