@@ -73,11 +73,10 @@ The public API is provisional (pre-1.0).
 
 ## Tests
 
-`cargo test --workspace --all-features` on fc70c18: 1465 passed, 0 failed,
+`cargo test --workspace --all-features` on 7ffd138: 1489 passed, 0 failed,
 1 ignored (`earshot_reports_no_speech_in_the_hiss_clip`, earshot issue #9),
-over 137 test targets and doc-test runs. From the log of the `push check` job of
-CI push run 51016253265 (Linux) on that commit. It is measured again on the
-release pull request's own commit.
+over 138 test targets and doc-test runs. From the log of the `check` job of
+CI run 51209071931 (Linux) of #131. The commits after it change docs only.
 
 ## Docs
 
