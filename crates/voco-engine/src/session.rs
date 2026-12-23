@@ -88,8 +88,8 @@ pub(crate) struct Session<'a, V: Vad> {
     frames: u64,
     /// The latest audio while listening, for the lead of an utterance.
     recent: VecDeque<Vec<f32>>,
-    /// The microphone is ignored before this time.
-    listen_from: Instant,
+    /// When the last reply that was heard ended. The microphone is ignored for a while after it.
+    replied_at: Option<Instant>,
     /// Audio was thrown away, so the endpointer has to start afresh.
     skipped: bool,
     /// The audio engine's count of lost samples when it was last looked at.
@@ -123,7 +123,7 @@ impl<'a, V: Vad> Session<'a, V> {
             captured_at: now,
             frames: 0,
             recent: VecDeque::new(),
-            listen_from: now,
+            replied_at: None,
             skipped: true,
             lost: 0,
             vad_failing: false,
@@ -147,6 +147,10 @@ impl<'a, V: Vad> Session<'a, V> {
                 self.end_turn(TurnOutcome::Stopped)?;
             } else {
                 let input = poll_fn(|cx| self.poll_input(cx, &mut tick)).await;
+                // The stop may have come while a stage was computing, whose result is then too late.
+                if stop.is_cancelled() {
+                    continue;
+                }
                 if let Err(outcome) = self.step(input, Instant::now()) {
                     self.end_turn(outcome)?;
                 }
@@ -209,7 +213,9 @@ impl<'a, V: Vad> Session<'a, V> {
     /// Whether the microphone is being listened to.
     fn is_open(&self, now: Instant) -> bool {
         match &self.phase {
-            Phase::Listening => now >= self.listen_from,
+            Phase::Listening => self
+                .replied_at
+                .is_none_or(|at| now - at >= self.engine.options.listen_delay),
             Phase::Hearing(hearing) => hearing.closed_at.is_none(),
             Phase::Replying(_) => false,
         }
@@ -452,7 +458,7 @@ impl<'a, V: Vad> Session<'a, V> {
                 reply.silence(&mut self.talk, now);
             }
             if reply.has_played() {
-                self.listen_from = now + self.engine.options.listen_delay;
+                self.replied_at = Some(now);
             }
         }
         // The rest of an utterance that failed is not a new one, so it waits for a silence.
