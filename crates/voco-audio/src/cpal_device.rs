@@ -246,7 +246,8 @@ impl CpalInput {
         Ok(())
     }
 
-    /// Every device that can record, by name. One without a readable name is left out.
+    /// Every device that can record, the default first, with its name. One without a readable name
+    /// is left out.
     fn devices() -> Result<Vec<(String, Device)>, AudioError> {
         let host = cpal::default_host();
         let inputs = host
@@ -254,6 +255,7 @@ impl CpalInput {
             .map_err(|e| device_error("list of input devices", e))?;
         Ok(host
             .default_input_device()
+            .filter(DeviceTrait::supports_input)
             .into_iter()
             .chain(inputs)
             .filter_map(|device| {

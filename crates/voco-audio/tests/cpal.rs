@@ -103,11 +103,12 @@ fn an_unknown_microphone_is_a_device_error_that_names_it() {
 
 #[test]
 fn a_microphone_delivers_sound_at_its_own_rate_and_starts_only_once() {
-    let Some(name) = microphones().into_iter().next() else {
-        println!("skipping: no microphone");
+    // Without a sound card ALSA still lists devices that make up zeros, so ask for the defaults.
+    if open().expect("opening the default devices").is_none() {
         return;
-    };
-    let mut microphone = CpalInput::open(&name).expect("opening a listed microphone");
+    }
+    let names = microphones();
+    let mut microphone = CpalInput::open(&names[0]).expect("opening the default microphone");
     assert!(microphone.sample_rate() > 0);
     assert!(microphone.channels() > 0);
     let captured = Arc::new(AtomicU64::new(0));
