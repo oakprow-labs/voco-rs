@@ -277,6 +277,8 @@ impl Setup {
         });
         let run = timeout(ms(drop_ms.min(1_000_000)), run);
         let history = tokio::select! {
+            // In a fixed order, or things due at the same millisecond would run in a random one.
+            biased;
             result = run => result.map(|history| history.unwrap()).unwrap_or_default(),
             () = world => unreachable!(),
             () = stopper => unreachable!(),
