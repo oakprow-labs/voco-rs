@@ -48,6 +48,8 @@ pub(crate) struct Reply {
     /// The playback counter when the reply began.
     base: u64,
     played: u64,
+    began: Instant,
+    /// When the middle last gave text, or was last held back.
     mid_since: Instant,
     tts_since: Instant,
     playback_since: Instant,
@@ -92,6 +94,7 @@ impl Reply {
             resampler: None,
             unplayed: Vec::new(),
             played: 0,
+            began: now,
             mid_since: now,
             tts_since: now,
             playback_since: now,
@@ -130,15 +133,12 @@ impl Reply {
             MidOutput::TextDelta { text } if !text.is_empty() => {
                 self.mid_since = now;
                 talk.mark(self.turn, Mark::FirstMidToken, now);
-                for phrase in self.chunker.push(talk.time(now), &text) {
-                    self.say(phrase.into());
-                }
+                let phrases = self.chunker.push(talk.time(now), &text);
+                self.unsent.extend(phrases.into_iter().map(TtsInput::from));
             }
             MidOutput::Done { .. } => {
                 self.mid = None;
-                if let Some(phrase) = self.chunker.flush() {
-                    self.say(phrase.into());
-                }
+                self.unsent.extend(self.chunker.flush().map(TtsInput::from));
                 if self.tts.is_some() || !self.unsent.is_empty() {
                     self.unsent.push_back(TtsInput::Flush);
                 }
@@ -181,10 +181,11 @@ impl Reply {
             }
             TtsOutput::Done if self.flushed => {
                 self.tts = None;
-                if let Some((_, resampler)) = &mut self.resampler {
-                    let tail = resampler.finish().map_err(audio_failed)?;
-                    self.unplayed.extend(tail);
-                }
+                let Some((_, resampler)) = &mut self.resampler else {
+                    return Err(broken(stage, "it was done without any audio"));
+                };
+                let tail = resampler.finish().map_err(audio_failed)?;
+                self.unplayed.extend(tail);
             }
             _ => {}
         }
@@ -201,8 +202,11 @@ impl Reply {
         talk: &mut Talk,
         now: Instant,
     ) -> Result<(), TurnOutcome> {
-        if let Some(phrase) = self.chunker.tick(talk.time(now)) {
-            self.say(phrase.into());
+        // Text that waits only because the middle is held back has not stalled.
+        if now - self.mid_since >= self.chunker.config().max_idle()
+            && let Some(phrase) = self.chunker.tick(talk.time(now))
+        {
+            self.unsent.push_back(phrase.into());
         }
         self.send_text(tts, talk, now)?;
         self.send_audio();
@@ -216,6 +220,12 @@ impl Reply {
             && drained
         {
             return Err(TurnOutcome::Completed);
+        }
+        if now - self.began >= options.max_reply {
+            return Err(TurnOutcome::TimedOut {
+                stage: self.unfinished(),
+                limit: options.max_reply,
+            });
         }
         let mid_waits = self.mid.is_some() && self.unsent.is_empty();
         let tts_waits = self.tts.is_some()
@@ -256,11 +266,14 @@ impl Reply {
         _ = self.follow_playback(talk, now);
     }
 
-    /// Queues a phrase. White space alone has no sound, and leaving it out keeps the byte
-    /// ranges right, because they count only text that was sent.
-    fn say(&mut self, input: TtsInput) {
-        if !matches!(&input, TtsInput::Text { delta } if delta.trim().is_empty()) {
-            self.unsent.push_back(input);
+    /// The first stage that is not done.
+    fn unfinished(&self) -> EngineStage {
+        if self.mid.is_some() {
+            EngineStage::Mid
+        } else if self.tts.is_some() {
+            EngineStage::Tts
+        } else {
+            EngineStage::Playback
         }
     }
 

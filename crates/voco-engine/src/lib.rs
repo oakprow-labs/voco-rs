@@ -14,6 +14,10 @@
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
 //!   stream. Every `Partial` is settled by a later `Final`, or taken back by an empty one. A
 //!   backend that ends its stream before the audio closes hears nothing more of the utterance.
+//! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
+//!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
+//!   last audio. Either is an error if its stream ends first. A reply is cut off at
+//!   [`EngineOptions::max_reply`].
 //! - **Keep the model loaded.** Every turn starts a new run of each stage, so a backend loads
 //!   its model once and shares it between runs.
 //! - **Watch the cancel token.** The engine lets go of a run without waiting for it. A thread

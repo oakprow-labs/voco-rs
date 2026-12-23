@@ -67,9 +67,9 @@ pub enum TurnOutcome {
         /// Its error.
         error: Error,
     },
-    /// A stage kept the engine waiting for as long as its limit allows.
+    /// A stage kept the engine waiting for as long as its limit allows, or the reply was cut off at its longest.
     TimedOut {
-        /// The stage that was waited for.
+        /// The stage that was waited for. For a reply that was too long, the first stage that was not done.
         stage: EngineStage,
         /// The limit that passed.
         limit: Duration,

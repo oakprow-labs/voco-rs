@@ -846,6 +846,21 @@ again is lost.
 
 **Source.** The engine's listening-half pull request.
 
+### A reply counts as spoken when the voice says it is done
+
+**Limit.** `HalfDuplexEngine` fails a voice that is done without any audio, but
+not one that leaves out some of the text. The turn is then `Completed` and the
+history has the whole reply.
+
+**When it matters.** With a voice that skips what it cannot say, such as an
+emoji, or that drops a phrase on an error of its own.
+
+**Options.** Compare the last `covers_text_range` with the text that was sent and
+report the difference (recommended; it needs voices that report real ranges);
+trust the voice, as now.
+
+**Source.** The engine's reply-half pull request.
+
 ### The engine always sends whole phrases to the voice
 
 **Limit.** `HalfDuplexEngine` runs every reply through the `TextChunker`, while
