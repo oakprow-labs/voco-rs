@@ -72,8 +72,9 @@ async fn dropping_the_run_at_any_stage_leaves_nothing_running() {
 #[tokio::test(start_paused = true)]
 async fn nothing_more_is_heard_after_a_stop() {
     let out = Fakes::new().setup().run(2950).await;
-    // The reply starts at 2885 ms; the device then runs on for 500 ms.
-    assert!((960..=1120).contains(&out.loud()), "{}", out.loud());
+    // The device takes 10 ms of the reply at 2885 ms and at every tenth millisecond after it.
+    // The stop is noticed by 2960 ms, so it plays eight times; it then runs on for 500 ms.
+    assert_eq!(out.loud(), 8 * 160);
 }
 
 #[tokio::test]
