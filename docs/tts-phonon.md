@@ -38,14 +38,18 @@ let tts = PhononTts::open("phonon-31m-en", PhononOptions::default())?;
 - Each `TtsInput::Text` is spoken on its own, so send whole phrases or
   sentences, not single words.
 - `Flush` is answered with `Done` once everything before it has been spoken.
-- Text without a letter or digit, such as an emoji, makes no sound.
+- Text without a letter or digit that the model can read, such as an emoji,
+  makes no sound.
 - A phrase counts as heard once its last sample has played; the model gives no
-  times for words.
+  times for words. Silent text counts as heard with the next phrase, so at the
+  very end of a turn it never does.
 - The cancel token, `TtsInput::Cancel` and dropping the stream all end a run at
-  once. The next run starts without waiting for the old one, unless three
-  cancelled speeches are still stopping.
-- `PhononOptions::temperature` (default 0.3) sets how much the voice varies.
-  Two readings of the same text are not the same audio.
+  once. The next run starts without waiting for the old one, unless three or
+  more cancelled speeches are still stopping.
+- When the caller stops taking audio, the model pauses once its queues are full,
+  which can be several seconds of audio ahead.
+- `PhononOptions::temperature` (default 0.3) sets how freely the voice varies. Two
+  readings of the same text sound alike but are not equal sample for sample.
 
 ## Build for AVX2
 
@@ -56,7 +60,8 @@ runs. On x86-64, build your program with:
 RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release
 ```
 
-Such a program needs a CPU with AVX2 and crashes on one without it. A library cannot set the flag for you. If it was missing,
+Such a program needs a CPU with AVX2 and crashes on one without it. A library
+cannot set the flag for you. If it was missing,
 `voco_tts_phonon::BUILT_WITHOUT_AVX2` is `true`, and your program can say so.
 Other architectures need no flag. A debug build is far too slow to talk to.
 
@@ -86,6 +91,13 @@ An earlier trial on a smaller and busier machine took 54 to 104 ms with the flag
 and 360 to 450 ms without it. Not measured: a quiet machine, ARM, macOS,
 Windows, and playback through a real device.
 
+## Memory
+
+In a stress run on Linux, with very long texts and more than a thousand
+interruptions, the process stayed at about 570 to 750 MB and did not grow from
+one interruption to the next. With `MALLOC_ARENA_MAX=2` set before it started,
+which limits the memory pools of glibc, it stayed at about 360 to 385 MB.
+
 ## Check it with the real model
 
 The usual tests need no model. One test speaks with it, and runs only when it is
@@ -106,7 +118,11 @@ RAYON_NUM_THREADS=2 VOCO_PHONON_DIR=/path/to/phonon-31m-en \
   listeners about who is speaking, and not to clone a voice without consent, and
   to tell listeners that speech is synthetic where that matters to them.
 - The card does not say what the model was trained on or who recorded the voice.
+- It is not known whether the model reuses weights of Kyutai's Pocket TTS or its
+  Mimi codec. The card says that Phonon builds on both, and no more. Those
+  weights are [CC BY 4.0](https://huggingface.co/kyutai/pocket-tts), and their
+  card has a "Prohibited use" section. [NOTICE](../NOTICE) credits Kyutai.
 - The model runs on [`ptts`](https://crates.io/crates/ptts) 0.10.0
   (MIT OR Apache-2.0), in pure Rust. Its downloads, audio decoders, GPU backends
   and C code are behind features that are off, and a test fails if any crate in
-  the workspace turns one on.
+  the workspace turns one on, for any target.
