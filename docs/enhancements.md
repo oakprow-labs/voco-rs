@@ -884,6 +884,23 @@ trust the voice, as now.
 
 **Source.** The engine's reply-half pull request.
 
+### A stop can miss the last buffer the device took
+
+**Limit.** The device's callback takes samples from the playback queue first and
+adds them to the played count afterwards. If a stop or a failure reads the count
+between the two, that buffer is not counted as heard.
+
+**When it matters.** Only when a phrase ended in that very buffer: the history
+then leaves the phrase out. The gap is a few instructions wide. A reply that plays
+to its end is not affected, because the engine waits for the count.
+
+**Options.** Accept it (recommended); let `PlaybackBuffer::flush` return a count
+that includes a render still in progress, which makes the two sides wait for each
+other or adds a generation counter.
+
+**Source.** The engine's reply-half pull request; read from the code of
+`crates/voco-audio/src/playback.rs`, not reproduced.
+
 ### The engine always sends whole phrases to the voice
 
 **Limit.** `HalfDuplexEngine` runs every reply through the `TextChunker`, while

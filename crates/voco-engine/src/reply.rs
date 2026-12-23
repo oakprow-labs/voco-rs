@@ -216,9 +216,9 @@ impl Reply {
         }
         self.send_text(tts, talk, now)?;
         self.send_audio();
-        // Read before the counter, so that a reply seen to be over has been counted in full.
-        let drained = self.playback.is_empty();
         self.follow_playback(talk, now)?;
+        // The device empties the queue before it counts, so only the count tells what has played.
+        let drained = self.played >= self.queued;
         if self.mid.is_none()
             && self.unsent.is_empty()
             && self.tts.is_none()
