@@ -16,6 +16,10 @@ on:
 
 permissions: {}
 
+# Without this, a scheduled or manual run on main may write the caches that
+# other workflows restore. Nothing here uses a cache.
+cache-mode: none
+
 concurrency:
   group: scorecard
   cancel-in-progress: false
@@ -24,8 +28,8 @@ jobs:
   scorecard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # A public repository can be read without a permission.
     permissions:
-      contents: read
       security-events: write # code scanning upload
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
