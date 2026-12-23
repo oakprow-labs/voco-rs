@@ -1945,6 +1945,7 @@ dependencies = [
 name = "voco-tts-phonon"
 version = "0.2.0"
 dependencies = [
+ "futures",
  "sha2",
  "voco-core",
 ]
