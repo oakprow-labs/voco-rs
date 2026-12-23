@@ -23,6 +23,17 @@ impl WenetModel {
             Self::Int8 => &[INT8, TOKENS],
         }
     }
+
+    /// Reads the files from `dir`: the network, and the text of the token table.
+    pub(crate) fn read(self, dir: &Path) -> Result<(Vec<u8>, String), Error> {
+        let network = match self {
+            Self::Fp32 => FP32,
+            Self::Int8 => INT8,
+        };
+        let tokens = String::from_utf8(TOKENS.read(dir)?)
+            .map_err(|_| Error::Backend("the token table is not UTF-8".into()))?;
+        Ok((network.read(dir)?, tokens))
+    }
 }
 
 /// One file of a [`WenetModel`], pinned to exact contents.

@@ -1,30 +1,62 @@
-//! Streaming English speech-to-text with a WeNet conformer.
+//! Streaming English speech-to-text on the CPU, with WeNet's U2++ conformer for LibriSpeech.
 //!
-//! Work in progress: the crate has the parts around the model, not yet the model step that joins
-//! them into an `Stt` stage. [`Fbank`] turns audio into the features the model reads, and
-//! [`WenetModel::files`] lists the files it is loaded from.
+//! [`WenetStt`] is an [`Stt`](voco_core::Stt) stage. The model runs in pure Rust, on
+//! [`rten`](https://github.com/robertknight/rten).
+//!
+//! # Use
+//!
+//! Get the files that [`WenetModel::files`] lists into one directory; this crate never downloads
+//! them. Load the stage once and start a run for each utterance:
+//!
+//! ```no_run
+//! use futures::StreamExt;
+//! use futures::stream::BoxStream;
+//! use voco_core::{AudioFrame, CancelToken, Error, Stt, SttEvent};
+//! use voco_stt_wenet::{WenetModel, WenetOptions, WenetStt};
+//!
+//! async fn transcribe(speech: BoxStream<'static, AudioFrame>) -> Result<(), Error> {
+//!     for file in WenetModel::default().files() {
+//!         println!("{} from {}, SHA-256 {}", file.name, file.url, file.sha256);
+//!     }
+//!     let stt = WenetStt::load("models/wenet", WenetOptions::default())?;
+//!     let mut events = stt.run(speech, CancelToken::new());
+//!     while let Some(event) = events.next().await {
+//!         match event?.kind {
+//!             SttEvent::Partial { text, .. } => println!("... {text}"),
+//!             SttEvent::Final { text, .. } => println!("{text}"),
+//!             _ => {}
+//!         }
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! End the audio stream when the speech ends, as a voice activity detector reports it: that is
+//! what brings the final transcript. Start the stream a little before the speech, so that its
+//! first sound is not cut.
+//!
+//! Build with optimisation. A debug build of the model is many times slower than speech.
+//!
+//! # Limits
+//!
+//! The model knows only English read aloud in quiet rooms. It makes many errors in noise and
+//! writes neither punctuation nor capitals, and its partials come every 640 ms.
+//!
+//! # Another model
+//!
+//! [`Fbank`] makes the features on its own, for any model that reads Kaldi's 80 log-mel bins.
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the model step to come")
-)]
 mod chunker;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the model step to come")
-)]
 mod ctc;
 mod fbank;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the model step to come")
-)]
 mod files;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the model step to come")
-)]
+mod network;
+mod options;
+mod run;
+mod stt;
 mod tokens;
 
 pub use fbank::Fbank;
 pub use files::{ModelFile, WenetModel};
+pub use options::WenetOptions;
+pub use stt::WenetStt;

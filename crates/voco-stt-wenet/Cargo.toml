@@ -14,5 +14,12 @@ categories = ["multimedia::audio"]
 workspace = true
 
 [dependencies]
+voco-audio = { version = "0.2.0", path = "../voco-audio" }
 voco-core = { version = "0.2.0", path = "../voco-core" }
+futures = "0.3.34"
+rten = "=0.28.0"
+rten-tensor = "=0.28.0"
 sha2 = "0.11.3"
+
+[dev-dependencies]
+voco-testdata = { version = "0.2.0", path = "../voco-testdata" }

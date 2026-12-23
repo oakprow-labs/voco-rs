@@ -1,0 +1,64 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use futures::stream::BoxStream;
+use voco_core::{AudioFrame, CancelToken, Capabilities, Error, EventStream, Stt, SttEvent};
+
+use crate::network::Network;
+use crate::tokens::Tokens;
+use crate::{Fbank, WenetOptions, run};
+
+/// A streaming English speech-to-text stage. Its runs share one loaded model.
+///
+/// A run transcribes one utterance: the audio stream has to end where the speech does. Until then
+/// the run sends a [`SttEvent::Partial`] after each 640 ms of audio that adds text, with all of
+/// the text so far; then it sends exactly one [`SttEvent::Final`], with empty text if it heard no
+/// words, and ends. The text is in lower case and without punctuation, and it only ever grows, so
+/// there is no [`SttEvent::Revision`]. The stage does not judge when speech starts, stops or ends
+/// a turn. The events carry [`TurnId(0)`](voco_core::TurnId), since a run is not told its turn.
+///
+/// Audio at another rate than 16 kHz is resampled; a rate that changes within a run is
+/// [`Error::Unsupported`]. Each run computes on a thread of its own, so a poll never blocks.
+/// Once the cancel token is set or the stream is dropped, nothing more is sent and the thread
+/// stops after the chunk it is computing.
+pub struct WenetStt {
+    network: Arc<dyn Network>,
+    tokens: Arc<Tokens>,
+}
+
+impl WenetStt {
+    /// Loads the model from the directory `dir`, which must hold the
+    /// [files](crate::WenetModel::files) of `options.model`. This takes a moment and reads
+    /// nothing from the network.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Backend`] if a file is missing or is not the pinned one. The text then
+    /// names the file, where to get it and its checksum.
+    pub fn load(dir: impl AsRef<Path>, options: WenetOptions) -> Result<Self, Error> {
+        options.model.read(dir.as_ref())?;
+        Err(Error::Backend("not written yet".into()))
+    }
+}
+
+impl Stt for WenetStt {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+            .takes_audio(true)
+            .emits_text(true)
+            .sample_rates(vec![Fbank::SAMPLE_RATE])
+    }
+
+    fn run(
+        &self,
+        audio: BoxStream<'static, AudioFrame>,
+        cancel: CancelToken,
+    ) -> EventStream<SttEvent> {
+        run::start(
+            Arc::clone(&self.network),
+            Arc::clone(&self.tokens),
+            audio,
+            cancel,
+        )
+    }
+}
