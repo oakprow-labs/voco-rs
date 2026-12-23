@@ -16,8 +16,9 @@
 > [!WARNING]
 > voco-rs is a pre-alpha project and a work in progress. Its API changes
 > without notice, nothing is published, and it is not ready for use. There is
-> no speech-to-text or text-to-speech backend and no command-line tool yet, and
-> the real audio device backend has not been validated on hardware.
+> no speech-to-text backend and no command-line tool yet, the only
+> text-to-speech backend is provisional, and the real audio device backend has
+> not been validated on hardware.
 
 voco-rs is meant to let a program listen, think and speak at once: the user can
 interrupt the agent, and the agent hears and answers while it is still talking.
@@ -37,6 +38,9 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 - **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
   The current `earshot` backend's training data is undocumented; releases use
   it until our own VAD replaces it.
+- **A provisional text-to-speech backend.** `voco-tts-phonon` speaks English
+  with the Phonon 31m model on the CPU, from model files you download
+  yourself; see [tts-phonon.md](docs/tts-phonon.md).
 - **Test data.** A manifest of pinned real clips (LibriSpeech, LibriTTS,
   LJ Speech, MUSAN and AMI) with SHA-256 checksums, fetched at test time by our
   own download client and cached outside the repository. Only small generated
@@ -55,9 +59,11 @@ playing, overlap handling, speculative generation, a latency benchmark, an echo 
 `sonora`) and an out-of-process adapter over stdio. Coded but checked only
 against fakes and scripted servers: the Anthropic and OpenAI-compatible
 middles, the wire format and C ABI, the MCP and AG-UI integrations, and the
-WebSocket adapter transport and host. Not yet: any speech-to-text or
-text-to-speech backend, language bindings, the demo app, a client-facing
-WebSocket and the speculator in the async engine.
+WebSocket adapter transport and host. The Phonon text-to-speech backend is
+tested on a fake speech engine in CI; its test with the real model runs only
+where the model files are. Not yet: any speech-to-text backend, language
+bindings, the demo app, a client-facing WebSocket and the speculator in the
+async engine.
 
 Current focus: the first speech backends (M6), alongside the remaining
 bindings and agent-framework adapters.
@@ -93,7 +99,7 @@ from 60%, Partial below that, Missing at 0.
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
-| Speech backends | Missing | No speech-to-text or text-to-speech backend works yet (M6) |
+| Speech backends | Missing | No speech-to-text backend yet, and not the spec's Kokoro text-to-speech backend (M6). The provisional [Phonon](docs/tts-phonon.md) backend is not in the score yet |
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
@@ -151,8 +157,8 @@ flowchart LR
 
 M1, M2, M3, M4, M4a, M4b, M5 and M8 are done (✅); M3's hardware run is deferred. The bindings
 (M3b), full duplex (M7) and latency (M9) are in progress (🚧), with their first
-parts merged on the fake backends. The first STT and TTS backends (M6) are
-planned (🔜).
+parts merged on the fake backends. The first STT and TTS backends of the spec
+(M6) are planned (🔜); the Phonon TTS backend is a provisional one beside them.
 The arrows are a simplified reading of the order, not a checked dependency list; every milestone's acceptance check is in
 section 8 of the [spec](docs/spec.md), and [docs/plan.md](docs/plan.md) lists
 them all.
