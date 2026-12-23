@@ -45,6 +45,9 @@ fn a_perfect_reading_has_no_wrong_words_in_either_round() {
     for line in LINES {
         assert_eq!(summary.matches(line).count(), 2, "{line}");
     }
+    // At the sound check, after each line and for each round.
+    let levels = printed.matches("dB above the background").count();
+    assert_eq!(levels, 1 + 2 * LINES.len() + 2);
     assert!(printed.contains("The fake model is never wrong."));
     assert!(printed.contains("rough check"));
 }
@@ -132,7 +135,7 @@ fn the_microphone_can_be_chosen_by_number() {
     let microphones = Studio::new(&[BUILT_IN, ("USB Microphone", 44_100)]);
     let steps = vec![(None, "3"), (None, "0"), (None, "x"), (None, "2")];
     let (_, printed) = run_test(&microphones, &FakeStt::perfect(0), steps);
-    assert!(printed.contains("1  Built-in Microphone (the Mac's own choice)"));
+    assert!(printed.contains("1  Built-in Microphone (the system's own choice)"));
     assert!(printed.contains("2  USB Microphone"));
     assert_eq!(printed.matches("There is no number").count(), 3);
     assert_eq!(microphones.opened(), ["USB Microphone"]);
