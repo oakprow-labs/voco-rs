@@ -4,8 +4,8 @@
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct PhononOptions {
-    /// How much the voice varies from one reading to the next: finite and 0.0 or more, where
-    /// 0.0 always takes the likeliest sound. Default 0.3.
+    /// How freely the voice varies: finite and 0.0 or more, where 0.0 always takes the
+    /// likeliest sound. Default 0.3.
     pub temperature: f32,
 }
 
