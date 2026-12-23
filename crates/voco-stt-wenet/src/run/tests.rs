@@ -164,6 +164,21 @@ fn audio_at_another_rate_is_resampled() {
 }
 
 #[test]
+fn the_last_samples_held_by_the_resampler_are_heard() {
+    let script: [&[usize]; 2] = [&[1], &[3]];
+    for (samples, text, end_ms) in [
+        (3 * STEP_SAMPLES, "stuff", 40),
+        (3 * STEP_SAMPLES + 3, "stuff it", 80),
+    ] {
+        assert_eq!(
+            Fake::new(&script).hear(silence(samples, 48_000)),
+            [last(0, text, 0, end_ms)],
+            "{samples} samples"
+        );
+    }
+}
+
+#[test]
 fn a_rate_that_changes_or_cannot_be_used_is_refused() {
     let odd = [silence(160, 16_000), silence(160, 48_000)].concat();
     for audio in [odd, vec![AudioFrame::new(vec![0.0; 160], 0)]] {
@@ -288,6 +303,33 @@ fn dropping_the_events_stops_the_chunks() {
     drop(release);
     until(|| Arc::strong_count(&held) == 1);
     assert_eq!(fake.scored(), 1);
+}
+
+#[test]
+fn a_run_nobody_wants_stops_within_a_long_frame() {
+    for dropped in [false, true] {
+        let (release, wait) = channel::<()>();
+        let wait = Mutex::new(wait);
+        let fake = Fake::new(&[]).on_chunk(move |_| {
+            _ = wait.lock().expect("the lock").recv();
+            Ok(())
+        });
+        let held = Arc::new(());
+        let audio_holds = Arc::clone(&held);
+        let frame = AudioFrame::new(vec![0.0; 5 * STEP_SAMPLES], 16_000);
+        let audio = stream::iter([frame]).inspect(move |_| _ = &audio_holds);
+        let cancel = CancelToken::new();
+        let (fake, events) = fake.start(audio.boxed(), &cancel);
+        until(|| fake.scored() == 1);
+        let events = (!dropped).then_some(events);
+        if !dropped {
+            cancel.cancel();
+        }
+        drop(release);
+        until(|| Arc::strong_count(&held) == 1);
+        assert_eq!(fake.scored(), 1, "dropped: {dropped}");
+        drop(events);
+    }
 }
 
 fn until(done: impl Fn() -> bool) {
