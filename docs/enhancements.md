@@ -225,6 +225,20 @@ Not a milestone yet: it waits on the owner's decision.
 
 ## Speech-to-text
 
+### The microphone test does not see gaps in the sound
+
+**Limit.** `CpalInput`, which the [microphone test](mic-test.md) uses, does not
+report errors of a running stream. A moment of sound that the system drops shows
+only as a wrong word, and an unplugged microphone only when a recording stays
+empty.
+
+**When it matters.** If the test finds many wrong words on a busy computer.
+
+**Options.** Count the errors as `CpalDevice::stream_errors` does and show them
+after the line (recommended, once someone has seen it happen); leave it.
+
+**Source.** The microphone test pull request.
+
 ### WeNet: many errors in noise
 
 **Limit.** The model of `voco-stt-wenet` was trained on read speech without

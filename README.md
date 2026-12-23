@@ -132,6 +132,7 @@ the next release.
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
 | [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |
 | [`voco-stt-wenet`](crates/voco-stt-wenet) | A speech-to-text stage for WeNet's streaming English model on the CPU, and its log-mel features (`Fbank`); temporary and [held back from releases](docs/stt-wenet.md#temporary-and-held-back-from-releases); the model files are yours to download, see [stt-wenet.md](docs/stt-wenet.md) |
+| [`voco-mic-test`](crates/voco-mic-test) | A test to run by hand: read ten lines into a real microphone and see which words speech-to-text got wrong; see [mic-test.md](docs/mic-test.md) |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |
 | [`voco-wire`](crates/voco-wire) | The provisional versioned JSON wire format for events |
 | [`voco-ffi`](crates/voco-ffi) | The safe session facade under the C ABI, over a scripted conversation; meant to be shared by the later bindings |
