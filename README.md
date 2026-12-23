@@ -9,7 +9,7 @@
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
-[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md) · [Plan](docs/plan.md) · [Decisions](docs/decisions/) · [Enhancements](docs/enhancements.md)
+[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md) · [Plan](docs/plan.md) · [Decisions](docs/adr/) · [Enhancements](docs/enhancements.md)
 
 </div>
 
@@ -116,6 +116,7 @@ the next release.
 | [`voco-core`](crates/voco-core) | The traits, `Capabilities`, events, the event bus, the turn manager, and the scripted fakes and conversation harness used in tests |
 | [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad`, the silence `Endpointer` and the end-of-turn hold logic |
+| [`voco-engine`](crates/voco-engine) | `HalfDuplexEngine`: a spoken conversation, one side at a time, over any `Stt`, `Mid` and `Tts`; tested on fakes, without barge-in |
 | [`voco-tts-phonon`](crates/voco-tts-phonon) | A text-to-speech stage for the Phonon 31m English model on the CPU; in progress, tested on a fake speech engine, and no model is connected yet |
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
 | [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |

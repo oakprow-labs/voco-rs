@@ -33,6 +33,16 @@ fn default_config_is_48_khz_with_ten_millisecond_buffers() {
 }
 
 #[test]
+fn the_engine_tells_the_rate_it_plays_at() -> Result<(), AudioError> {
+    for rate in [16_000, 44_100, 48_000] {
+        let mut device = FakeDevice::new(DeviceConfig::new(rate, BUFFER));
+        let engine = AudioEngine::start(&mut device, EngineConfig::default())?;
+        assert_eq!(engine.playback_sample_rate(), rate);
+    }
+    Ok(())
+}
+
+#[test]
 fn the_engine_rejects_an_empty_device_buffer() {
     let mut device = FakeDevice::new(DeviceConfig::new(RATE, 0));
     assert!(matches!(
