@@ -131,24 +131,62 @@ fn failed(error: impl std::fmt::Display) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
     use std::path::Path;
 
     use super::*;
     use crate::WenetModel;
 
+    fn onnx() -> Option<Vec<u8>> {
+        let Some(dir) = std::env::var_os("VOCO_STT_WENET_DIR") else {
+            eprintln!("skipped: set VOCO_STT_WENET_DIR to the directory of the model files to run");
+            return None;
+        };
+        let (onnx, _) = WenetModel::Fp32.read(Path::new(&dir)).expect("the files");
+        Some(onnx)
+    }
+
     /// Once this fails, `rten` loads the export correctly and `load` can optimise it.
     #[test]
     fn the_optimiser_still_breaks_the_model() {
-        let Some(dir) = std::env::var_os("VOCO_STT_WENET_DIR") else {
-            eprintln!("skipped: set VOCO_STT_WENET_DIR to the directory of the model files to run");
-            return;
-        };
-        let (onnx, _) = WenetModel::Fp32.read(Path::new(&dir)).expect("the files");
+        let Some(onnx) = onnx() else { return };
         let score = |optimize| {
             let network = Wenet::load_with(onnx.clone(), NonZeroUsize::MIN, optimize)?;
             network.score(&[[0.0; Fbank::BINS]; CHUNK_FRAMES], &mut Memory::default())
         };
         assert_eq!(score(false).map(|ids| ids.len()), Ok(OUTPUT_FRAMES));
         assert!(score(true).is_err());
+    }
+
+    /// What the model remembers of the newest chunk depends on all it could look back on.
+    #[test]
+    fn the_model_looks_back_on_the_chunks_it_has_seen_and_no_further() {
+        let Some(onnx) = onnx() else { return };
+        let network = Wenet::load(onnx, NonZeroUsize::MIN).expect("the model");
+        let newest = |memory: &mut Memory| {
+            network
+                .score(&[[10.0; Fbank::BINS]; CHUNK_FRAMES], memory)
+                .expect("tokens");
+            let newest = CACHE_FRAMES - OUTPUT_FRAMES..;
+            memory.attention.slice((.., .., newest)).to_vec()
+        };
+        let after = |chunks, marked: Range<usize>| {
+            let mut memory = Memory {
+                chunks,
+                ..Memory::default()
+            };
+            memory.attention.slice_mut((.., .., marked)).fill(1.0);
+            newest(&mut memory)
+        };
+        let filled = CACHE_FRAMES - OUTPUT_FRAMES;
+        assert!(after(0, 0..CACHE_FRAMES) == after(0, 0..0));
+        assert!(after(1, 0..filled) == after(1, 0..0));
+        assert!(after(1, filled..filled + 1) != after(1, 0..0));
+
+        let mut memory = Memory::default();
+        let first = newest(&mut memory);
+        newest(&mut memory);
+        let before = CACHE_FRAMES - 2 * OUTPUT_FRAMES..CACHE_FRAMES - OUTPUT_FRAMES;
+        assert!(memory.attention.slice((.., .., before)).to_vec() == first);
     }
 }
