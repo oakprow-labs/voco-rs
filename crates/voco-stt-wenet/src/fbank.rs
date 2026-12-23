@@ -93,7 +93,7 @@ impl Fbank {
                 .zip(&filter.weights)
                 .map(|((re, im), weight)| weight * (re * re + im * im))
                 .sum();
-            *bin = energy.max(f32::EPSILON).min(f32::MAX).ln();
+            *bin = energy.max(f32::EPSILON).ln().min(f32::MAX.ln());
         }
         bins
     }
