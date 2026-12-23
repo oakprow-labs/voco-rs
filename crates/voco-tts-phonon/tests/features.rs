@@ -2,6 +2,8 @@
 //! features of the speech crates would add native code, downloads or licences we have not
 //! checked, so this pins the ones that are on across the whole workspace.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeMap;
 use std::process::Command;
 

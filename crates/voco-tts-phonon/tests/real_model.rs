@@ -3,6 +3,8 @@
 //!
 //! VOCO_PHONON_DIR=<directory> cargo test --release -p voco-tts-phonon --test real_model -- --nocapture
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::time::Instant;
 
 use futures::executor::block_on;

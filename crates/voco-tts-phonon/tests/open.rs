@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use voco_core::Error;
 use voco_tts_phonon::{PhononOptions, PhononTts};
 
