@@ -792,7 +792,8 @@ them until it returns, so its limit cannot end it.
 
 **When it matters.** With a backend that runs a model on the calling thread, or an
 `on_event` that blocks. Past the 2 s that the capture queue holds, audio is lost;
-the engine reports that and fails an utterance it hits.
+the engine reports that and fails an utterance it hits. What the user says next is
+ignored until they pause, even if the gap hid a pause.
 
 **Options.** Backends compute on a thread of their own (the documented rule,
 recommended); the engine gives each stage its own task, which needs a runtime
@@ -814,6 +815,24 @@ exit slows every turn.
 **Options.** Backends end their stream right after the last `Final` (the
 documented rule, recommended); an event in `voco-core` that marks the end of the
 transcript, which every backend and the wire format would have to learn.
+
+**Source.** The engine's listening-half pull request.
+
+### A `Final` cannot be revised
+
+**Limit.** `SttEvent::Revision` may point into any text the backend has reported.
+The engine fails a turn whose backend revises a `Final`, rather than answer the
+old and the new text joined. It also takes a `Partial` as the text since the last
+`Final`, while `voco-core` calls it the whole transcript so far. A backend that
+sends the whole text gets it doubled in the partial transcripts, but not in the
+final one.
+
+**When it matters.** With a backend that corrects its finals. None in this
+repository sends a `Revision` yet, but a child process behind `voco-adapter` can.
+
+**Options.** Such a backend sends its text as a `Partial` until it is sure (the
+documented rule, recommended); cut the transcript at `replaces_from`, which first
+needs `voco-core` to say how the offset counts the space between two finals.
 
 **Source.** The engine's listening-half pull request.
 

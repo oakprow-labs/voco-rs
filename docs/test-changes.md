@@ -153,3 +153,10 @@ turn now has a middle and ends when its answer is over, up to one 10 ms tick
 after the transcript, so those times moved. The test now checks the time of the
 first transcript, which did not move, and that every turn starts 100 ms after
 the one before it ended. The four turns and their outcomes are checked as before.
+
+For the same reason, `speech_past_the_longest_utterance_goes_on_after_lost_audio`
+in that file moved by one tick. Its first turn ends at 3050 ms, not at 3042 ms, so
+the burst that loses audio before the engine looks again comes at 3055 ms (it was
+3045 ms), and the next turn starts at 3160 ms (it was 3150 ms). At 3045 ms the
+microphone would still be ignored and nothing would be lost. What the test checks
+is unchanged: one `CaptureLost`, and the speech goes on in a new turn.

@@ -35,6 +35,8 @@ pub(crate) struct Hearing {
     audio: Option<Sender<AudioFrame>>,
     /// The finals so far, joined.
     settled: String,
+    /// How long the finals were as they came, white space included.
+    finals_len: usize,
     partial: String,
     /// The stage's estimate that the user is done, since they last began to speak.
     pub(crate) hint: Option<f32>,
@@ -63,6 +65,7 @@ impl Hearing {
             gate: TurnGate::new(),
             audio: Some(sender),
             settled: String::new(),
+            finals_len: 0,
             partial: String::new(),
             hint: None,
             began,
@@ -133,10 +136,19 @@ impl Hearing {
         }
         match event.kind {
             SttEvent::Final { text, .. } => {
+                self.finals_len += text.len();
                 self.settled = joined(&self.settled, &text);
                 self.partial.clear();
             }
             SttEvent::Partial { text, .. } => self.partial = text,
+            // The backend may count from the finals as it sent them or as they are joined here.
+            SttEvent::Revision { replaces_from }
+                if replaces_from < self.settled.len().max(self.finals_len) =>
+            {
+                return Err(failed(Error::Backend(
+                    "it changed text that was already final".into(),
+                )));
+            }
             SttEvent::EndOfTurnHint { p } => {
                 self.hint = Some(p);
                 return Ok(None);

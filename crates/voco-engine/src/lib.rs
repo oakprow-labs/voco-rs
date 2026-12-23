@@ -14,6 +14,12 @@
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
 //!   stream. Every `Partial` is settled by a later `Final`, or taken back by an empty one. A
 //!   backend that ends its stream before the audio closes hears nothing more of the utterance.
+//! - **Never change a `Final`.** A `Partial` or a `Final` that follows one holds only the text
+//!   since then, not the whole transcript. A `Revision` whose `replaces_from`, a byte offset
+//!   into the whole transcript, lies before the end of the last `Final` fails the turn. Any
+//!   other one only announces that the next `Partial` or `Final` replaces the last `Partial`.
+//! - **Read the audio as it comes.** The turn fails once more than 5 s of audio waits unread,
+//!   also when the backend is slow to start reading.
 //! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
 //!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
 //!   last audio. Either is an error if its stream ends first. A reply is cut off at
@@ -21,7 +27,8 @@
 //! - **Keep the model loaded.** Every turn starts a new run of each stage, so a backend loads
 //!   its model once and shares it between runs.
 //! - **Watch the cancel token.** The engine lets go of a run without waiting for it. A thread
-//!   that goes on computing holds the shared model, and the next turn waits for it.
+//!   that goes on computing holds the shared model, and the next turn waits for it. That wait
+//!   counts towards the 5 s of unread audio and the time limits.
 //! - **Never block in a poll.** All stages are polled from the task that runs the audio. A
 //!   backend that computes does so on a thread of its own, or it holds up the audio, the time
 //!   limits and a stop.
