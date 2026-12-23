@@ -1918,6 +1918,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-stt-wenet"
+version = "0.2.0"
+
+[[package]]
 name = "voco-test-sse"
 version = "0.2.0"
 dependencies = [
