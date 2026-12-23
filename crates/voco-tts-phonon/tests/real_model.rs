@@ -91,8 +91,12 @@ fn the_real_model_speaks_and_stops() {
     let power = samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32;
     assert!(power.sqrt() > 0.01, "nearly silent: {}", power.sqrt());
 
-    // Two phrases, then text the model could refuse.
-    speak(&tts, &["Sure.", " One moment."]);
+    // Between two phrases, the emoji of blood type A and a dingbat 1: both count as letters or
+    // digits, but the model reads neither. Then text that it could refuse.
+    speak(
+        &tts,
+        &["Sure.", " \u{1f170}\u{fe0f}", " \u{2776}", " One moment."],
+    );
     speak(
         &tts,
         &["**Bold** `x`, 50%", " caf\u{e9} \u{4f60}\u{597d} 7"],
