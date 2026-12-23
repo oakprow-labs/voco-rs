@@ -5,7 +5,9 @@ const SILENCE: f32 = 1.0 / 32_768.0;
 const FULL_SCALE: f32 = 0.99;
 const CLIPPED_SHARE: usize = 1_000;
 const SHORTEST_MS: usize = 500;
-const QUIET_DB: f32 = -50.0;
+/// Quieter speech costs the WeNet model words. Down to -40 dB it lost none in a trial, at -50 dB it
+/// got 16 of 292 wrong in place of 11.
+const QUIET_DB: f32 = -45.0;
 const STANDS_OUT_DB: f32 = 12.0;
 const FRAME_MS: usize = 50;
 /// Speech in all of this many frames at an end of the recording counts as cut off.
