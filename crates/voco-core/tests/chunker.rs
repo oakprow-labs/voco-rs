@@ -129,6 +129,50 @@ fn a_number_ending_a_sentence_splits_but_a_list_marker_does_not() {
 }
 
 #[test]
+fn a_short_number_after_an_earlier_cut_is_not_a_list_marker() {
+    assert_eq!(
+        split("How many? 5. Then we go."),
+        ["How many?", " 5.", " Then we go."]
+    );
+    assert_eq!(split("Yes! 100. Done."), ["Yes!", " 100.", " Done."]);
+    assert_eq!(split("I have 5. Then"), ["I have 5.", " Then"]);
+}
+
+#[test]
+fn a_list_marker_has_up_to_three_digits_and_starts_a_line() {
+    assert_eq!(split("100. Open it"), ["100. Open it"]);
+    assert_eq!(split("1000. Open it"), ["1000.", " Open it"]);
+    assert_eq!(split("Go\n100. Open it"), ["Go", "\n100. Open it"]);
+    assert_eq!(split("Go\n1000. Open it"), ["Go", "\n1000.", " Open it"]);
+    assert_eq!(split("  7. Open it"), ["  7. Open it"]);
+}
+
+#[test]
+fn a_line_starts_where_the_emitted_text_ended_one() {
+    let after_stall = |first: &str| {
+        let mut chunker = TextChunker::default();
+        chunker.push(ms(0), first);
+        chunker.tick(ms(500));
+        let mut phrases = chunker.push(ms(600), "5. Then");
+        phrases.extend(chunker.flush());
+        phrases
+    };
+    assert_eq!(texts(&after_stall("Steps:\n")), ["5. Then"]);
+    assert_eq!(texts(&after_stall("Steps:\n  ")), ["5. Then"]);
+    assert_eq!(texts(&after_stall("I have ")), ["5.", " Then"]);
+}
+
+#[test]
+fn a_number_after_a_flush_or_a_clear_may_be_a_list_marker() {
+    let mut chunker = TextChunker::default();
+    chunker.push(AT, "One. Two");
+    chunker.clear();
+    assert!(chunker.push(AT, "5. Then").is_empty());
+    chunker.flush();
+    assert!(chunker.push(AT, "6. Then").is_empty());
+}
+
+#[test]
 fn a_dot_before_a_lower_case_word_does_not_split() {
     assert_eq!(
         split("Wait... what? Approx. five"),
@@ -176,6 +220,49 @@ fn full_width_punctuation_needs_no_space() {
     );
     assert_eq!(split("他说「好。」然后"), ["他说「好。」", "然后"]);
     assert_eq!(split("今天天气很好，走吧"), ["今天天气很好，", "走吧"]);
+}
+
+#[test]
+fn a_run_of_full_width_marks_stays_together() {
+    assert_eq!(split("好！！然后"), ["好！！", "然后"]);
+}
+
+#[test]
+fn full_width_closing_brackets_stay_with_their_sentence() {
+    for closer in ['》', '】', '〉', '〕', '］', '｝'] {
+        assert_eq!(
+            split(&format!("好。{closer}然后")),
+            [format!("好。{closer}"), "然后".to_owned()],
+            "{closer}"
+        );
+    }
+}
+
+#[test]
+fn a_double_dash_is_not_split() {
+    assert_eq!(
+        split("这是一个很长的句子——然后继续"),
+        ["这是一个很长的句子——", "然后继续"]
+    );
+    let config = ChunkerConfig::default()
+        .with_first_clause_chars(100)
+        .with_max_chars(5);
+    assert_eq!(texts(&run(config, &["a bc——de"])), ["a", " bc——", "de"]);
+}
+
+#[test]
+fn arabic_and_devanagari_marks_end_sentences() {
+    for mark in [
+        '\u{061D}', '\u{061E}', '\u{061F}', '\u{06D4}', '\u{0964}', '\u{0965}',
+    ] {
+        assert_eq!(
+            split(&format!("ab{mark} cd")),
+            [format!("ab{mark}"), " cd".to_owned()],
+            "{mark:?}"
+        );
+        let attached = format!("ab{mark}cd");
+        assert_eq!(split(&attached), [attached.as_str()], "{mark:?}");
+    }
 }
 
 #[test]
@@ -240,6 +327,34 @@ fn white_space_alone_is_never_emitted_by_the_clock() {
 }
 
 #[test]
+fn white_space_alone_is_not_flushed_and_leads_the_next_phrase() {
+    let mut chunker = TextChunker::default();
+    chunker.push(ms(0), "Hi");
+    chunker.tick(ms(500));
+    chunker.push(ms(600), " ");
+    assert_eq!(chunker.flush(), None);
+    chunker.push(ms(700), "there");
+    let next = chunker.flush().map(|p| (p.text, p.range));
+    assert_eq!(next, Some((" there".to_owned(), 2..8)));
+}
+
+#[test]
+fn white_space_that_would_fill_a_phrase_goes_with_the_next_text() {
+    let cut = |text: &str| {
+        let config = ChunkerConfig::default().with_max_chars(3);
+        run(config, &[text])
+            .into_iter()
+            .map(|p| p.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(cut("  abc"), ["  a", "bc"]);
+    assert_eq!(cut("   abcd"), ["   abc", "d"]);
+    assert_eq!(cut("        ab"), ["        ab"]);
+    assert_eq!(cut("ab        cd"), ["ab", "        cd"]);
+    assert_eq!(cut("ab        "), ["ab"]);
+}
+
+#[test]
 fn a_clock_that_goes_back_or_an_endless_limit_emits_nothing() {
     let mut chunker = TextChunker::default();
     chunker.push(ms(1_000), "Hi");
@@ -280,6 +395,14 @@ fn clear_drops_the_text_and_restarts_the_offsets() {
 }
 
 #[test]
+fn after_a_clear_the_next_clause_may_be_short_again() {
+    let mut chunker = TextChunker::default();
+    chunker.push(AT, "One. Two");
+    chunker.clear();
+    assert_eq!(texts(&chunker.push(AT, "Sure, yes")), ["Sure,"]);
+}
+
+#[test]
 fn a_phrase_is_one_tts_text_input() {
     let phrase = run(ChunkerConfig::default(), &["Hello"]).remove(0);
     assert_eq!(
@@ -292,8 +415,38 @@ fn a_phrase_is_one_tts_text_input() {
 
 fn awkward_text() -> impl Strategy<Value = String> {
     let piece = prop::sample::select(vec![
-        "a", "B", "I", "é", "1", "42", " ", "  ", "\n", ".", "...", "!", "?", ",", ";", ":", "\"",
-        ")", "(", "\u{2014}", "。", "，", "」", "Dr", "e.g", "👍", "\u{301}", "\r\n",
+        "a",
+        "B",
+        "I",
+        "é",
+        "1",
+        "42",
+        " ",
+        "  ",
+        "\n",
+        ".",
+        "...",
+        "!",
+        "?",
+        ",",
+        ";",
+        ":",
+        "\"",
+        ")",
+        "(",
+        "\u{2014}",
+        "\u{2014}\u{2014}",
+        "。",
+        "，",
+        "」",
+        "》",
+        "\u{061F}",
+        "Dr",
+        "e.g",
+        "👍",
+        "\u{301}",
+        "\r\n",
+        "        ",
     ]);
     prop::collection::vec(piece, 0..80).prop_map(|pieces| pieces.concat())
 }
@@ -332,16 +485,21 @@ proptest! {
         let whole = run(config.clone(), &[&text]);
         let pieces = run(config.clone(), &cut(&text, &at));
         prop_assert_eq!(&whole, &pieces);
-        prop_assert_eq!(texts(&whole).concat(), text.clone());
+        let joined = texts(&whole).concat();
+        prop_assert!(text.starts_with(&joined));
+        prop_assert!(text[joined.len()..].trim().is_empty());
+        let max = config.max_chars();
         let mut end = 0;
         for phrase in &whole {
             prop_assert_eq!(phrase.range.start, end);
             end = phrase.range.end;
             prop_assert_eq!(&text[phrase.range.clone()], phrase.text.as_str());
-            prop_assert!(!phrase.text.is_empty());
-            prop_assert!(phrase.text.chars().count() <= config.max_chars());
+            prop_assert!(!phrase.text.trim().is_empty());
+            let chars = phrase.text.chars().count();
+            let blank = chars - phrase.text.trim_start().chars().count();
+            prop_assert!(chars <= max || (blank >= max && chars - blank <= max));
         }
-        prop_assert_eq!(end, text.len());
+        prop_assert_eq!(end, joined.len());
     }
 
     #[test]
@@ -361,6 +519,9 @@ proptest! {
             }
         }
         phrases.extend(chunker.flush());
-        prop_assert_eq!(texts(&phrases).concat(), text);
+        prop_assert!(phrases.iter().all(|p| !p.text.trim().is_empty()));
+        let joined = texts(&phrases).concat();
+        prop_assert!(text.starts_with(&joined));
+        prop_assert!(text[joined.len()..].trim().is_empty());
     }
 }
