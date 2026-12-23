@@ -389,7 +389,9 @@ bound, which still lets an overcommitted allocation fail later on the zero-fill.
 cancelled run goes on computing for a while on its own thread. A new run starts
 beside at most two such speeches (`OLD_SPEECHES` in `speeches.rs`); with three
 of them left it waits until one has stopped. The count is per `PhononTts`, so
-conversations that share one also share the wait.
+conversations that share one also share the wait. Runs that nobody has cancelled
+are not limited: when many of them are cancelled together, all their speeches
+compute until they stop.
 
 **When it matters.** When someone interrupts several times within a second, or
 when many conversations share one `PhononTts`.
