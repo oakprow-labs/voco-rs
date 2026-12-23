@@ -82,7 +82,7 @@ fn the_real_model_speaks_and_stops() {
     };
     println!("built without AVX2: {BUILT_WITHOUT_AVX2}");
     let opening = Instant::now();
-    let tts = PhononTts::open(dir, PhononOptions::default()).unwrap();
+    let tts = PhononTts::open(&dir, PhononOptions::default()).unwrap();
     println!("opened in {:?}", opening.elapsed());
 
     let samples = speak(&tts, &[SENTENCE]);
@@ -111,6 +111,13 @@ fn the_real_model_speaks_and_stops() {
     let cancelled = Instant::now();
     assert!(run.next().now_or_never().unwrap().is_none());
     println!("stopped in {:?}", cancelled.elapsed());
-    speak(&tts, &["All right."]);
+    let usual = speak(&tts, &["All right."]);
     assert!(run.next().now_or_never().unwrap().is_none());
+
+    // About 0.04 apart here; two readings at one temperature were less than 0.01 apart.
+    let options = PhononOptions::default().with_temperature(0.0);
+    let likeliest = speak(&PhononTts::open(&dir, options).unwrap(), &["All right."]);
+    let squares = usual.iter().zip(&likeliest).map(|(a, b)| (a - b).powi(2));
+    let apart = (squares.sum::<f32>() / usual.len() as f32).sqrt();
+    assert!(apart > 0.02, "the temperature changed nothing: {apart}");
 }
