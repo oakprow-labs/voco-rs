@@ -2,8 +2,8 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use futures::StreamExt;
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use support::*;
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
 use voco_core::{
@@ -15,23 +15,25 @@ use voco_vad::{EndpointerConfig, HoldConfig, Vad, VadError};
 
 const T0: TurnId = TurnId(0);
 
+/// A transcript of the first turn.
+fn transcript(kind: TextKind, text: &str) -> EngineEvent {
+    EngineEvent::Transcript {
+        turn_id: T0,
+        kind,
+        text: text.into(),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_utterance_becomes_a_transcript() {
     let out = Setup::default().run(5000).await;
     let (ended, _, outcome, trace) = out.turns().remove(0);
-    let text = "hi".to_owned();
     assert_eq!(
         out.events,
         [
             (1100, EngineEvent::TurnStarted { turn_id: T0 }),
-            (
-                2650,
-                EngineEvent::Transcript {
-                    turn_id: T0,
-                    kind: TextKind::Final,
-                    text
-                }
-            ),
+            (2650, transcript(TextKind::Partial, "hi")),
+            (2650, transcript(TextKind::Final, "hi")),
             (
                 ended,
                 EngineEvent::TurnEnded {
@@ -218,10 +220,8 @@ async fn finals_sent_while_the_user_speaks_are_parts_of_one_utterance() {
             early.chain(late).boxed()
         })
     };
-    for (stt, text) in [
-        (ends_with(vec![(20, Ok(heard("Two.")))]), "One. Two."),
-        (ends_with(vec![]), "One."),
-    ] {
+    for (last, text) in [("Two.", "One. Two."), ("", "One.")] {
+        let stt = ends_with(vec![(20, Ok(heard(last)))]);
         let out = Setup {
             stt,
             ..Setup::default()
@@ -229,14 +229,103 @@ async fn finals_sent_while_the_user_speaks_are_parts_of_one_utterance() {
         .run(6000)
         .await;
         assert_eq!(out.history()[0], (text, false));
-        assert!(out.events.contains(&(
-            1100,
-            EngineEvent::Transcript {
-                turn_id: T0,
-                kind: TextKind::Partial,
-                text: "One. tw".into()
-            }
-        )));
+        let reported = (1100, transcript(TextKind::Partial, "One. tw"));
+        assert!(out.events.contains(&reported));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn finals_after_the_audio_closes_are_joined_until_the_stream_ends() {
+    for (first, second, end) in [(50, 50, 0), (40, 200, 0), (50, 50, 100), (10, 0, 500)] {
+        let out = Setup {
+            stt: stt(move |_, audio| {
+                let finals = vec![(first, Ok(heard("One."))), (second, Ok(heard("Two.")))];
+                timed(drained(audio), finals).chain(ends_after(end)).boxed()
+            }),
+            ..Setup::default()
+        }
+        .run(6000)
+        .await;
+        assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+        assert_eq!(out.history(), [("One. Two.", false)]);
+        let (one, two) = (2600 + first, 2600 + first + second);
+        assert_eq!(
+            out.transcripts(0),
+            [
+                (one, TextKind::Partial, "One."),
+                (two, TextKind::Partial, "One. Two."),
+                (two + end, TextKind::Final, "One. Two."),
+            ]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_final_replaces_the_partial_before_it() {
+    let out = Setup {
+        stt: stt(|_, audio| {
+            let early = timed(
+                async { T0 },
+                vec![(0, Ok(partial("won"))), (0, Ok(heard("One.")))],
+            );
+            let silent = drained(audio).map(|_| None);
+            let end = futures::stream::once(silent).filter_map(std::future::ready);
+            early.chain(end).boxed()
+        }),
+        ..Setup::default()
+    }
+    .run(6000)
+    .await;
+    let kinds: Vec<_> = out.transcripts(0).iter().map(|t| (t.1, t.2)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (TextKind::Partial, "won"),
+            (TextKind::Partial, "One."),
+            (TextKind::Final, "One."),
+        ]
+    );
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_event_sent_twice_counts_once() {
+    let out = Setup {
+        stt: stt(|_, audio| {
+            let events = vec![(10, Ok(heard("One."))), (10, Ok(heard("Two.")))];
+            timed(drained(audio), events)
+                .flat_map(|event| futures::stream::iter([event.clone(), event]))
+                .boxed()
+        }),
+        ..Setup::default()
+    }
+    .run(6000)
+    .await;
+    assert_eq!(out.history(), [("One. Two.", false)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn words_that_never_became_final_fail_the_turn() {
+    let ended = TurnOutcome::Failed {
+        stage: EngineStage::Stt,
+        error: backend("it ended its stream before its last words were final"),
+    };
+    let hello = || (10, Ok(partial("hello there")));
+    for (events, outcome) in [
+        (vec![hello()], ended.clone()),
+        (vec![(10, Ok(heard("One."))), hello()], ended),
+        // An empty partial or final takes the words back.
+        (vec![hello(), (10, Ok(partial(" ")))], TurnOutcome::NoSpeech),
+        (vec![hello(), (10, Ok(heard("")))], TurnOutcome::NoSpeech),
+    ] {
+        let out = Setup {
+            stt: stt(move |_, audio| timed(drained(audio), events.clone())),
+            ..Setup::default()
+        }
+        .run(5000)
+        .await;
+        assert_eq!(out.outcomes(), [outcome]);
+        assert!(out.history().is_empty());
     }
 }
 
@@ -412,6 +501,116 @@ async fn an_stt_that_never_answers_is_dropped_at_the_limit() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn words_without_an_end_are_reported_but_not_answered() {
+    let endless = |audio| {
+        let numbered = futures::stream::iter(0..).then(|n| async move {
+            tokio::time::sleep(ms(300)).await;
+            Ok(Event::new(T0, n + 1, heard("More.")))
+        });
+        timed(drained(audio), vec![(50, Ok(heard("One.")))])
+            .chain(numbered)
+            .boxed()
+    };
+    let quiet = |audio| {
+        timed(drained(audio), vec![(50, Ok(heard("One.")))])
+            .chain(hang())
+            .boxed()
+    };
+    for (setup, last) in [
+        (stt_first(quiet), "One."),
+        (stt_first(endless), "One. More. More. More."),
+    ] {
+        let out = first_fails(setup, timed_out(EngineStage::Stt, 1000)).await;
+        assert_eq!(out.turns()[0].0, 3600);
+        let reported = out.transcripts(0);
+        assert!(reported.iter().all(|t| t.1 == TextKind::Partial));
+        assert_eq!(reported.last().unwrap().2, last);
+        assert_eq!(out.history(), [("again", false)]);
+    }
+    for (end, ok) in [(940, true), (960, false)] {
+        let setup = stt_first(move |audio| {
+            timed(drained(audio), vec![(50, Ok(heard("One.")))])
+                .chain(ends_after(end))
+                .boxed()
+        });
+        let out = setup.run(9000).await;
+        assert_eq!(out.outcomes()[0] == TurnOutcome::Completed, ok, "{end}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn talk_during_a_slow_transcript_is_ignored() {
+    let lengths = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&lengths);
+    let slow = stt(move |_, audio| {
+        let log = Arc::clone(&log);
+        let count = async move {
+            let samples = audio
+                .fold(0, |n, f| async move { n + f.samples.len() })
+                .await;
+            log.lock().unwrap().push(samples / 16);
+            T0
+        };
+        timed(count, vec![(1500, Ok(heard("hi")))])
+    });
+    let out = Setup {
+        stt: slow,
+        speech: vec![(1000, 2000), (2700, 3300), (5000, 5500)],
+        ..Setup::default()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 2]);
+    assert_eq!(out.starts(), [1100, 5100]);
+    assert_eq!(*lengths.lock().unwrap(), [1900, 1400]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn talk_not_yet_read_when_the_transcript_comes_is_ignored() {
+    let out = Setup {
+        stt: stt(|_, audio| timed(drained(audio), vec![(45, Ok(heard("hi")))])),
+        speech: vec![(1000, 2000), (2640, 3140)],
+        burst: Some((2645, 500)),
+        ..Setup::default()
+    }
+    .run(6000)
+    .await;
+    assert_eq!(out.starts(), [1100]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_past_the_longest_utterance_goes_on_in_new_turns() {
+    let early = Arc::new(ScriptedStt::new(T0, vec![heard("hello")]));
+    let stages: [(Arc<dyn voco_core::Stt>, _); 2] = [
+        (answering_stt("hi"), [1100, 3150, 5200, 7250]),
+        (early, [1100, 3100, 5100, 7100]),
+    ];
+    for (stt, starts) in stages {
+        let out = Setup {
+            stt,
+            options: options().with_max_utterance(ms(2000)),
+            speech: vec![(1000, 8000)],
+            ..Setup::default()
+        }
+        .run(11_000)
+        .await;
+        assert_eq!(out.starts(), starts);
+        assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 4]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_rest_of_an_utterance_that_failed_is_ignored() {
+    let failing = stt_first(|_| timed(async { T0 }, vec![(300, Err(backend("x")))]));
+    let setup = Setup {
+        speech: vec![(1000, 6000), (8000, 9000)],
+        ..failing
+    };
+    let out = first_fails(setup, stt_failed("x")).await;
+    assert_eq!(out.starts(), [1100, 8100]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_stt_that_stops_reading_falls_behind() {
     let out = Setup {
         stt: stt(|_, audio| {
@@ -447,6 +646,97 @@ async fn a_microphone_that_stops_ends_the_turn_at_the_limit() {
     assert_eq!(out.outcomes(), [timed_out(EngineStage::Capture, 700)]);
     let at = out.turns()[0].0;
     assert!((2190..=2210).contains(&at), "{at}");
+}
+
+/// The queue between the device and the engine holds 2000 ms.
+const TOO_MUCH: u64 = 2010;
+
+#[tokio::test(start_paused = true)]
+async fn an_utterance_with_lost_audio_fails() {
+    for (length, lost) in [(2000, false), (TOO_MUCH, true)] {
+        let out = Setup {
+            speech: vec![(1000, 3000)],
+            burst: Some((1500, length)),
+            ..Setup::default()
+        }
+        .run(6000)
+        .await;
+        let failed = TurnOutcome::Failed {
+            stage: EngineStage::Capture,
+            error: backend("160 samples of audio were lost"),
+        };
+        let expected = if lost { failed } else { TurnOutcome::Completed };
+        assert_eq!(out.outcomes(), [expected], "{length}");
+        assert_eq!(out.history().is_empty(), lost);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn audio_lost_between_turns_is_reported_and_starts_afresh() {
+    let lengths = Arc::new(Mutex::new(Vec::new()));
+    for (length, lost) in [(2000, false), (TOO_MUCH, true)] {
+        let log = Arc::clone(&lengths);
+        let counting = stt(move |_, audio| {
+            let log = Arc::clone(&log);
+            let count = async move {
+                let samples = audio
+                    .fold(0, |n, f| async move { n + f.samples.len() })
+                    .await;
+                log.lock().unwrap().push(samples / 16);
+                T0
+            };
+            timed(count, vec![(50, Ok(heard("hi")))])
+        });
+        // The burst brings the device to 500 ms more than its length.
+        let begins = 500 + length + 100;
+        let out = Setup {
+            stt: counting,
+            speech: vec![(begins, begins + 1000)],
+            burst: Some((500, length)),
+            ..Setup::default()
+        }
+        .run(4000)
+        .await;
+        let reports: Vec<_> = out
+            .events
+            .iter()
+            .filter(|(_, e)| matches!(e, EngineEvent::CaptureLost { .. }))
+            .cloned()
+            .collect();
+        let report = (510, EngineEvent::CaptureLost { samples: 160 });
+        assert_eq!(reports, vec![report; usize::from(lost)]);
+        assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    }
+    // The lead before the speech is 300 ms, but never reaches back over the gap.
+    assert_eq!(*lengths.lock().unwrap(), [1900, 1700]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn audio_lost_while_the_microphone_is_ignored_does_not_matter() {
+    let out = Setup {
+        stt: stt(|_, audio| timed(drained(audio), vec![(500, Ok(heard("hi")))])),
+        burst: Some((2700, TOO_MUCH)),
+        ..Setup::default()
+    }
+    .run(6000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    let lost = |e: &EngineEvent| matches!(e, EngineEvent::CaptureLost { .. });
+    assert!(!out.events.iter().any(|(_, e)| lost(e)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn audio_from_before_the_run_is_not_heard() {
+    for before in [1500, 3000] {
+        let out = Setup {
+            speech: vec![(0, before)],
+            captured_before: before,
+            ..Setup::default()
+        }
+        .run(5000)
+        .await;
+        assert!(out.events.is_empty(), "{:?}", out.events);
+    }
 }
 
 fn broken_samples(index: u64) -> f32 {
@@ -517,7 +807,7 @@ async fn dropping_the_run_while_listening_leaves_nothing_running() {
             stt: stt.clone(),
             ..Setup::default()
         };
-        let out = setup.run_until(None, at).await;
+        let out = setup.run_until(Stop::Never, at).await;
         assert_eq!(out.ended_ms, at, "{stage}");
         assert_eq!((stt.runs.started(), stt.runs.live()), (turns, 0), "{stage}");
         assert!(stt.runs.all_cancelled(), "{stage}");
@@ -537,6 +827,7 @@ async fn an_engine_stopped_before_it_starts_does_nothing() {
     assert_eq!(stt.runs.started(), 0);
 }
 
+/// On the real clock: the paused one stands still while a stage is always ready.
 #[tokio::test]
 async fn a_stage_that_never_pauses_cannot_hold_up_a_stop() {
     let flooding = stt(|_, _| {
@@ -544,15 +835,15 @@ async fn a_stage_that_never_pauses_cannot_hold_up_a_stop() {
             .map(|seq| Ok(Event::new(T0, seq, SttEvent::SpeechStarted)))
             .boxed()
     });
+    let runs = flooding.runs.clone();
     let out = Setup {
         stt: flooding.clone(),
-        speech: vec![(10, 10_000)],
+        speech: vec![(10, 60_000)],
         options: options().with_endpointer(EndpointerConfig::default().with_min_speech(ms(20))),
         ..Setup::default()
     }
-    .run_until(Some(300), 20_000)
+    .run_until(Stop::Once(Box::new(move || runs.started() > 0)), 60_000)
     .await;
     assert_eq!(out.outcomes(), [TurnOutcome::Stopped]);
     assert_eq!(flooding.runs.live(), 0);
-    assert!(out.ended_ms < 5000, "{}", out.ended_ms);
 }

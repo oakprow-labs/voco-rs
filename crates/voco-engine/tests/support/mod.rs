@@ -13,7 +13,7 @@ use tokio::time::{Instant, sleep, timeout};
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
 use voco_core::{
     AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, History, LatencyRow, Stt,
-    SttEvent, TurnId, TurnTrace,
+    SttEvent, TextKind, TurnId, TurnTrace,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, HalfDuplexEngine, TurnOutcome};
 use voco_vad::{EndpointerConfig, Vad, VadError};
@@ -176,6 +176,13 @@ pub fn hang<T: Send + 'static>() -> EventStream<T> {
     stream::pending().boxed()
 }
 
+/// Emits nothing and ends after `delay` ms.
+pub fn ends_after<T: Send + 'static>(delay: u64) -> EventStream<T> {
+    stream::once(async move { sleep(ms(delay)).await })
+        .filter_map(|()| std::future::ready(None))
+        .boxed()
+}
+
 pub fn options() -> EngineOptions {
     EngineOptions::default().with_endpointer(EndpointerConfig::default().with_min_speech(ms(100)))
 }
@@ -197,6 +204,10 @@ pub struct Setup {
     pub device_rate: u32,
     /// The device stops calling back after this many milliseconds.
     pub device_dies: u64,
+    /// The microphone runs for this long before the engine does.
+    pub captured_before: u64,
+    /// From this time on, the device delivers this many milliseconds of audio at once.
+    pub burst: Option<(u64, u64)>,
     pub input: Option<fn(u64) -> f32>,
 }
 
@@ -208,6 +219,8 @@ impl Default for Setup {
             speech: vec![(1000, 2000)],
             device_rate: RATE,
             device_dies: u64::MAX,
+            captured_before: 0,
+            burst: None,
             input: None,
         }
     }
@@ -220,10 +233,18 @@ pub struct Outcome {
     pub ended_ms: u64,
 }
 
+/// When the stop token is set.
+pub enum Stop {
+    Never,
+    At(u64),
+    /// Within a few milliseconds of the condition becoming true.
+    Once(Box<dyn Fn() -> bool + Send>),
+}
+
 impl Setup {
     /// Runs the engine and stops it at `stop_ms`.
     pub async fn run(self, stop_ms: u64) -> Outcome {
-        let outcome = self.run_until(Some(stop_ms), u64::MAX).await;
+        let outcome = self.run_until(Stop::At(stop_ms), u64::MAX).await;
         assert!(
             outcome.ended_ms <= stop_ms + 10,
             "stopped at {} for {stop_ms}",
@@ -232,8 +253,8 @@ impl Setup {
         outcome
     }
 
-    /// Runs the engine, sets its stop token at `stop_ms` and drops it at `drop_ms`.
-    pub async fn run_until(self, stop_ms: Option<u64>, drop_ms: u64) -> Outcome {
+    /// Runs the engine, sets its stop token as `stop_when` says and drops it at `drop_ms`.
+    pub async fn run_until(self, stop_when: Stop, drop_ms: u64) -> Outcome {
         let speech = self.speech;
         let per_ms = u64::from(self.device_rate) / 1000;
         let input = self.input;
@@ -248,6 +269,7 @@ impl Setup {
                 }
             });
         let mut audio = AudioEngine::start(&mut device, EngineConfig::default()).unwrap();
+        device.advance(ms(self.captured_before));
         let mut engine = HalfDuplexEngine::new(self.stt, LoudVad, self.options).unwrap();
         let origin = Instant::now();
         let now = move || origin.elapsed().as_millis() as u64;
@@ -255,21 +277,29 @@ impl Setup {
         let log = Arc::clone(&events);
         let stop = CancelToken::new();
         let dies = self.device_dies;
+        let mut burst = self.burst;
         let world = async {
             sleep(ms(5)).await;
             device.advance(Duration::ZERO);
             loop {
                 sleep(ms(10)).await;
                 if now() < dies {
-                    device.advance(ms(10));
+                    let due = burst.take_if(|(at, _)| now() >= *at);
+                    device.advance(ms(due.map_or(10, |(_, length)| length)));
                 }
             }
         };
         let stopper = async {
-            if let Some(at) = stop_ms {
-                sleep(ms(at)).await;
-                stop.cancel();
+            match stop_when {
+                Stop::Never => pending::<()>().await,
+                Stop::At(at) => sleep(ms(at)).await,
+                Stop::Once(due) => {
+                    while !due() {
+                        sleep(ms(5)).await;
+                    }
+                }
             }
+            stop.cancel();
             pending::<()>().await;
         };
         let run = engine.run(&mut audio, &stop, move |event| {
@@ -294,6 +324,28 @@ impl Setup {
 }
 
 impl Outcome {
+    /// When each turn started.
+    pub fn starts(&self) -> Vec<u64> {
+        self.events
+            .iter()
+            .filter(|(_, event)| matches!(event, EngineEvent::TurnStarted { .. }))
+            .map(|(at, _)| *at)
+            .collect()
+    }
+    /// The transcripts reported for a turn, with their times.
+    pub fn transcripts(&self, turn: u64) -> Vec<(u64, TextKind, &str)> {
+        self.events
+            .iter()
+            .filter_map(|(at, event)| match event {
+                EngineEvent::Transcript {
+                    turn_id,
+                    kind,
+                    text,
+                } if turn_id.0 == turn => Some((*at, *kind, text.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
     /// When each turn ended, how, and its latency trace.
     pub fn turns(&self) -> Vec<(u64, u64, TurnOutcome, TurnTrace)> {
         self.events

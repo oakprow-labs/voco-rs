@@ -12,6 +12,8 @@ pub enum EngineEvent {
         turn_id: TurnId,
     },
     /// The transcript of the user's utterance so far, or its final form.
+    ///
+    /// Only a [`TextKind::Final`] one is answered. Words reported in a turn that then fails or times out are not.
     Transcript {
         /// The turn the user is speaking in.
         turn_id: TurnId,
@@ -20,7 +22,7 @@ pub enum EngineEvent {
         /// The whole transcript, replacing earlier ones of the turn.
         text: String,
     },
-    /// The turn is over and the engine is listening again, or has stopped.
+    /// The turn is over and the engine is listening again, or has stopped. If speech to text or voice activity detection fails while the user speaks, the rest of what they say is ignored until they pause.
     TurnEnded {
         /// The turn that ended.
         turn_id: TurnId,
@@ -33,6 +35,11 @@ pub enum EngineEvent {
     VadFailed {
         /// The detector's error.
         error: Error,
+    },
+    /// Audio was lost while nobody was speaking, because the engine was held up for longer than the capture queue lasts. Speech in it was not heard.
+    CaptureLost {
+        /// How many samples were lost, at [`CAPTURE_SAMPLE_RATE`](voco_audio::CAPTURE_SAMPLE_RATE).
+        samples: u64,
     },
 }
 
@@ -53,7 +60,7 @@ pub enum TurnOutcome {
         /// Its error.
         error: Error,
     },
-    /// A stage did nothing for as long as its limit allows.
+    /// A stage kept the engine waiting for as long as its limit allows.
     TimedOut {
         /// The stage that was waited for.
         stage: EngineStage,
