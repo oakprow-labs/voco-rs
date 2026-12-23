@@ -24,6 +24,11 @@ const POSITIONS: usize = 5_000;
 /// Chunks after which the positions start again, so that an utterance can be of any length.
 const RESTART: usize = (POSITIONS - CACHE_FRAMES) / OUTPUT_FRAMES;
 
+/// The position of the first output frame of a chunk that `chunks` others come before.
+fn position(chunks: usize) -> usize {
+    CACHE_FRAMES + chunks % RESTART * OUTPUT_FRAMES
+}
+
 /// Turns chunks of features into tokens.
 pub(crate) trait Network: Send + Sync {
     /// The best token of each output frame of the next chunk.
@@ -93,13 +98,12 @@ impl Network for Wenet {
     fn score(&self, chunk: &Chunk, memory: &mut Memory) -> Result<Vec<usize>, Error> {
         let before = std::mem::take(memory);
         let seen = before.chunks * OUTPUT_FRAMES;
-        let position = CACHE_FRAMES + before.chunks % RESTART * OUTPUT_FRAMES;
         let filled: Vec<_> = (0..CACHE_FRAMES + OUTPUT_FRAMES)
             .map(|frame| i32::from(frame + seen >= CACHE_FRAMES))
             .collect();
         let inputs: [Value; 6] = [
             Tensor::from_data(&[1, CHUNK_FRAMES, Fbank::BINS], chunk.concat()).into(),
-            Tensor::from_data(&[1], vec![position as i32]).into(),
+            Tensor::from_data(&[1], vec![position(before.chunks) as i32]).into(),
             Tensor::from_data(&[1], vec![CACHE_FRAMES as i32]).into(),
             before.attention.into(),
             before.convolution.into(),
@@ -144,6 +148,42 @@ mod tests {
         };
         let (onnx, _) = WenetModel::Fp32.read(Path::new(&dir)).expect("the files");
         Some(onnx)
+    }
+
+    #[test]
+    fn the_positions_advance_and_start_again_before_the_table_ends() {
+        for (chunks, first) in [
+            (0, 64),
+            (1, 80),
+            (307, 4_976),
+            (308, 64),
+            (309, 80),
+            (616, 64),
+        ] {
+            assert_eq!(position(chunks), first, "{chunks} chunks");
+        }
+        assert!((0..1_000).all(|chunks| position(chunks) + OUTPUT_FRAMES <= POSITIONS));
+    }
+
+    /// No other test here asks for three threads.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_model_computes_on_the_threads_asked_for() {
+        let Some(onnx) = onnx() else { return };
+        let three = NonZeroUsize::MIN.saturating_add(2);
+        let _network = Wenet::load(onnx, three).expect("the model");
+        let running = |name: &str| {
+            let threads = std::fs::read_dir("/proc/self/task").expect("the threads");
+            threads
+                .filter_map(|thread| std::fs::read_to_string(thread.ok()?.path().join("comm")).ok())
+                .any(|thread| thread.trim() == name)
+        };
+        let started = std::time::Instant::now();
+        while !running("rten-2") {
+            assert!(started.elapsed().as_secs() < 20, "no third thread");
+            std::thread::yield_now();
+        }
+        assert!(!running("rten-3"));
     }
 
     /// Once this fails, `rten` loads the export correctly and `load` can optimise it.
