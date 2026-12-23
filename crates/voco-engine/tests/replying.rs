@@ -1,0 +1,309 @@
+mod support;
+
+use std::sync::{Arc, Mutex};
+
+use futures::StreamExt;
+use support::*;
+use voco_core::{
+    AudioFrame, EchoMid, Error, Event, LatencyRow, LoopbackAudioMid, MidInput, MidOutput,
+    ScriptedMid, ScriptedStt, ScriptedTts, TextKind, TtsOutput, TurnId,
+};
+use voco_engine::{EngineEvent, EngineOptions, HalfDuplexEngine, TurnOutcome};
+
+const T0: TurnId = TurnId(0);
+
+#[tokio::test(start_paused = true)]
+async fn a_full_turn_reports_each_step_and_plays_the_reply() {
+    let out = talking().run(5000).await;
+    let trace = Some(out.turns()[0].3);
+    let ended = out.turns()[0].0;
+    assert_eq!(
+        out.events,
+        [
+            (1100, EngineEvent::TurnStarted { turn_id: T0 }),
+            (
+                2650,
+                EngineEvent::Transcript {
+                    turn_id: T0,
+                    kind: TextKind::Final,
+                    text: "hi".into()
+                }
+            ),
+            (
+                2800,
+                EngineEvent::AgentText {
+                    turn_id: T0,
+                    text: "Hello there.".into()
+                }
+            ),
+            (
+                2810,
+                EngineEvent::AgentText {
+                    turn_id: T0,
+                    text: " Bye.".into()
+                }
+            ),
+            (
+                ended,
+                EngineEvent::TurnEnded {
+                    turn_id: T0,
+                    outcome: TurnOutcome::Completed,
+                    trace
+                }
+            ),
+        ]
+    );
+    assert_eq!(out.history(), [("hi", false), ("Hello there. Bye.", false)]);
+    assert_eq!(out.loud(), 3200);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_latency_trace_has_the_scripted_delays() {
+    let out = talking().run(5000).await;
+    let trace = &out.turns()[0].3;
+    assert_eq!(row(trace, LatencyRow::Endpointing), Some(600));
+    assert_eq!(row(trace, LatencyRow::SttFinal), Some(50));
+    assert_eq!(row(trace, LatencyRow::MidFirstToken), Some(100));
+    assert_eq!(row(trace, LatencyRow::TtsFirstAudio), Some(80));
+    // The device takes the audio at 2885 ms and the engine sees it on its next tick.
+    assert_eq!(row(trace, LatencyRow::Total), Some(890));
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_turns_get_one_run_of_each_stage() {
+    let (mid, tts) = (replying_mid(), speaking_tts());
+    let out = Setup {
+        mid: mid.clone(),
+        tts: tts.clone(),
+        speech: vec![(1000, 2000), (5000, 5500)],
+        ..talking()
+    }
+    .run(9000)
+    .await;
+    let ids: Vec<_> = out.turns().iter().map(|t| (t.1, t.2.clone())).collect();
+    assert_eq!(
+        ids,
+        [(0, TurnOutcome::Completed), (1, TurnOutcome::Completed)]
+    );
+    let turn = [("hi", false), ("Hello there. Bye.", false)];
+    assert_eq!(out.history(), [turn, turn].concat());
+    for runs in [&mid.runs, &tts.runs] {
+        assert_eq!((runs.started(), runs.live()), (2, 0));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_transcript_sends_no_request() {
+    for events in [vec![], vec![(10, Ok(heard(" ")))]] {
+        let mid = replying_mid();
+        let out = Setup {
+            stt: stt(move |_, audio| timed(drained(audio), events.clone())),
+            mid: mid.clone(),
+            ..talking()
+        }
+        .run(5000)
+        .await;
+        assert_eq!(out.outcomes(), [TurnOutcome::NoSpeech]);
+        assert_eq!(mid.runs.started(), 0);
+        assert!(out.history().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_with_nothing_to_say_completes_without_a_voice() {
+    for reply in [vec![], vec![(0, Ok(delta(" \n")))]] {
+        let tts = speaking_tts();
+        let out = Setup {
+            mid: mid(move |_, input| {
+                let mut items = reply.clone();
+                items.push((0, Ok(done())));
+                timed(asked(input), items)
+            }),
+            tts: tts.clone(),
+            ..talking()
+        }
+        .run(5000)
+        .await;
+        assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+        assert_eq!(tts.runs.started(), 0);
+        assert_eq!(out.history(), [("hi", false)]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_microphone_is_ignored_until_the_listen_delay_after_the_reply() {
+    // The reply plays from 2885 to 3165 ms, so listening starts again about 200 ms later.
+    let probe = |speech| {
+        Setup {
+            speech,
+            ..talking()
+        }
+        .run(7000)
+    };
+    let during = probe(vec![(1000, 2000), (2900, 3250)]).await;
+    assert_eq!(during.turns().len(), 1);
+    let after = probe(vec![(1000, 2000), (3500, 4000)]).await;
+    assert_eq!(after.turns().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn events_of_another_turn_and_repeats_are_dropped() {
+    let mid = mid(|_, input| {
+        timed(asked(input), vec![(0, Ok(delta("Yes.")))])
+            .flat_map(|event| {
+                let event = event.unwrap();
+                let turn = event.turn_id;
+                futures::stream::iter([
+                    Ok(Event::new(TurnId(77), 0, delta("stale"))),
+                    Ok(event.clone()),
+                    Ok(event),
+                    Ok(Event::new(TurnId(77), 1, done())),
+                    Ok(Event::new(turn, 1, delta(" Sure."))),
+                    Ok(Event::new(turn, 2, done())),
+                ])
+            })
+            .boxed()
+    });
+    let tts = tts(|_, input| {
+        voice(input, 10, 160, RATE)
+            .flat_map(|event| {
+                let event = event.unwrap();
+                let stale = Event::new(TurnId(77), event.seq, event.kind.clone());
+                futures::stream::iter([Ok(stale), Ok(event.clone()), Ok(event)])
+            })
+            .boxed()
+    });
+    let out = Setup {
+        mid,
+        tts,
+        ..talking()
+    }
+    .run(5000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    assert_eq!(out.said(), "Yes. Sure.");
+    assert_eq!(out.loud(), 320);
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_is_resampled_to_the_device_and_none_is_lost() {
+    let out = Setup {
+        device_rate: 48_000,
+        tts: tts(|_, input| voice(input, 80, 24_000, 24_000)),
+        ..talking()
+    }
+    .run(8000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    let loud = out.loud();
+    assert!((95_900..=96_100).contains(&loud), "{loud} loud samples");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fast_voice_is_read_only_as_fast_as_it_plays() {
+    let pulled = Arc::new(Mutex::new(0_usize));
+    let count = Arc::clone(&pulled);
+    let tts = tts(move |_, input| {
+        let count = Arc::clone(&count);
+        futures::stream::once(async move {
+            let turn = asked(input).await;
+            futures::stream::iter(0..).map(move |seq| {
+                *count.lock().unwrap() += 1;
+                Ok(Event::new(
+                    turn,
+                    seq,
+                    TtsOutput::Audio {
+                        frame: AudioFrame::new(vec![0.5; 1600], RATE),
+                        covers_text_range: 0..0,
+                    },
+                ))
+            })
+        })
+        .flatten()
+        .boxed()
+    });
+    let out = Setup { tts, ..talking() }.run(4800).await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Stopped]);
+    // Two seconds played, three seconds of buffer and one frame waiting for room.
+    let pulled = *pulled.lock().unwrap();
+    assert!((49..=52).contains(&pulled), "{pulled} frames");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_core_fakes_hold_a_conversation() {
+    let out = Setup {
+        stt: Arc::new(ScriptedStt::new(TurnId(5), vec![heard("hello")])),
+        mid: Arc::new(EchoMid::new()),
+        tts: Arc::new(ScriptedTts::new()),
+        speech: vec![(1000, 2000), (5000, 6000)],
+        ..talking()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 2]);
+    assert_eq!(out.said(), "echo: helloecho: hello");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_middle_gets_only_the_final_text() {
+    let mid = Arc::new(ScriptedMid::new(|_| vec!["ok".into()]));
+    Setup {
+        mid: mid.clone(),
+        ..talking()
+    }
+    .run(5000)
+    .await;
+    assert_eq!(
+        mid.requests(),
+        [MidInput::UserText {
+            kind: TextKind::Final,
+            text: "hi".into(),
+            speculative: false
+        }]
+    );
+}
+
+#[test]
+fn a_middle_or_voice_that_does_not_fit_is_refused() {
+    let refused = |mid: Arc<dyn voco_core::Mid>, tts: Arc<dyn voco_core::Tts>, options| {
+        HalfDuplexEngine::new(answering_stt("hi"), mid, tts, LoudVad, options)
+            .err()
+            .map(|e| matches!(e, Error::Unsupported(_)))
+    };
+    let plain = EngineOptions::default;
+    assert_eq!(refused(replying_mid(), speaking_tts(), plain()), None);
+    let audio_mid = Arc::new(LoopbackAudioMid::new());
+    assert_eq!(refused(audio_mid, speaking_tts(), plain()), Some(true));
+    let mute = tts_with(Default::default(), |_, _| hang());
+    assert_eq!(refused(replying_mid(), mute, plain()), Some(true));
+    for bad in [
+        plain().with_mid_limit(ms(0)),
+        plain().with_tts_limit(ms(0)),
+        plain().with_playback_limit(ms(0)),
+    ] {
+        assert_eq!(refused(replying_mid(), speaking_tts(), bad), Some(true));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_of_small_deltas_stays_whole() {
+    let words: String = "One two three. ".repeat(40);
+    let text = words.clone();
+    let out = Setup {
+        mid: mid(move |_, input| {
+            let mut items: Vec<_> = text
+                .chars()
+                .map(|c| (0, Ok(MidOutput::TextDelta { text: c.into() })))
+                .collect();
+            items.push((0, Ok(done())));
+            timed(asked(input), items)
+        }),
+        tts: tts(|_, input| voice(input, 30, 480, RATE)),
+        ..talking()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    assert_eq!(out.said(), words);
+    assert_eq!(out.loud(), 40 * 480);
+}

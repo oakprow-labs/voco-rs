@@ -10,10 +10,10 @@ use std::time::Duration;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use tokio::time::{Instant, sleep, timeout};
-use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
+use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice, PlaybackBuffer};
 use voco_core::{
-    AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, History, LatencyRow, Stt,
-    SttEvent, TurnId, TurnTrace,
+    AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, History, LatencyRow, Mid,
+    MidInput, MidOutput, Stt, SttEvent, Tts, TtsInput, TtsOutput, TurnId, TurnTrace, Usage,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, HalfDuplexEngine, TurnOutcome};
 use voco_vad::{EndpointerConfig, Vad, VadError};
@@ -106,6 +106,8 @@ impl<I, O: Send + 'static> Fake<I, O> {
 }
 
 pub type FakeStt = Fake<AudioFrame, SttEvent>;
+pub type FakeMid = Fake<Event<MidInput>, MidOutput>;
+pub type FakeTts = Fake<Event<TtsInput>, TtsOutput>;
 
 impl Stt for FakeStt {
     fn capabilities(&self) -> Capabilities {
@@ -116,12 +118,77 @@ impl Stt for FakeStt {
     }
 }
 
+impl Mid for FakeMid {
+    fn capabilities(&self) -> Capabilities {
+        self.caps.clone()
+    }
+    fn run(
+        &self,
+        i: BoxStream<'static, Event<MidInput>>,
+        c: CancelToken,
+    ) -> EventStream<MidOutput> {
+        self.start(i, c)
+    }
+}
+
+impl Tts for FakeTts {
+    fn capabilities(&self) -> Capabilities {
+        self.caps.clone()
+    }
+    fn run(
+        &self,
+        i: BoxStream<'static, Event<TtsInput>>,
+        c: CancelToken,
+    ) -> EventStream<TtsOutput> {
+        self.start(i, c)
+    }
+}
+
 pub fn stt(
     run: impl Fn(usize, BoxStream<'static, AudioFrame>) -> EventStream<SttEvent> + Send + Sync + 'static,
 ) -> Arc<FakeStt> {
     Arc::new(Fake {
         run: Box::new(run),
         caps: Capabilities::default().takes_audio(true).emits_text(true),
+        runs: Runs::default(),
+    })
+}
+
+pub fn mid(
+    run: impl Fn(usize, BoxStream<'static, Event<MidInput>>) -> EventStream<MidOutput>
+    + Send
+    + Sync
+    + 'static,
+) -> Arc<FakeMid> {
+    Arc::new(Fake {
+        run: Box::new(run),
+        caps: Capabilities::default().takes_text(true).emits_text(true),
+        runs: Runs::default(),
+    })
+}
+
+pub fn tts(
+    run: impl Fn(usize, BoxStream<'static, Event<TtsInput>>) -> EventStream<TtsOutput>
+    + Send
+    + Sync
+    + 'static,
+) -> Arc<FakeTts> {
+    tts_with(
+        Capabilities::default().takes_text(true).emits_audio(true),
+        run,
+    )
+}
+
+pub fn tts_with(
+    caps: Capabilities,
+    run: impl Fn(usize, BoxStream<'static, Event<TtsInput>>) -> EventStream<TtsOutput>
+    + Send
+    + Sync
+    + 'static,
+) -> Arc<FakeTts> {
+    Arc::new(Fake {
+        run: Box::new(run),
+        caps,
         runs: Runs::default(),
     })
 }
@@ -172,12 +239,83 @@ pub fn answering_stt(text: &'static str) -> Arc<FakeStt> {
     stt(move |_, audio| timed(drained(audio), vec![(50, Ok(heard(text)))]))
 }
 
+/// Waits for the first input and returns its turn.
+pub async fn asked<T>(mut input: BoxStream<'static, Event<T>>) -> TurnId {
+    input.next().await.unwrap().turn_id
+}
+
+pub fn delta(text: &str) -> MidOutput {
+    MidOutput::TextDelta { text: text.into() }
+}
+
+pub fn done() -> MidOutput {
+    MidOutput::Done {
+        usage: Usage::default(),
+    }
+}
+
+/// Replies "Hello there. Bye." with the first text after 100 ms.
+pub fn replying_mid() -> Arc<FakeMid> {
+    mid(|_, input| {
+        timed(
+            asked(input),
+            vec![
+                (100, Ok(delta("Hello there. "))),
+                (50, Ok(delta("Bye."))),
+                (10, Ok(done())),
+            ],
+        )
+    })
+}
+
+/// Answers every utterance with nothing, at once.
+pub fn quiet_mid() -> Arc<FakeMid> {
+    mid(|_, input| timed(asked(input), vec![(0, Ok(done()))]))
+}
+
+/// Speaks each phrase as `samples` samples at `rate`, `delay` ms after it arrives.
+pub fn voice(
+    input: BoxStream<'static, Event<TtsInput>>,
+    delay: u64,
+    samples: usize,
+    rate: u32,
+) -> EventStream<TtsOutput> {
+    input
+        .scan((0, 0), move |(offset, seq), event| {
+            let kind = match event.kind {
+                TtsInput::Text { delta } => {
+                    let range = *offset..*offset + delta.len();
+                    *offset = range.end;
+                    TtsOutput::Audio {
+                        frame: AudioFrame::new(vec![0.5; samples], rate),
+                        covers_text_range: range,
+                    }
+                }
+                _ => TtsOutput::Done,
+            };
+            let out = Event::new(event.turn_id, *seq, kind);
+            *seq += 1;
+            async move {
+                sleep(ms(delay)).await;
+                Some(Ok(out))
+            }
+        })
+        .boxed()
+}
+
+/// Speaks 100 ms of audio per phrase, 80 ms after it arrives.
+pub fn speaking_tts() -> Arc<FakeTts> {
+    tts(|_, input| voice(input, 80, 1600, RATE))
+}
+
 pub fn hang<T: Send + 'static>() -> EventStream<T> {
     stream::pending().boxed()
 }
 
 pub fn options() -> EngineOptions {
-    EngineOptions::default().with_endpointer(EndpointerConfig::default().with_min_speech(ms(100)))
+    EngineOptions::default()
+        .with_endpointer(EndpointerConfig::default().with_min_speech(ms(100)))
+        .with_listen_delay(ms(200))
 }
 
 /// An engine for tests that look only at how it listens.
@@ -186,11 +324,13 @@ pub fn build<V: Vad>(
     vad: V,
     options: EngineOptions,
 ) -> Result<HalfDuplexEngine<V>, Error> {
-    HalfDuplexEngine::new(stt, vad, options)
+    HalfDuplexEngine::new(stt, quiet_mid(), speaking_tts(), vad, options)
 }
 
 pub struct Setup {
     pub stt: Arc<dyn Stt>,
+    pub mid: Arc<dyn Mid>,
+    pub tts: Arc<dyn Tts>,
     pub options: EngineOptions,
     /// Spans of loud input in milliseconds of device time.
     pub speech: Vec<(u64, u64)>,
@@ -204,6 +344,8 @@ impl Default for Setup {
     fn default() -> Self {
         Self {
             stt: answering_stt("hi"),
+            mid: quiet_mid(),
+            tts: speaking_tts(),
             options: options(),
             speech: vec![(1000, 2000)],
             device_rate: RATE,
@@ -213,11 +355,21 @@ impl Default for Setup {
     }
 }
 
+/// The default conversation with a middle that has something to say.
+pub fn talking() -> Setup {
+    Setup {
+        mid: replying_mid(),
+        ..Setup::default()
+    }
+}
+
 pub struct Outcome {
     /// Events with the milliseconds at which they were reported.
     pub events: Vec<(u64, EngineEvent)>,
     pub history: History,
     pub ended_ms: u64,
+    pub played: Vec<f32>,
+    pub playback: PlaybackBuffer,
 }
 
 impl Setup {
@@ -239,6 +391,7 @@ impl Setup {
         let input = self.input;
         let period = (self.device_rate / 100) as usize;
         let mut device = FakeDevice::new(DeviceConfig::new(self.device_rate, period))
+            .with_recording()
             .with_input_fn(move |index| match input {
                 Some(input) => input(index),
                 None => {
@@ -248,7 +401,9 @@ impl Setup {
                 }
             });
         let mut audio = AudioEngine::start(&mut device, EngineConfig::default()).unwrap();
-        let mut engine = HalfDuplexEngine::new(self.stt, LoudVad, self.options).unwrap();
+        let playback = audio.playback();
+        let mut engine =
+            HalfDuplexEngine::new(self.stt, self.mid, self.tts, LoudVad, self.options).unwrap();
         let origin = Instant::now();
         let now = move || origin.elapsed().as_millis() as u64;
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -285,10 +440,13 @@ impl Setup {
             result = run => result.map(|history| history.unwrap()).unwrap_or_default(),
         };
         let ended_ms = now();
+        device.advance(ms(500));
         Outcome {
             events: std::mem::take(&mut *events.lock().unwrap()),
             history,
             ended_ms,
+            played: device.output().to_vec(),
+            playback,
         }
     }
 }
@@ -312,12 +470,24 @@ impl Outcome {
     pub fn outcomes(&self) -> Vec<TurnOutcome> {
         self.turns().into_iter().map(|turn| turn.2).collect()
     }
+    pub fn said(&self) -> String {
+        self.events
+            .iter()
+            .filter_map(|(_, event)| match event {
+                EngineEvent::AgentText { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
     pub fn history(&self) -> Vec<(&str, bool)> {
         self.history
             .entries()
             .iter()
             .map(|entry| (entry.text.as_str(), entry.interrupted))
             .collect()
+    }
+    pub fn loud(&self) -> usize {
+        self.played.iter().filter(|s| s.abs() > 0.1).count()
     }
 }
 

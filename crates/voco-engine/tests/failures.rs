@@ -1,0 +1,247 @@
+mod support;
+
+use futures::StreamExt;
+use support::*;
+use voco_core::{AudioFrame, Error, Event, EventStream, MidOutput, TtsOutput};
+use voco_engine::{EngineStage, TurnOutcome};
+
+fn failed(stage: EngineStage, text: &str) -> TurnOutcome {
+    TurnOutcome::Failed {
+        stage,
+        error: backend(text),
+    }
+}
+
+/// The user speaks twice; the first turn goes wrong and the second must not.
+fn twice() -> Setup {
+    Setup {
+        speech: vec![(1000, 2000), (12_000, 13_000)],
+        options: options()
+            .with_mid_limit(ms(2000))
+            .with_tts_limit(ms(1500))
+            .with_playback_limit(ms(500)),
+        ..talking()
+    }
+}
+
+async fn first_fails(setup: Setup, first: TurnOutcome) -> Outcome {
+    let out = setup.run(17_000).await;
+    assert_eq!(out.outcomes(), [first, TurnOutcome::Completed]);
+    out
+}
+
+fn mid_first(items: Vec<(u64, Result<MidOutput, Error>)>, hangs: bool) -> Setup {
+    let good = replying_mid();
+    Setup {
+        mid: mid(move |n, input| match (n, hangs) {
+            (0, true) => timed(asked(input), items.clone()).chain(hang()).boxed(),
+            (0, false) => timed(asked(input), items.clone()),
+            _ => voco_core::Mid::run(&*good, input, Default::default()),
+        }),
+        ..twice()
+    }
+}
+
+fn tts_first(
+    first: impl Fn(EventStream<TtsOutput>) -> EventStream<TtsOutput> + Send + Sync + 'static,
+) -> Setup {
+    Setup {
+        tts: tts(move |n, input| match n {
+            0 => first(voice(input, 80, 1600, RATE)),
+            _ => voice(input, 80, 1600, RATE),
+        }),
+        ..twice()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_middle_error_ends_only_its_turn() {
+    let stream_error = mid_first(vec![(20, Err(backend("x")))], false);
+    first_fails(stream_error, failed(EngineStage::Mid, "x")).await;
+    let reported = MidOutput::Error {
+        message: "y".into(),
+    };
+    let reported = mid_first(vec![(20, Ok(reported))], false);
+    first_fails(reported, failed(EngineStage::Mid, "y")).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_middle_that_ends_without_done_or_asks_for_a_tool_fails() {
+    let call = voco_core::ToolCall::new("1".into(), "f".into(), "{}".into());
+    for items in [
+        vec![(0, Ok(delta("Half a")))],
+        vec![(0, Ok(MidOutput::ToolCall(call)))],
+    ] {
+        let out = mid_first(items, false).run(9000).await;
+        assert!(matches!(
+            out.outcomes()[0],
+            TurnOutcome::Failed {
+                stage: EngineStage::Mid,
+                ..
+            }
+        ));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_middle_that_goes_quiet_is_dropped_at_the_limit() {
+    let limit = || timed_out(EngineStage::Mid, 2000);
+    let out = first_fails(mid_first(vec![], true), limit()).await;
+    assert_eq!(out.turns()[0].0, 4650);
+    let out = first_fails(mid_first(vec![(500, Ok(delta("Well, ")))], true), limit()).await;
+    assert_eq!(out.turns()[0].0, 5150);
+    // Empty deltas are not progress.
+    let empty = mid_first(vec![(500, Ok(delta(""))), (900, Ok(delta("")))], true);
+    let out = first_fails(empty, limit()).await;
+    assert_eq!(out.turns()[0].0, 4650);
+    for (delay, ok) in [(1990, true), (2010, false)] {
+        let items = vec![(delay, Ok(delta("Yes."))), (delay, Ok(done()))];
+        let out = mid_first(items, false).run(11_000).await;
+        assert_eq!(out.outcomes()[0] == TurnOutcome::Completed, ok, "{delay}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_error_ends_only_its_turn() {
+    let at_once = tts_first(|_| futures::stream::iter([Err(backend("x"))]).boxed());
+    let out = first_fails(at_once, failed(EngineStage::Tts, "x")).await;
+    assert_eq!(out.history()[..2], [("hi", false), ("hi", false)]);
+
+    let ended = tts_first(|events| events.take(1).boxed());
+    let out = ended.run(9000).await;
+    assert!(matches!(
+        out.outcomes()[0],
+        TurnOutcome::Failed {
+            stage: EngineStage::Tts,
+            ..
+        }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_heard_part_of_a_failed_reply_is_kept() {
+    // The first phrase plays for 100 ms from 2885 ms; the voice fails 200 ms after it.
+    let setup = tts_first(|events| {
+        let broken = futures::stream::once(async {
+            tokio::time::sleep(ms(200)).await;
+            Err(backend("x"))
+        });
+        events.take(1).chain(broken).boxed()
+    });
+    let out = first_fails(setup, failed(EngineStage::Tts, "x")).await;
+    assert_eq!(out.history()[..2], [("hi", false), ("Hello there.", true)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn audio_for_text_that_was_never_sent_fails_the_turn() {
+    let setup = tts_first(|events| {
+        events
+            .map(|event| {
+                event.map(|event| {
+                    let kind = TtsOutput::Audio {
+                        frame: AudioFrame::new(vec![0.5; 160], RATE),
+                        covers_text_range: 0..999,
+                    };
+                    Event::new(event.turn_id, event.seq, kind)
+                })
+            })
+            .boxed()
+    });
+    let out = setup.run(9000).await;
+    assert!(matches!(
+        out.outcomes()[0],
+        TurnOutcome::Failed {
+            stage: EngineStage::Tts,
+            ..
+        }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_of_rate_within_a_reply_fails_the_turn() {
+    for (rates, ok) in [
+        ([RATE, RATE], true),
+        ([RATE, 24_000], false),
+        ([0, 0], false),
+    ] {
+        let setup = tts_first(move |events| {
+            events
+                .enumerate()
+                .map(move |(n, event)| {
+                    event.map(|mut event| {
+                        if let TtsOutput::Audio { frame, .. } = &mut event.kind {
+                            frame.sample_rate = rates[n];
+                        }
+                        event
+                    })
+                })
+                .boxed()
+        });
+        let out = setup.run(9000).await;
+        assert_eq!(out.outcomes()[0] == TurnOutcome::Completed, ok, "{rates:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_hangs_is_dropped_at_the_limit() {
+    // The last text is sent at 2810 ms, when the middle is done.
+    let out = first_fails(
+        tts_first(|events| hang().inspect(move |_| _ = &events).boxed()),
+        timed_out(EngineStage::Tts, 1500),
+    )
+    .await;
+    assert_eq!(out.turns()[0].0, 4310);
+    // A stage that drops its input takes no text from the first phrase on, at 2800 ms.
+    let out = first_fails(tts_first(|_| hang()), timed_out(EngineStage::Tts, 1500)).await;
+    assert_eq!(out.turns()[0].0, 4300);
+    // The first phrase's audio came at 2880 ms and the second's never does.
+    let half = tts_first(|events| events.take(1).chain(hang()).boxed());
+    let out = first_fails(half, timed_out(EngineStage::Tts, 1500)).await;
+    assert_eq!(out.turns()[0].0, 4380);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_stops_reading_a_long_reply_is_dropped() {
+    let words = "One two three. ".repeat(100);
+    let setup = Setup {
+        tts: tts_first(|_| hang()).tts,
+        ..mid_first(vec![(0, Ok(delta(&words)))], true)
+    };
+    let out = setup.run(9000).await;
+    assert_eq!(out.outcomes(), [timed_out(EngineStage::Tts, 1500)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_speaker_that_stops_ends_the_turn_at_the_limit() {
+    let out = Setup {
+        device_dies: 2930,
+        ..twice()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [timed_out(EngineStage::Playback, 500)]);
+    let at = out.turns()[0].0;
+    assert!((3420..=3440).contains(&at), "{at}");
+    assert!(out.playback.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_turn_leaves_no_run_behind() {
+    let (stt, tts) = (answering_stt("hi"), tts(|_, _| hang()));
+    let mid = replying_mid();
+    let mid_runs = mid.runs.clone();
+    let setup = Setup {
+        stt: stt.clone(),
+        mid,
+        tts: tts.clone(),
+        speech: vec![(1000, 2000)],
+        ..twice()
+    };
+    let out = setup.run(9000).await;
+    assert_eq!(out.outcomes(), [timed_out(EngineStage::Tts, 1500)]);
+    for runs in [&stt.runs, &mid_runs, &tts.runs] {
+        assert_eq!((runs.started(), runs.live()), (1, 0));
+        assert!(runs.all_cancelled());
+    }
+    assert!(out.playback.is_empty());
+}
