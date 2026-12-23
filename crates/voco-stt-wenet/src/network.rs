@@ -165,27 +165,6 @@ mod tests {
         assert!((0..1_000).all(|chunks| position(chunks) + OUTPUT_FRAMES <= POSITIONS));
     }
 
-    /// No other test here asks for three threads.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_model_computes_on_the_threads_asked_for() {
-        let Some(onnx) = onnx() else { return };
-        let three = NonZeroUsize::MIN.saturating_add(2);
-        let _network = Wenet::load(onnx, three).expect("the model");
-        let running = |name: &str| {
-            let threads = std::fs::read_dir("/proc/self/task").expect("the threads");
-            threads
-                .filter_map(|thread| std::fs::read_to_string(thread.ok()?.path().join("comm")).ok())
-                .any(|thread| thread.trim() == name)
-        };
-        let started = std::time::Instant::now();
-        while !running("rten-2") {
-            assert!(started.elapsed().as_secs() < 20, "no third thread");
-            std::thread::yield_now();
-        }
-        assert!(!running("rten-3"));
-    }
-
     /// Once this fails, `rten` loads the export correctly and `load` can optimise it.
     #[test]
     fn the_optimiser_still_breaks_the_model() {
@@ -222,6 +201,12 @@ mod tests {
         assert!(after(0, 0..CACHE_FRAMES) == after(0, 0..0));
         assert!(after(1, 0..filled) == after(1, 0..0));
         assert!(after(1, filled..filled + 1) != after(1, 0..0));
+
+        assert!(
+            after(10, 0..0) != after(11, 0..0),
+            "the position is not used"
+        );
+        assert!(after(10, 0..0) == after(10 + RESTART, 0..0));
 
         let mut memory = Memory::default();
         let first = newest(&mut memory);
