@@ -351,6 +351,8 @@ pub struct Setup {
     pub captured_before: u64,
     /// From this time on, the device delivers this many milliseconds of audio at once.
     pub burst: Option<(u64, u64)>,
+    /// Someone other than the engine drops the queued playback at this time.
+    pub flushed_at: Option<u64>,
     pub input: Option<fn(u64) -> f32>,
     /// The engine's stop token.
     pub stop: CancelToken,
@@ -369,6 +371,7 @@ impl Default for Setup {
             device_returns: u64::MAX,
             captured_before: 0,
             burst: None,
+            flushed_at: None,
             input: None,
             stop: CancelToken::new(),
         }
@@ -440,11 +443,16 @@ impl Setup {
         let stop = self.stop;
         let silent = self.device_dies..self.device_returns;
         let mut burst = self.burst;
+        let mut flush = self.flushed_at;
+        let queued = audio.playback();
         let world = async {
             sleep(ms(5)).await;
             device.advance(Duration::ZERO);
             loop {
                 sleep(ms(10)).await;
+                if flush.take_if(|at| now() >= *at).is_some() {
+                    queued.flush();
+                }
                 if !silent.contains(&now()) {
                     let due = burst.take_if(|(at, _)| now() >= *at);
                     device.advance(ms(due.map_or(10, |(_, length)| length)));

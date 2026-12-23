@@ -520,6 +520,19 @@ async fn a_speaker_that_stops_ends_the_turn_at_the_limit() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_reply_that_did_not_all_play_is_not_complete() {
+    // The second phrase plays from 2985 ms to 3085 ms.
+    let out = Setup {
+        flushed_at: Some(3030),
+        ..twice()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [timed_out(EngineStage::Playback, 500)]);
+    assert_eq!(out.history(), [("hi", false), ("Hello there.", true)]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_turn_leaves_no_run_behind() {
     let (stt, tts) = (answering_stt("hi"), tts(|_, _| hang()));
     let mid = replying_mid();
