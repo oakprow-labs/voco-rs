@@ -414,7 +414,9 @@ the benefit of the breakpoint is not measured.
 
 **When it matters.** When `Conversation` drives a Mid across several turns:
 the caller must rebuild the Mid (cheap, but it drops the HTTP client) with the
-latest history, or the prompt misses the turns since.
+latest history, or the prompt misses the turns since. `HalfDuplexEngine` holds
+one Mid for all its turns, so there the Mid itself has to keep them, for example
+by wrapping a client it rebuilds for each run.
 
 **Options.** A `MidInput` variant that sets the history and tools for the
 turn, written by `Conversation` from its `History` (recommended; a core
@@ -804,3 +806,18 @@ again is lost.
 (recommended; one new method in `voco-vad`); lengthen the hold.
 
 **Source.** The engine's listening-half pull request.
+
+### The engine always sends whole phrases to the voice
+
+**Limit.** `HalfDuplexEngine` runs every reply through the `TextChunker`, while
+spec 6.5 gives a voice that takes text incrementally the raw deltas.
+`Capabilities` has no flag that tells the two kinds apart.
+
+**When it matters.** With Kyutai TTS or another streaming voice: its first audio
+waits for the first phrase.
+
+**Options.** A flag in `Capabilities` that skips the chunker (recommended, with
+the first such backend); small `ChunkerConfig` lengths, which still wait for a
+word or a clause.
+
+**Source.** The engine's reply-half pull request.
