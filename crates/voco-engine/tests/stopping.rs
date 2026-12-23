@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use support::*;
-use voco_core::{Event, TurnId};
+use voco_core::{CancelToken, Event, TurnId};
 use voco_engine::TurnOutcome;
 
 /// A moment in the default turn, and the turns that have started by then.
@@ -112,6 +112,54 @@ async fn a_stop_while_every_queue_is_full_is_prompt_and_silent() {
         assert_eq!((mid.runs.live(), tts.runs.live()), (0, 0));
         assert!(mid.runs.all_cancelled() && tts.runs.all_cancelled());
     }
+}
+
+/// A stage that computes in its poll may give its result after the stop.
+#[tokio::test(start_paused = true)]
+async fn a_result_that_comes_with_the_stop_starts_no_other_stage() {
+    let stop = CancelToken::new();
+    let set = stop.clone();
+    let fakes = Fakes {
+        stt: stt(move |_, audio| {
+            let set = set.clone();
+            let end = futures::stream::poll_fn(move |_| {
+                set.cancel();
+                std::task::Poll::Ready(None)
+            });
+            timed(drained(audio), vec![(50, Ok(heard("hi")))])
+                .chain(end)
+                .boxed()
+        }),
+        ..Fakes::new()
+    };
+    let setup = Setup {
+        stop,
+        ..fakes.setup()
+    };
+    let out = setup.run_until(Stop::Never, 9000).await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Stopped]);
+    assert_eq!(fakes.mid.runs.started(), 0);
+    assert!(out.history().is_empty());
+
+    let stop = CancelToken::new();
+    let set = stop.clone();
+    let fakes = Fakes {
+        mid: mid(move |_, input| {
+            let set = set.clone();
+            timed(asked(input), vec![(50, Ok(delta("Hello there. ")))])
+                .inspect(move |_| set.cancel())
+                .boxed()
+        }),
+        ..Fakes::new()
+    };
+    let setup = Setup {
+        stop,
+        ..fakes.setup()
+    };
+    let out = setup.run_until(Stop::Never, 9000).await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Stopped]);
+    assert_eq!(fakes.tts.runs.started(), 0);
+    assert_eq!(out.history(), [("hi", false)]);
 }
 
 /// On the real clock: the paused one stands still while a stage is always ready.

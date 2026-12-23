@@ -284,7 +284,8 @@ async fn events_of_another_turn_and_repeats_are_dropped() {
             .flat_map(|event| {
                 let event = event.unwrap();
                 let stale = Event::new(TurnId(77), event.seq, TtsOutput::Done);
-                futures::stream::iter([Ok(stale), Ok(event.clone()), Ok(event)])
+                let old = Event::new(event.turn_id, event.seq, TtsOutput::Done);
+                futures::stream::iter([Ok(stale), Ok(event.clone()), Ok(old), Ok(event)])
             })
             .boxed()
     });
@@ -298,6 +299,47 @@ async fn events_of_another_turn_and_repeats_are_dropped() {
     assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
     assert_eq!(out.said(), "Yes. Sure.");
     assert_eq!(out.loud(), 320);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_says_it_is_done_before_the_flush_is_heard_out() {
+    let tts = tts(|_, input| {
+        voice(input, 80, 1600, RATE)
+            .flat_map(|event| {
+                let event = event.unwrap();
+                let (turn, seq) = (event.turn_id, 2 * event.seq);
+                futures::stream::iter([
+                    Ok(Event::new(turn, seq, event.kind)),
+                    Ok(Event::new(turn, seq + 1, TtsOutput::Done)),
+                ])
+            })
+            .boxed()
+    });
+    let out = Setup {
+        mid: mid(|_, input| {
+            let items = vec![(100, Ok(delta("Hello there. Bye"))), (400, Ok(done()))];
+            timed(asked(input), items)
+        }),
+        tts: tts.clone(),
+        ..talking()
+    }
+    .run(6000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+    assert_eq!(out.loud(), 3200);
+    assert_eq!(tts.runs.started(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_endless_listen_delay_hears_one_turn() {
+    let out = Setup {
+        options: options().with_listen_delay(std::time::Duration::MAX),
+        speech: vec![(1000, 2000), (5000, 6000)],
+        ..talking()
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
 }
 
 #[tokio::test(start_paused = true)]

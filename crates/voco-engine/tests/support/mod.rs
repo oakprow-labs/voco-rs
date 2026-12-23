@@ -352,6 +352,8 @@ pub struct Setup {
     /// From this time on, the device delivers this many milliseconds of audio at once.
     pub burst: Option<(u64, u64)>,
     pub input: Option<fn(u64) -> f32>,
+    /// The engine's stop token.
+    pub stop: CancelToken,
 }
 
 impl Default for Setup {
@@ -368,6 +370,7 @@ impl Default for Setup {
             captured_before: 0,
             burst: None,
             input: None,
+            stop: CancelToken::new(),
         }
     }
 }
@@ -434,7 +437,7 @@ impl Setup {
         let now = move || origin.elapsed().as_millis() as u64;
         let events = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&events);
-        let stop = CancelToken::new();
+        let stop = self.stop;
         let silent = self.device_dies..self.device_returns;
         let mut burst = self.burst;
         let world = async {
