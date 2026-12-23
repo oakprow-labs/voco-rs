@@ -1864,6 +1864,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-engine"
+version = "0.2.0"
+dependencies = [
+ "futures",
+ "tokio",
+ "voco-audio",
+ "voco-core",
+ "voco-vad",
+]
+
+[[package]]
 name = "voco-ffi"
 version = "0.2.0"
 dependencies = [
