@@ -186,11 +186,7 @@ impl Session<'_> {
             let sound = self.record(&mut microphone)?;
             let offer = match &sound {
                 Some((_, sound)) => {
-                    let above = sound.above_background_db;
-                    writeln!(
-                        self.out,
-                        "Your voice is about {above:.0} dB above the background."
-                    )?;
+                    self.show_level(sound)?;
                     "Enter: go on.  r: check again.  m: another microphone.  q: stop."
                 }
                 None => "Enter: check again.  m: another microphone.  q: stop.",
@@ -216,7 +212,7 @@ impl Session<'_> {
         writeln!(self.out, "Microphones:")?;
         for (number, name) in (1..).zip(&names) {
             let note = if number == 1 {
-                " (the Mac's own choice)"
+                " (the system's own choice)"
             } else {
                 ""
             };
@@ -242,7 +238,7 @@ impl Session<'_> {
         } = microphone.format;
         writeln!(
             self.out,
-            "Using {}: {sample_rate} Hz, {channels} channel(s).",
+            "Using {}: {sample_rate} Hz, channels: {channels}.",
             microphone.name
         )?;
         if sample_rate < USUAL_RATE {
@@ -319,6 +315,7 @@ impl Session<'_> {
             let comparison = compare(line, &heard);
             writeln!(self.out, "Heard: {}", or_nothing(&heard))?;
             writeln!(self.out, "{}", in_words(&comparison))?;
+            self.show_level(&sound)?;
             round.readings.push(Reading {
                 format,
                 heard,
@@ -332,6 +329,14 @@ impl Session<'_> {
             round.readings.pop();
             round.read_again += 1;
         }
+    }
+
+    fn show_level(&mut self, sound: &Sound) -> io::Result<()> {
+        let above = sound.above_background_db;
+        writeln!(
+            self.out,
+            "Your voice is about {above:.0} dB above the background."
+        )
     }
 
     /// Shows a prompt and returns the answer in lower case.
@@ -353,7 +358,7 @@ impl Session<'_> {
             self.out,
             "\n\nDone. To share the result, copy the part between the marks. It holds counts and \
              the words\nthat were heard, no sound.\n\n--- copy from here ---\nvoco microphone \
-             test {}, {}, {} Hz, {} channel(s)",
+             test {}, {}, {} Hz, channels: {}",
             env!("CARGO_PKG_VERSION"),
             self.model.name,
             format.sample_rate,
