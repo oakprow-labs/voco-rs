@@ -38,9 +38,11 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 - **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
   The current `earshot` backend's training data is undocumented; releases use
   it until our own VAD replaces it.
-- **A provisional speech-to-text backend.** `voco-stt-wenet` transcribes
+- **A temporary speech-to-text backend.** `voco-stt-wenet` transcribes
   English with WeNet's streaming model on the CPU, from model files you
-  download yourself; see [stt-wenet.md](docs/stt-wenet.md).
+  download yourself. It is not the final pick and is
+  [held back from releases](docs/stt-wenet.md#temporary-and-held-back-from-releases)
+  for now.
 - **A provisional text-to-speech backend.** `voco-tts-phonon` speaks English
   with the Phonon 31m model on the CPU, from model files you download
   yourself; see [tts-phonon.md](docs/tts-phonon.md).
@@ -129,7 +131,7 @@ the next release.
 | [`voco-tts-phonon`](crates/voco-tts-phonon) | A text-to-speech stage for the Phonon 31m English model on the CPU; the model files are yours to download, see [tts-phonon.md](docs/tts-phonon.md) |
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
 | [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |
-| [`voco-stt-wenet`](crates/voco-stt-wenet) | A speech-to-text stage for WeNet's streaming English model on the CPU, and its log-mel features (`Fbank`); the model files are yours to download, see [stt-wenet.md](docs/stt-wenet.md) |
+| [`voco-stt-wenet`](crates/voco-stt-wenet) | A speech-to-text stage for WeNet's streaming English model on the CPU, and its log-mel features (`Fbank`); temporary and [held back from releases](docs/stt-wenet.md#temporary-and-held-back-from-releases); the model files are yours to download, see [stt-wenet.md](docs/stt-wenet.md) |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |
 | [`voco-wire`](crates/voco-wire) | The provisional versioned JSON wire format for events |
 | [`voco-ffi`](crates/voco-ffi) | The safe session facade under the C ABI, over a scripted conversation; meant to be shared by the later bindings |
