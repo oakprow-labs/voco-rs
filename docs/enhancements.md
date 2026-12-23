@@ -568,28 +568,24 @@ speculative TTS to direct `Speculator` users.
 
 **Source.** [api-m8b.md](api-m8b.md), "Part 3: speculative TTS"; pull request #93.
 
-### The Mid crates take history and tools only as a fixed snapshot
+### The Mid crates take tools only as a fixed snapshot
 
-**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take `history(..)`
-and `tools(..)` on their config and send them before the user text (see
-[api-m8b.md](api-m8b.md), "Prefix-cache-friendly prompt"), but a `Mid` is
-built once and `MidInput` carries no history, so the history cannot change from
-turn to turn. The Anthropic crate does not read `cache_read_input_tokens`, so
-the benefit of the breakpoint is not measured.
+**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` get the earlier
+turns with each request, as `MidInput::History`, but take tools only from
+`tools(..)` on their config. A `Mid` is built once, so its tools cannot change
+from turn to turn. The Anthropic crate does not read `cache_read_input_tokens`,
+so the benefit of the breakpoint is not measured.
 
-**When it matters.** When `Conversation` drives a Mid across several turns:
-the caller must rebuild the Mid (cheap, but it drops the HTTP client) with the
-latest history, or the prompt misses the turns since. `HalfDuplexEngine` holds
-one Mid for all its turns, so there the Mid itself has to keep them, for example
-by wrapping a client it rebuilds for each run.
+**When it matters.** When the tools on offer depend on the conversation. The
+caller must then rebuild the Mid, which is cheap but drops the HTTP client.
 
-**Options.** A `MidInput` variant that sets the history and tools for the
-turn, written by `Conversation` from its `History` (recommended; a core
-change); rebuild the Mid per turn; a shared handle the caller updates between
-turns. Read the cache usage fields into `Usage` or a counter, then measure a
-hit on a real request.
+**Options.** A `MidInput` variant that sets the tools for the turn (recommended,
+once an engine runs tools); a shared handle the caller updates between turns.
+Read the cache usage fields into `Usage` or a counter, then measure a hit on a
+real request.
 
-**Source.** [api-m8b.md](api-m8b.md); pull request #94.
+**Source.** [api-m8b.md](api-m8b.md); pull request #94 and the conversation
+memory pull request.
 
 ### Matching ignores sentence punctuation, including a question mark
 
@@ -689,6 +685,21 @@ returns all of them in one reply.
 not bound memory.
 
 **Source.** 0.2.0 freeze checks; `crates/voco-mcp/src/session.rs`.
+
+### An MCP session sends the Mid no history
+
+**Limit.** A `voco-mcp` session starts each turn's Mid run with the user's text
+alone, not with `MidInput::History`, so the Mid does not know the earlier turns.
+
+**When it matters.** For any session of more than one turn with a Mid that does
+not keep the conversation itself.
+
+**Options.** Keep a `History` in the session and send it before the text
+(recommended; how much of a cancelled reply counts as heard has to be decided);
+leave it to the Mid.
+
+**Source.** The conversation memory pull request;
+`crates/voco-mcp/src/session.rs`.
 
 ### TTS errors are not recorded in MCP sessions
 
@@ -848,6 +859,23 @@ model load takes longer than a turn can wait, especially a TTS run per turn.
   each run.
 
 **Source.** [api-m9a.md](api-m9a.md), "Child per run"; M9a part 1.
+
+### Out-of-process adapter: a Mid gets no history
+
+**Limit.** The wire format has no message for `MidInput::History`, so
+`AdapterMid` leaves it out. A Mid in a child process or behind a WebSocket gets
+only the text to answer.
+
+**When it matters.** From the second turn on, for a Mid that does not keep the
+conversation itself. It cannot do so from its input alone: it is never told how
+much of its reply was heard.
+
+**Options.** A `history` message with the role, text and `interrupted` flag of
+each entry (recommended; a change of the wire format, with a rule for one over
+the 1 MiB line limit); the child keeps the turns itself.
+
+**Source.** The conversation memory pull request;
+`crates/voco-adapter/src/stages.rs`.
 
 ### Out-of-process adapter: a TTS cancel behind a full read-ahead queue waits
 
@@ -1050,6 +1078,21 @@ report the difference (recommended; it needs voices that report real ranges);
 trust the voice, as now.
 
 **Source.** The engine's reply-half pull request.
+
+### The conversation history has no length limit
+
+**Limit.** `HalfDuplexEngine` sends the middle every earlier turn of the run, and
+nothing shortens the history. Each request is longer than the one before it.
+
+**When it matters.** In a conversation that outgrows the model's context window.
+The server then refuses the request, and every later turn fails the same way.
+Before that, a longer prompt costs more and may answer later.
+
+**Options.** A limit in `EngineOptions` that leaves out the oldest turns
+(recommended; it cuts in large steps, so that the start of the prompt stays the
+same for the provider's cache); a summary of the old turns written by the model.
+
+**Source.** The conversation memory pull request.
 
 ### A stop can miss the last buffer the device took
 
