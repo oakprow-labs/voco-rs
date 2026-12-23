@@ -65,3 +65,31 @@ impl Stt for WenetStt {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chunker::Chunk;
+    use crate::network::Memory;
+
+    struct NoNetwork;
+
+    impl Network for NoNetwork {
+        fn score(&self, _: &Chunk, _: &mut Memory) -> Result<Vec<usize>, Error> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn the_stage_takes_audio_at_16_khz_and_gives_text() {
+        let stt = WenetStt {
+            network: Arc::new(NoNetwork),
+            tokens: Arc::new(Tokens::parse("<blank> 0\n").expect("table")),
+        };
+        let expected = Capabilities::default()
+            .takes_audio(true)
+            .emits_text(true)
+            .sample_rates(vec![16_000]);
+        assert_eq!(stt.capabilities(), expected);
+    }
+}

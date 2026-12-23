@@ -153,6 +153,15 @@ fn the_end_of_the_speech_is_not_after_the_end_of_the_audio() {
 }
 
 #[test]
+fn the_length_of_resampled_audio_is_that_of_the_original() {
+    let script: [&[usize]; 1] = [&[1; 16]];
+    for rate in [8_000, 44_100, 48_000] {
+        let audio = silence(rate as usize / 10, rate);
+        assert_eq!(Fake::new(&script).hear(audio), [last(0, "stuff", 0, 100)]);
+    }
+}
+
+#[test]
 fn audio_at_another_rate_is_resampled() {
     let script: [&[usize]; 3] = [&[1], &[0], &[3]];
     for rate in [8_000, 16_000, 44_100, 48_000] {
@@ -166,10 +175,9 @@ fn audio_at_another_rate_is_resampled() {
 #[test]
 fn the_last_samples_held_by_the_resampler_are_heard() {
     let script: [&[usize]; 2] = [&[1], &[3]];
-    for (samples, text, end_ms) in [
-        (3 * STEP_SAMPLES, "stuff", 40),
-        (3 * STEP_SAMPLES + 3, "stuff it", 80),
-    ] {
+    // Half a step at 16 kHz is the most that one chunk covers with the silence after it.
+    let half = 3 * STEP_SAMPLES / 2;
+    for (samples, text, end_ms) in [(half, "stuff", 40), (half + 3, "stuff it", 80)] {
         assert_eq!(
             Fake::new(&script).hear(silence(samples, 48_000)),
             [last(0, text, 0, end_ms)],
@@ -262,6 +270,47 @@ fn nothing_comes_after_a_cancel_even_if_it_was_ready() {
 }
 
 #[test]
+fn audio_that_wakes_the_run_is_taken_at_once() {
+    let waits = 200;
+    let mut polls = 0;
+    let audio = stream::poll_fn(move |cx| {
+        polls += 1;
+        if polls > waits {
+            return Poll::Ready(None);
+        }
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    });
+    let (_, events) = Fake::new(&[]).start(audio.boxed(), &CancelToken::new());
+    let start = Instant::now();
+    assert_eq!(within(move || block_on_stream(events).count()), 1);
+    assert!(start.elapsed() < waits * CHECK / 2, "{:?}", start.elapsed());
+}
+
+/// 20 cancels in a row take 0.2 s, and would take much longer if a run looked less often.
+#[test]
+fn a_waiting_run_notices_a_cancel_soon() {
+    let start = Instant::now();
+    for _ in 0..20 {
+        let held = Arc::new(());
+        let audio_holds = Arc::clone(&held);
+        let polled = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::clone(&polled);
+        let audio = stream::poll_fn(move |_| {
+            _ = &audio_holds;
+            polls.fetch_add(1, Ordering::SeqCst);
+            Poll::Pending
+        });
+        let cancel = CancelToken::new();
+        let (_, _events) = Fake::new(&[]).start(audio.boxed(), &cancel);
+        until(|| polled.load(Ordering::SeqCst) > 0);
+        cancel.cancel();
+        until(|| Arc::strong_count(&held) == 1);
+    }
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
 fn a_cancel_wakes_a_caller_that_waits() {
     let cancel = CancelToken::new();
     let (_, events) = Fake::new(&[]).start(endless(Vec::new()), &cancel);
@@ -303,6 +352,22 @@ fn dropping_the_events_stops_the_chunks() {
     drop(release);
     until(|| Arc::strong_count(&held) == 1);
     assert_eq!(fake.scored(), 1);
+}
+
+/// The first chunk of a five-minute frame does not wait for the features of all of it.
+#[test]
+fn a_long_frame_is_taken_in_pieces() {
+    let first = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&first);
+    let fake = Fake::new(&[]).on_chunk(move |_| {
+        seen.lock().expect("the lock").get_or_insert(Instant::now());
+        Ok(())
+    });
+    let start = Instant::now();
+    fake.hear(vec![AudioFrame::new(vec![0.0; 300 * 48_000], 48_000)]);
+    let whole = start.elapsed();
+    let first = first.lock().expect("the lock").expect("a chunk") - start;
+    assert!(first < whole / 4, "{first:?} of {whole:?}");
 }
 
 #[test]
