@@ -278,10 +278,11 @@ impl Setup {
         let run = timeout(ms(drop_ms.min(1_000_000)), run);
         let history = tokio::select! {
             // In a fixed order, or things due at the same millisecond would run in a random one.
+            // The engine is last: a stage that never pauses uses up the time all three share.
             biased;
-            result = run => result.map(|history| history.unwrap()).unwrap_or_default(),
             () = world => unreachable!(),
             () = stopper => unreachable!(),
+            result = run => result.map(|history| history.unwrap()).unwrap_or_default(),
         };
         let ended_ms = now();
         Outcome {
