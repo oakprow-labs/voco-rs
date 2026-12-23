@@ -7,6 +7,11 @@
     not(test),
     expect(dead_code, reason = "used by the model step to come")
 )]
+mod chunker;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the model step to come")
+)]
 mod ctc;
 mod fbank;
 #[cfg_attr(
