@@ -16,7 +16,10 @@ use crate::{Fbank, WenetOptions, run};
 /// then it sends exactly one [`SttEvent::Final`], with empty text if it heard no
 /// words, and ends. The text is in lower case and without punctuation, and it only ever grows, so
 /// there is no [`SttEvent::Revision`]. The stage does not judge when speech starts, stops or ends
-/// a turn. The events carry [`TurnId(0)`](voco_core::TurnId), since a run is not told its turn.
+/// a turn. The `start_ms` and `end_ms` of the final are when the model gave its first and its last
+/// piece of text, not when the sound was heard: the start is mostly 0.2 to 0.6 s late. Neither is
+/// later than the end of the audio, so for a short word at the very end they can be equal. The
+/// events carry [`TurnId(0)`](voco_core::TurnId), since a run is not told its turn.
 ///
 /// Audio at another rate than 16 kHz is resampled; a rate that changes within a run is
 /// [`Error::Unsupported`]. Each run computes on a thread of its own, so a poll never blocks.

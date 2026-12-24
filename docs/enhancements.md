@@ -286,6 +286,23 @@ word that the model is unsure of, which needs a measured limit.
 
 **Source.** The WeNet speech-to-text pull requests.
 
+### WeNet: the times of a final are late
+
+**Limit.** `start_ms` and `end_ms` of a `Final` are when the model gave its first and
+its last piece of text, not when the sound was heard. On 50 LibriSpeech clips the
+start was mostly 200 to 640 ms late, and about 300 ms in the middle case; how much
+depends on where the sound is taken to begin. Neither is later than the end of the
+audio, so a short word at the very end can start and end at the same time.
+
+**When it matters.** For a caller that cuts audio or places captions by these times.
+The engines do not use them.
+
+**Options.** Take the times of the voice activity detector (recommended, no change);
+subtract a typical delay, which still leaves an error of some 0.3 s.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-stt-wenet/src/run.rs`.
+
 ### WeNet: partials come every 640 ms
 
 **Limit.** The run sends text after each chunk of 640 ms, so a word can show

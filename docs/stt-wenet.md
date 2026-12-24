@@ -85,6 +85,10 @@ let stt = WenetStt::load("wenet", WenetOptions::default())?;
   adds text. The text only ever grows, so there is no `Revision`.
   `stable_prefix_len` covers the words that are complete.
 - Each run ends with exactly one `Final`, with empty text if no word was heard.
+- Its `start_ms` and `end_ms` are when the model gave its first and its last piece
+  of text, not when the sound was heard. The start is mostly 0.2 to 0.6 s late.
+  Neither is later than the end of the audio, so for a short word at the very end
+  they can be equal. Take exact times from the voice activity detector.
 - Audio at another rate than 16 kHz is resampled. A rate that changes within a
   run is an error.
 - Speech start, speech stop and end-of-turn hints come from the voice activity
