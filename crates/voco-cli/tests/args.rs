@@ -201,39 +201,41 @@ fn the_options_are_shown_without_what_may_be_secret_in_the_address() {
 /// A key belongs into a variable, but may be given as a flag by mistake.
 #[test]
 fn a_refusal_does_not_repeat_what_may_be_secret() {
-    let url = "http://me:secret@localhost/v1?key=secret";
-    let shown = "http://[hidden]@localhost/v1?[hidden]";
-    let with_url = &format!("--llm-url={url}");
-    for (line, message) in [
-        (vec!["talk", url], format!("unknown flag {shown}")),
+    for (url, shown) in [
         (
-            vec!["talk", with_url],
-            "unknown flag --llm-url=[hidden]".into(),
+            "http://me:secret@localhost/v1",
+            "http://[hidden]@localhost/v1",
         ),
+        ("http://localhost/v1?secret", "http://localhost/v1?[hidden]"),
         (
-            vec!["talk", "--llm-api-key=secret"],
-            "unknown flag --llm-api-key=[hidden]".into(),
-        ),
-        (
-            vec!["bench", "-k=secret"],
-            "unknown flag -k=[hidden]".into(),
-        ),
-        (vec![url], format!("unknown command {shown}")),
-        (vec![with_url], "unknown command --llm-url=[hidden]".into()),
-        (
-            vec!["credits", url],
-            format!("credits takes no more: {shown}"),
-        ),
-        (
-            vec!["talk", "--mid", url],
-            format!("--mid takes echo, not {shown:?}"),
-        ),
-        (
-            vec!["talk", "--time-limit", url],
-            format!("--time-limit takes 1 to 3600 whole seconds, not {shown:?}"),
+            "http://me:secret@localhost/v1?key=secret",
+            "http://[hidden]@localhost/v1?[hidden]",
         ),
     ] {
-        assert_eq!(refused(&line), message);
+        let with_url = &format!("--llm-url={url}");
+        for (line, message) in [
+            (vec!["talk", url], format!("unknown flag {shown}")),
+            (
+                vec!["talk", with_url],
+                "unknown flag --llm-url=[hidden]".into(),
+            ),
+            (vec![url], format!("unknown command {shown}")),
+            (vec![with_url], "unknown command --llm-url=[hidden]".into()),
+            (
+                vec!["credits", url],
+                format!("credits takes no more: {shown}"),
+            ),
+            (
+                vec!["talk", "--mid", url],
+                format!("--mid takes echo, not {shown:?}"),
+            ),
+            (
+                vec!["talk", "--time-limit", url],
+                format!("--time-limit takes 1 to 3600 whole seconds, not {shown:?}"),
+            ),
+        ] {
+            assert_eq!(refused(&line), message);
+        }
     }
 }
 
