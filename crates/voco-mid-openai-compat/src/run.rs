@@ -24,6 +24,7 @@ use crate::sse::SseParser;
 
 const CANCEL_POLL: Duration = Duration::from_millis(10);
 const ERROR_BODY_LIMIT: usize = 4096;
+const ERROR_BODY_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) type Client = HyperClient<HttpsConnector<HttpConnector>, Full<Bytes>>;
 type Input = BoxStream<'static, Event<MidInput>>;
@@ -243,16 +244,22 @@ impl<P: Protocol> Run<P> {
     }
 }
 
+/// Reads the body of an error until it ends, has [`ERROR_BODY_LIMIT`] bytes or has taken
+/// [`ERROR_BODY_WAIT`] in all. A part that comes at that moment still counts.
 async fn error_body(mut body: impl Body<Data = Bytes> + Unpin) -> String {
     let mut bytes = Vec::new();
-    while bytes.len() < ERROR_BODY_LIMIT {
-        let Some(Ok(frame)) = body.frame().await else {
-            break;
-        };
-        if let Some(data) = frame.data_ref() {
-            bytes.extend_from_slice(data);
+    let read = async {
+        while bytes.len() < ERROR_BODY_LIMIT {
+            let Some(Ok(frame)) = body.frame().await else {
+                break;
+            };
+            if let Some(data) = frame.data_ref() {
+                bytes.extend_from_slice(data);
+            }
         }
-    }
+    };
+    // What came before the time was up is enough.
+    _ = tokio::time::timeout(ERROR_BODY_WAIT, read).await;
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
