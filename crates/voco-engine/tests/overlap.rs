@@ -332,6 +332,8 @@ async fn a_sound_that_never_ends_holds_the_reply_for_the_timeout() {
     for (stt, decided) in [
         (hears_forever(), (5800, Noise)),
         (hears(""), (5800, Noise)),
+        // A stage without partials is too late, whatever it hears.
+        (hears("please stop talking now"), (5800, Noise)),
         (yeah(), (5860, Backchannel)),
     ] {
         let out = over(60_000, stt.clone()).run(12_000).await;
