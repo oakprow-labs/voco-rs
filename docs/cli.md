@@ -155,6 +155,12 @@ What the times leave out:
   it, not where the last sound ends.
 - **Speculation.** The engine asks the middle only when the turn is over.
 
+**With a language model the rows do not add up to the total.** The voice waits for the
+first whole phrase. So if the model sends its words one by one, the time from its first
+word to the end of that phrase is in the total, but in no other row. `--mid echo` sends
+everything at once and has no such wait. The p50 and p90 of each row can also come from
+different turns.
+
 ## voco talk
 
 | Flag | Meaning |
