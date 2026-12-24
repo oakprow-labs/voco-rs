@@ -79,6 +79,11 @@ impl Overlap {
         }
     }
 
+    /// Goes on with playback, and gives the run if the user is still being listened to.
+    pub(crate) fn into_open_hearing(self) -> Option<Hearing> {
+        Some(self.hearing).filter(|hearing| hearing.closed_at.is_none())
+    }
+
     /// Whether audio up to stream time `until` may be listened to at `now`. What follows this
     /// sound may be the next one, which ends the wait for the transcript of this one.
     pub(crate) fn admits(&self, until: Duration, now: Instant) -> bool {

@@ -25,9 +25,15 @@ use crate::{EngineEvent, EngineOptions};
 /// and [`EngineEvent::Overlap`] tells the result:
 ///
 /// - After noise, and after a backchannel such as "mm-hm", the reply goes on where it stopped.
-/// - An interruption ends the turn with [`TurnOutcome::Interrupted`](crate::TurnOutcome). **What
-///   the user said is not answered yet**, and the rest of it is ignored until they pause. What
-///   they say after the pause is the next turn.
+/// - An interruption ends the turn with [`TurnOutcome::Interrupted`](crate::TurnOutcome). The
+///   history keeps the phrases of the reply that were heard to their end. If the user is still
+///   speaking, what they have said and what follows is the next turn, which begins at once.
+///
+/// **An interruption that is over before it is known to be one is not answered yet.** A single
+/// "stop" is one: its words mostly come only once the endpointer has reported the end of it. So is
+/// speech that was not listened to any longer by then, as the next paragraph says. Such an
+/// interruption ends the reply, what is left of it is ignored, and what the user says after a
+/// pause is the next turn.
 ///
 /// A sound is listened to for as long as the minimum speech and the resume timeout of
 /// [`OverlapConfig`](voco_core::OverlapConfig) together, from the pause of the reply on: 2.5 s by
