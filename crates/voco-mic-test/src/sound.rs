@@ -105,8 +105,8 @@ pub fn check(samples: &[f32], rate: u32) -> Vec<Problem> {
 
 /// How far the loud parts of mono samples at `rate`, taken as speech, lie above the quiet ones.
 ///
-/// In steady noise this is about 5 dB more than the ratio of the average powers of voice and
-/// noise, because it compares the loudest parts of the voice.
+/// In steady noise this is about 5 to 6 dB more than the ratio of the average powers of voice and
+/// noise, because it takes the loudest parts of the voice.
 pub fn above_background_db(samples: &[f32], rate: u32) -> f32 {
     let (background, speech) = background_and_speech(&levels_db(samples, rate));
     speech - background

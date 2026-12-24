@@ -110,7 +110,9 @@ once, without a result. Neither leaves anything behind.
 | "typical of a Bluetooth headset" | It works, but such a microphone sounds like a telephone. Use the Mac's own for a fair test |
 | "Very quiet" or "Too loud" | Change the input volume in System Settings > Sound > Input, or move |
 | "You may have begun before NOW" or "pressed Enter before the last word was over" | Type `r` and read the line again |
-| "sent nothing" | The microphone was unplugged or switched off. Connect it and try again |
+| "The channels are mixed into one" | Nothing, for most microphones. If you use a mixer or an audio interface that has your voice on one channel only, choose the Mac's own microphone |
+| "sent nothing" or "does not open" | The microphone was unplugged or switched off, or its battery is empty. Connect it, wait a few seconds and press Enter, or type `m` for another one. The test goes on at the same line |
+| "No microphone was found" | Connect one and press Enter |
 | An error that names `model-streaming.onnx` or `tokens.txt` | The file is missing or damaged. Repeat step 4 |
 
 ## How words are compared
@@ -132,24 +134,29 @@ numbers that can be written in two ways. The rules are in
 
 Ten lines are a rough check and not a benchmark. A round has 70 words, so one word
 is already 1.4%. The model learned from books read aloud and knows no noise.
-For comparison, in percent of words wrong:
+For comparison:
 
-| Speech | Words wrong |
-|---|---|
-| Books read aloud, whole test set, published by WeNet for this kind of model | [4.5%](https://github.com/wenet-e2e/wenet/blob/main/examples/librispeech/s0/README.md) |
-| 50 recordings from that set, measured by us | 4.9% |
-| The same 50 with a hiss 15 dB below the voice | 9.9% |
-| The same 50 with a hiss 5 dB below the voice | 58% |
-| These ten lines, spoken by a computer voice, three times | 1 of 210 |
-| The same with a hiss 15 dB below the voice | 16 of 210 |
-| The same with a hiss 10 dB below the voice | 58 of 210 |
+| Speech | "Your voice is" | Words wrong |
+|---|---|---|
+| Books read aloud, whole test set, published by WeNet for this kind of model | | [4.5%](https://github.com/wenet-e2e/wenet/blob/main/examples/librispeech/s0/README.md) |
+| 50 recordings from that set, measured by us | about 37 dB above it | 4.9% |
+| The same 50 in a hiss | about 21 dB above it | 9.9% |
+| The same 50 in a louder hiss | about 11 dB above it | 58% |
+| These ten lines, spoken by a computer voice | | none of 210 |
+| The same in a hiss | about 20 dB above it | 3% |
+| The same in a louder hiss | about 15 dB above it | 12% |
+| The same in a still louder hiss | about 10 dB above it | 54% |
+
+The second column is what this program shows for such a recording, so hold each
+round against the row with the nearest number. It compares the loudest parts of
+the voice with the background. The usual ratio of average powers is about 5 to 6 dB
+lower for the same sound: [stt-wenet.md](stt-wenet.md) gives 15 and 5 dB for the 50
+recordings in a hiss.
 
 WeNet's figure is 4.54%, under "Conformer U2++ Result", test clean, chunk size 16,
 CTC prefix beam search; ours is decoded more simply. [stt-wenet.md](stt-wenet.md)
 has more on our measurements. Expect a person at a laptop to get more words wrong
-than the computer voice. The program shows how many dB your voice is above the
-background, measured as for the computer voice: the smaller the number, the harder
-the line.
+than the computer voice, and another noise than a hiss to give other numbers.
 
 ## Clean up
 

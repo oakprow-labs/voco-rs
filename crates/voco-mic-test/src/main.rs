@@ -20,8 +20,8 @@ const KNOWN_ERRORS: &str = "\
 For comparison, words that this model gets wrong in books read aloud, recorded well:
   4.5%  published by WeNet, on a whole test set
   4.9%  measured by us, on 50 recordings of that set
-  9.9%  the same 50 with a hiss 15 dB below the voice
-   58%  the same 50 with a hiss 5 dB below the voice";
+  9.9%  the same 50 in a hiss, where this test shows the voice about 21 dB above it
+   58%  the same 50 in a louder hiss, where it shows about 11 dB";
 
 fn main() -> ExitCode {
     match test() {
