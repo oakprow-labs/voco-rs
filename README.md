@@ -15,10 +15,10 @@
 
 > [!WARNING]
 > voco-rs is a pre-alpha project and a work in progress. Its API changes
-> without notice, nothing is published, and it is not ready for use. There is
-> no command-line tool yet, the only speech-to-text and text-to-speech backends
-> are provisional, and the real audio device backend has not been validated on
-> hardware.
+> without notice, nothing is published, and it is not ready for use. The
+> command-line tool only plays recorded files to stand-ins for the models, the
+> only speech-to-text and text-to-speech backends are provisional, and the real
+> audio device backend has not been validated on hardware.
 
 voco-rs is meant to let a program listen, think and speak at once: the user can
 interrupt the agent, and the agent hears and answers while it is still talking.
@@ -136,6 +136,7 @@ the next release.
 | [`voco-capi`](crates/voco-capi) | A C ABI over a scripted conversation |
 | [`voco-mcp`](crates/voco-mcp), [`voco-agui`](crates/voco-agui) | An MCP server for voice sessions, and AG-UI events mapped from the event bus |
 | [`voco-adapter`](crates/voco-adapter) | The out-of-process adapter that runs an STT, TTS or Mid backend as a child process over stdio or over WebSocket, and a WebSocket host that serves one |
+| [`voco-cli`](crates/voco-cli) | The `voco` command: a conversation over recorded files, one side at a time, with stand-ins for the models so far; see [cli.md](docs/cli.md) |
 | [`voco-test-sse`](crates/voco-test-sse) | A scripted fake SSE server for tests |
 
 Every crate sets `publish = false`; none is released. The planned crates and
