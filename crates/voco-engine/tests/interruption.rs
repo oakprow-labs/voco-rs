@@ -9,7 +9,8 @@ use futures::{StreamExt, stream};
 use support::*;
 use tokio::time::{Instant, sleep};
 use voco_core::{
-    History, HistoryEntry, LatencyRow, Mark, MidInput, MidOutput, TextKind, TtsOutput, TurnId,
+    History, HistoryEntry, LatencyRow, Mark, MidInput, MidOutput, OverlapClass, TextKind,
+    TtsOutput, TurnId,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
@@ -528,4 +529,74 @@ async fn the_longest_utterance_counts_from_the_beginning_of_the_sound() {
     .await;
     let last = out.transcripts(1).last().map(|transcript| transcript.0);
     assert_eq!(last, Some(3200 + 2000 + 50));
+}
+
+/// What was reported of each sound over a reply: when, what it is, how many of each
+/// class there have been, and for how many ms the reply went on.
+fn reports(out: &Outcome) -> Vec<(u64, OverlapClass, [u64; 3], u128)> {
+    let report = |(at, event): &(u64, EngineEvent)| match event {
+        EngineEvent::Overlap {
+            class,
+            counts,
+            silent_after,
+            ..
+        } => {
+            let counts = [counts.noise, counts.backchannel, counts.interruption];
+            Some((*at, *class, counts, silent_after.as_millis()))
+        }
+        _ => None,
+    };
+    out.events.iter().filter_map(report).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_sound_is_reported_with_the_counts_so_far() {
+    let (stt, _audio) = hearing(&[HI, (&[], ""), (&[], "mm-hm"), WAIT]);
+    let out = Setup {
+        tts: speaking(|_, _| 32_000),
+        speech: vec![(1000, 2000), (3200, 3300), (4000, 4100), (4700, 6000)],
+        ..over(0, stt)
+    }
+    .run(9000)
+    .await;
+    assert_eq!(
+        reports(&out),
+        [
+            (3680, OverlapClass::Noise, [1, 0, 0], 100),
+            (4480, OverlapClass::Backchannel, [1, 1, 0], 100),
+            (5000, OverlapClass::Interruption, [1, 1, 1], 100),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_sound_is_reported_with_the_time_until_the_reply_was_silent() {
+    // The device takes the first of the reply at 2885 ms, which is noticed at 2890 ms.
+    for (from, burst, silent_after) in [
+        (2700, None, 0),
+        (2780, None, 0),
+        (2790, None, 0),
+        (2800, None, 10),
+        (2890, None, 100),
+        (3200, None, 100),
+        // The engine gets 300 ms of audio at once, and the reply has gone on for as long.
+        (3200, Some((3205, 300)), 300),
+    ] {
+        let (stt, _audio) = hearing(&[HI, WAIT]);
+        let out = Setup {
+            speech: vec![(1000, 2000), (from, 5000)],
+            burst,
+            ..over(0, stt)
+        }
+        .run(9000)
+        .await;
+        let reported = reports(&out)[0].3;
+        assert_eq!(reported, silent_after, "{from}, {burst:?}");
+        // As far as the queue is concerned, it is what the device has played since.
+        let since = spoken(&out, 0)
+            .iter()
+            .filter(|at| **at >= from as usize * 16)
+            .count();
+        assert!((since as u128 / 16).abs_diff(silent_after) <= 10, "{from}");
+    }
 }

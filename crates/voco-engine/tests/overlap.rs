@@ -124,7 +124,7 @@ fn over(until: u64, stt: Arc<FakeStt>) -> Setup {
 /// When it was decided what each sound over the reply of `turn` is, and what.
 fn overlaps(out: &Outcome, turn: u64) -> Vec<(u64, OverlapClass)> {
     let decided = |(at, event): &(u64, EngineEvent)| match event {
-        EngineEvent::Overlap { turn_id, class } => {
+        EngineEvent::Overlap { turn_id, class, .. } => {
             assert_eq!(turn_id.0, turn);
             Some((*at, *class))
         }
