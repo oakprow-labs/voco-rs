@@ -104,10 +104,11 @@ from 60%, Partial below that, Missing at 0.
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
-| Speech backends | Missing | Not the spec's sherpa-onnx speech-to-text and Kokoro text-to-speech backends (M6). The temporary [WeNet](docs/stt-wenet.md) and the provisional [Phonon](docs/tts-phonon.md) backend are not in the score yet |
+| Speech backends | Partial | The temporary [WeNet](docs/stt-wenet.md) speech-to-text, held back from releases, and the provisional [Phonon](docs/tts-phonon.md) text-to-speech, not the spec's sherpa-onnx and Kokoro (M6). CI does not run the real models |
+| Command line | Partial | [`voco talk`](docs/cli.md) over recorded files, with stand-ins or the two speech models. No live microphone, and no real language model tried yet |
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
-| Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
+| Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and only rough figures from one cloud machine, without a language model |
 | Adapter and transport | Mostly works | Python sample STT, TTS and Mid run as child processes with cancel, and a WebSocket transport and host work on loopback against scripted peers. No client-facing WebSocket, Opus or speech-to-speech crate yet |
 
 [docs/PROGRESS.md](docs/PROGRESS.md) gives the evidence for every tile and how
