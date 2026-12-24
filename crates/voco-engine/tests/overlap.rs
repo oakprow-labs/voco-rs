@@ -376,6 +376,21 @@ async fn a_stage_that_is_done_early_decides_nothing_while_the_sound_goes_on() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stage_that_ends_its_run_early_leaves_the_reply_paused_while_the_sound_goes_on() {
+    // The run ends 50 ms after the pause. The sound is decided once the detector has told its end,
+    // 320 ms after it, or 2.5 s after the pause.
+    for (text, class) in [("", Noise), ("yeah", Backchannel)] {
+        for (until, decided) in [(3400, 3720), (3800, 4120), (60_000, 5800)] {
+            let ends = move |_| timed(async { TurnId(0) }, vec![(50, Ok(heard(text)))]);
+            let out = over(until, second(ends)).run(12_000).await;
+            assert_eq!(overlaps(&out, 0), [(decided, class)], "{until}");
+            assert_eq!(pauses(&out), [(3300, decided as usize)]);
+            assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_silence_after_a_long_sound_does_not_hold_the_reply_for_longer() {
     // The reply pauses at 3300 ms. The audio closes at 5800 ms at the latest, though the detector
     // may still wait for the end of the silence, and then the stage has 500 ms at most.
