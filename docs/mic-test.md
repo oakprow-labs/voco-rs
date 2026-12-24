@@ -53,11 +53,8 @@ Type each command into the Terminal app and press Enter.
    cd ~
    git clone https://github.com/oakprow-labs/voco-rs.git
    cd voco-rs
-   git switch aws/mic-test-2
+   git switch gpullela/dev
    ```
-
-   Once that branch has been merged, or if `git switch` says `invalid reference`,
-   use `gpullela/dev` in its place, here and below.
 
    If `git clone` says that `voco-rs` already exists, you have the code from
    before. Bring it up to date instead:
@@ -65,7 +62,7 @@ Type each command into the Terminal app and press Enter.
    ```bash
    cd ~/voco-rs
    git fetch
-   git switch aws/mic-test-2
+   git switch gpullela/dev
    git pull
    ```
 
