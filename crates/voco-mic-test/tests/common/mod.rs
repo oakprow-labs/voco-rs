@@ -168,10 +168,7 @@ impl Microphones for Studio {
             rate,
             rate as usize / 100,
         )));
-        Ok(Format {
-            sample_rate: rate,
-            channels: inner.channels,
-        })
+        Ok(Format::new(rate, inner.channels))
     }
 
     fn start(&mut self, sink: InputCallback) -> Result<(), AudioError> {
@@ -273,11 +270,7 @@ impl Stt for FakeStt {
 
 /// Runs the whole test and returns how it ended and all it printed.
 pub fn run_test(studio: &Studio, stt: &FakeStt, steps: Vec<Step>) -> (Result<(), String>, String) {
-    let model = Model {
-        stt,
-        name: "a fake model",
-        known_errors: "The fake model is never wrong.",
-    };
+    let model = Model::new(stt, "a fake model", "The fake model is never wrong.");
     let mut out = Vec::new();
     let ended = run(
         &mut studio.clone(),
