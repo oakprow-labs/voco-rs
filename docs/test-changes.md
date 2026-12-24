@@ -198,8 +198,9 @@ the new `tests/half_duplex.rs`. They still run on the half-duplex engine:
 Seven of them are unchanged. `audio_lost_while_the_microphone_is_ignored_does_not_matter`
 differs in one line: it calls `out.capture_lost()` instead of `capture_lost(&out)`. The two
 helpers `fails_late` and `capture_lost` moved to `tests/support/mod.rs`, as more than one
-file uses them now. Four tests that stayed in `listening.rs` have the same change of call.
-None of these tests has a new expected value.
+file uses them now. `fails_late` has shorter paths there and `capture_lost` is now a method.
+Both do the same as before. Four tests that stayed in `listening.rs` have the same change of
+call. None of these tests has a new expected value.
 
 What the full-duplex engine does instead is in `tests/overlap.rs`.
 
