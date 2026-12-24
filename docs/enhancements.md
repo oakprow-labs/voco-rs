@@ -286,6 +286,23 @@ word that the model is unsure of, which needs a measured limit.
 
 **Source.** The WeNet speech-to-text pull requests.
 
+### WeNet: the times of a final are late
+
+**Limit.** `start_ms` and `end_ms` of a `Final` are when the model gave its first and
+its last piece of text, not when the sound was heard. On 50 LibriSpeech clips the
+start was mostly 200 to 640 ms late, and about 300 ms in the middle case; how much
+depends on where the sound is taken to begin. Neither is later than the end of the
+audio, so a short word at the very end can start and end at the same time.
+
+**When it matters.** For a caller that cuts audio or places captions by these times.
+The engines do not use them.
+
+**Options.** Take the times of the voice activity detector (recommended, no change);
+subtract a typical delay, which still leaves an error of some 0.3 s.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-stt-wenet/src/run.rs`.
+
 ### WeNet: partials come every 640 ms
 
 **Limit.** The run sends text after each chunk of 640 ms, so a word can show
@@ -339,6 +356,59 @@ version and turn optimising on once it fails (recommended); report the case to
 **Options.** Add double-talk cases to the M4a real-data run, with LibriSpeech or MUSAN near-end speech and LJSpeech as the far end, and report near-end level and echo return loss (recommended); try `EchoCanceller3Config` tuning through `sonora` (a larger public surface); switch to `webrtc-audio-processing` where a C++ build is allowed.
 
 **Source.** M7 part 2 PR; `crates/voco-aec/tests/sonora.rs`; [api-m7.md](api-m7.md), "Part 2".
+
+### The agent can hear itself if speaker and microphone have two clocks
+
+**Limit.** Two devices never count time equally fast, so the echo keeps moving
+against what was played. Nothing corrects for that. With three kinds of noise, the
+echo that `SonoraAec` left was 43 to 51 dB down on one clock, 19 to 39 dB at a
+difference of 50 ppm (50 millionths), 15 to 35 dB at 100 ppm and 0.5 to 12 dB at
+500 ppm. In 40 minutes of simulated talk through `FullDuplexEngine`, with four
+voices, about 144 replies and nobody speaking over them, the agent cut off this
+many of its own replies:
+
+| Difference | Replies cut off |
+|---|---|
+| none | 2, both in the first seconds, while the canceller adapts |
+| 20 ppm | 3 |
+| 50 ppm | 13 one way, 17 the other |
+| 100 ppm | 66 |
+
+The simulated microphone had noise at -60 dBFS. With noise at -50 dBFS it was 3 again
+at 20 ppm, and fewer in the other rows.
+
+**When it matters.** With the speakers of a computer and a USB microphone, or any
+other two devices. `CpalDevice` opens the system's default output and input, which
+can be two. How far apart real pairs are has not been measured here;
+[a paper on the problem](https://arxiv.org/html/2507.05399v1) simulates up to
+150 ppm.
+
+**Options.** Work out the difference from how much audio each side delivers over
+time, and resample one side before the canceller (recommended, not tried yet); until
+then use one device for both, or headphones with `PassthroughAec`, as the docs of
+`SonoraAec` say. The `has_clock_drift` setting of `sonora` is not enough: it changed
+nothing at 50 and 100 ppm.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-engine/src/microphone.rs`.
+
+### `SonoraAec` does not find a delay over 500 ms
+
+**Limit.** The canceller removes an echo that comes about 3 to 508 ms after the
+sound was played. An earlier or later one stays in, and no error says so. In a
+simulated talk with a delay of 510 ms, the agent cut itself off about every 3 s.
+
+**When it matters.** With speakers that add much delay of their own, as some
+wireless ones may. Real devices add at least their buffers, so the lower end should
+not matter.
+
+**Options.** Raise `delay.num_filters` in `sonora`'s `EchoCanceller3Config` from 5
+(recommended, once someone has such speakers): with 10, delays up to 987 ms were
+found, at a cost in CPU time that was not measured; headphones with
+`PassthroughAec`.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-aec/src/sonora.rs`.
 
 ## Test data
 
@@ -634,6 +704,26 @@ pause again when the words are there; keep it.
 
 **Source.** The pull request that made the engine listen during replies.
 
+### Sentences that come faster than their transcripts are answered later and later
+
+**Limit.** What the user says while the transcript of their last turn is on the way waits
+for it. `stt_limit` bounds one such wait, but not their sum. If every sentence interrupts
+and each transcript takes longer than the time from one sentence to the next, the audio
+that waits grows without a limit, and no event tells of it. With a sentence of 1 s every
+1.8 s and transcripts that take 2 s, the delay grew by 0.2 s with each sentence: to 5 s
+after 12 sentences and to 190 s after half an hour. It goes down again once the user is
+quiet for long enough. This is about `FullDuplexEngine`.
+
+**When it matters.** With a speech-to-text stage that gives partials early but takes
+longer to finish than the user takes from one sentence to the next, and a user who hardly
+pauses. WeNet took 55 to 75 ms.
+
+**Options.** Put a limit on the audio that waits, drop it beyond that and report
+`EngineEvent::CaptureLost` (recommended if it is seen in practice; it goes in
+`Session::capture` and `Microphone`); keep it.
+
+**Source.** The stress test of the full-duplex engine; `crates/voco-engine/src/microphone.rs`.
+
 ### An interruption cuts the voice off without a fade
 
 **Limit.** The reply stops between two samples when it pauses, and starts again the
@@ -698,10 +788,29 @@ model computes a chunk.
 waiting in another, and needs the stream to end within a few milliseconds.
 
 **Options.** Drop the stream or send `TtsInput::Cancel`, which both take effect
-at once (recommended, no change); give `CancelToken` a way to register a waker,
-which changes `voco-core` and would serve every backend.
+at once, the second [unless much text is
+waiting](#phonon-a-cancel-behind-64-kib-of-waiting-text-waits) (recommended, no
+change); give `CancelToken` a way to register a waker, which changes `voco-core`
+and would serve every backend.
 
 **Source.** The Phonon run-loop pull request.
+
+### Phonon: a `Cancel` behind 64 KiB of waiting text waits
+
+**Limit.** A run reads its input ahead only while less than 64 KiB of text waits to
+be spoken (`TEXT_AHEAD` in `run.rs`). A `TtsInput::Cancel` that comes after that is
+read once less is waiting, and until then the voice goes on. The `CancelToken` and
+dropping the stream still end the run at once.
+
+**When it matters.** For a caller that uses the stage directly, cancels through the
+input and has sent about an hour of text ahead. `voco` and the engines cancel with
+the token.
+
+**Options.** Cancel with the `CancelToken` (works today, recommended); read ahead
+without a limit, which would let an endless input use up the memory.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-tts-phonon/src/run.rs`.
 
 ### Phonon: fast only when the program is built for AVX2
 
@@ -847,6 +956,28 @@ known to.
 
 **Source.** 0.2.0 freeze checks; `src/sse.rs` in both Mid crates.
 
+### A reply that reached its length limit ends like a whole one
+
+**Limit.** A model stops at a length limit, often in the middle of a sentence. The
+server says so: `stop_reason` is `max_tokens` or `model_context_window_exceeded`, or
+`finish_reason` is `length`. Both Mid crates then end the reply with a plain
+`MidOutput::Done`. So the engines keep the cut-off text as the whole reply, the next
+request repeats it to the model as such, and `voco` ends with exit code 0.
+
+**When it matters.** With long replies: `AnthropicConfig::max_tokens` is 1024 unless
+it is set, and a server can have a limit of its own. Also in a conversation that
+fills the context window.
+
+**Options.** A new field on `Usage`, which `Done` carries, that says how the reply
+ended, passed on by the engines and shown by `voco` (recommended; it is new public
+API and has to go into the wire format too, but `Usage` is `#[non_exhaustive]`, so it
+breaks no caller); a new variant of `MidOutput` that comes before `Done`, which makes
+two events of one end; `MidOutput::Error`, which needs no new API, but an engine then
+drops the speech that has not been played, so the user hears less than now.
+
+**Source.** The stress test before the release after 0.2.0; `Protocol::handle` in
+`crates/voco-mid-anthropic/src/lib.rs` and `crates/voco-mid-openai-compat/src/lib.rs`.
+
 ## Agent integrations
 
 ### An out-of-order event ends an MCP turn silently
@@ -907,6 +1038,25 @@ leave it to the Mid.
 
 **Source.** The conversation memory pull request;
 `crates/voco-mcp/src/session.rs`.
+
+### An MCP turn has no time limit
+
+**Limit.** `voco-mcp` waits for the Mid and the TTS for as long as they take, and
+the two Mid crates have no time limit of their own. With a model server that never
+answers, or that sends no text, a session stays in the `responding` state with no
+event until the client calls `cancel`.
+
+**When it matters.** With a real model server. The `voco-mcp` binary uses the
+fakes, which always answer.
+
+**Options.** A limit on the wait for the next Mid event, set through
+`ServerOptions`, that records an `error` event and ends the turn (recommended; the
+engines have such a limit, `EngineOptions::mid_limit`); the same for the next TTS
+event, once TTS errors can be recorded (see the next entry); leave it to the client,
+which can call `cancel` (works today).
+
+**Source.** The stress test before the next release;
+`drive_mid` in `crates/voco-mcp/src/session.rs`.
 
 ### TTS errors are not recorded in MCP sessions
 
@@ -1264,28 +1414,28 @@ a flag for the limit; a longer limit for the first turn only.
 
 ### `voco` cannot set the threads of the text-to-speech model
 
-**Limit.** Phonon computes on [rayon](https://docs.rs/rayon)'s pool, as wide as the
-machine unless `RAYON_NUM_THREADS` is set before the program starts. `voco` only
-prints a warning: setting a variable of the running program is unsafe code, which the
-workspace forbids.
+**Limit.** Phonon computes on the thread pool of `xn`, the tensor crate under `ptts`.
+It is as wide as the machine unless `RAYON_NUM_THREADS` is set before the program
+starts. `voco` only prints a warning: setting a variable of the running program is
+unsafe code, which the workspace forbids.
 
 **When it matters.** On a machine with many cores that does other work too.
 
-**Options.** The user sets the variable (the documented rule, recommended); `rayon` as
-a direct dependency, to set the width of its pool at the start; a pool of its own for
-the model in `voco-tts-phonon`, if `ptts` allows it; `voco` starts itself again with the
-variable set, which needs no unsafe code, but on Windows leaves two processes, with
-Ctrl-C and the exit code to pass on.
+**Options.** The user sets the variable (the documented rule, recommended); `xn` as a
+direct dependency, at the version that `ptts` uses, to start its pool with
+[`start_pool_with`](https://docs.rs/crate/xn/0.2.16/source/src/threadpool.rs) before the
+model is opened; `voco` starts itself again with the variable set, which needs no unsafe
+code, but on Windows leaves two processes, with Ctrl-C and the exit code to pass on.
+Setting the width of rayon's own pool would not change the threads of the model.
 
 **Source.** The pull request that gave `voco` its models.
 
 ### The times of `voco bench` begin and end inside the program
 
 **Limit.** The end of the speech is where the voice detector puts it, counted back
-from the end of the turn by the length of the audio since then. So neither an error of
-the detector nor a hold-up of the whole program before the turn ends shows. The first
-sound counts when the simulated device takes it, which it does every 10 ms. The delay of
-a sound card is not included.
+from the end of the turn by the length of the audio since then. So an error of the
+detector does not show. The first sound counts when the simulated device takes it, which
+it does every 10 ms. The delay of a sound card is not included.
 
 **When it matters.** To compare the total with what a person hears, or with the figures
 of another program.
@@ -1442,6 +1592,25 @@ same for the provider's cache); a summary of the old turns written by the model.
 
 **Source.** The conversation memory pull request.
 
+### A refused question stays in the history
+
+**Limit.** When the model refuses to answer, the turn fails, but the question stays in
+the history that the engines send with every later question. Anthropic
+[says](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/handle-streaming-refusals)
+that later requests to the same model then keep getting refusals, and that the refused
+turn should be taken out of the history. The engines cannot do that, because to them a
+refusal is a `MidOutput::Error` like any other.
+
+**When it matters.** In a conversation that goes on after a refusal: the turns after it
+can fail the same way, whatever the user asks.
+
+**Options.** Leave the refused question out of the history (recommended if refusals
+follow each other in real talks; it goes in `voco-engine`, and needs a way to tell a
+refusal from another error, which is new public API); keep it, as now: the caller can
+stop the engine and call `run` again, which starts with an empty history.
+
+**Source.** PR #162; `Session::answer` in `crates/voco-engine/src/session.rs`.
+
 ### A stop can miss the last buffer the device took
 
 **Limit.** The device's callback takes samples from the playback queue first and
@@ -1490,6 +1659,24 @@ platform code such as `voco-audio` or `voco-capi` (recommended if breaks turn
 up); or run them on every PR again.
 
 **Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.
+
+### A very large change does not fit in the nightly mutation run
+
+**Limit.** The nightly splits the mutants over three jobs of at most 120
+minutes. A job takes up to about 10 seconds per mutant, so about 650 mutants fit
+in one, or 1,950 in all. The next run starts from the last complete one, so a
+run that is too large is at least as large the next night.
+
+**When it matters.** After far more new code than usual, or several nights
+without a complete run. On 2026-12-24 there were 1,464 mutants waiting, with an
+estimated 80 to 90 minutes for the longest job.
+
+**Options.** More jobs in `.github/workflows/nightly.yml`, for example five
+(recommended; the file is protected); or `sharding = "round-robin"` in
+`.cargo/mutants.toml`, which spreads the slow crates evenly over the jobs but
+compiles more often.
+
+**Source.** The PR that limited the memory of mutated tests, 2026-12-24.
 
 ### The Scorecard container is named by tag
 

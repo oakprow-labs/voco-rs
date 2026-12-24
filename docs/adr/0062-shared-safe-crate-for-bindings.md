@@ -13,3 +13,5 @@ Rejected:
 Revisit: when a real backend or an async host arrives, the runtime and the timeout-based pull go into `voco-ffi`, not `voco-capi`; the C names stay, and `voco-capi` gains new functions for any new signature (add-only). The crate and type names are working names; renaming is cheap until a publish, and nothing is published.
 
 Sources: `crates/voco-capi/src/session.rs` at 8c30911 (the moved module); `docs/decisions/PR-21.md` (runtime, callbacks and blocking `finish`); GP's M3b "Approve all" answer of 2026-12-15, item 4; the M3b bindings draft of 2026-12-15, section 2 (layering) and section 3 (rejected approaches); `docs/spec.md:396` (M3b row); https://doc.rust-lang.org/reference/attributes/type_system.html#the-non_exhaustive-attribute; https://doc.rust-lang.org/std/error/trait.Error.html.
+
+Edit (2026-12-24): the M3b bindings draft named above is a working note that is not in this repository; the decision is unchanged.

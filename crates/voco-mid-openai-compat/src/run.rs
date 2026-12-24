@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, select_biased};
 use http_body_util::{BodyExt, Full};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::{Method, Request as HttpRequest};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client as HyperClient;
@@ -24,6 +24,7 @@ use crate::sse::SseParser;
 
 const CANCEL_POLL: Duration = Duration::from_millis(10);
 const ERROR_BODY_LIMIT: usize = 4096;
+const ERROR_BODY_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) type Client = HyperClient<HttpsConnector<HttpConnector>, Full<Bytes>>;
 type Input = BoxStream<'static, Event<MidInput>>;
@@ -194,21 +195,11 @@ impl<P: Protocol> Run<P> {
         }
     }
 
-    async fn reject(&mut self, status: u16, mut body: Incoming) {
-        let mut text = Vec::new();
-        while text.len() < ERROR_BODY_LIMIT {
-            match guard(&self.cancel, &mut self.input, body.frame()).await {
-                None => return self.finish(),
-                Some(Some(Ok(frame))) => {
-                    if let Some(data) = frame.data_ref() {
-                        text.extend_from_slice(data);
-                    }
-                }
-                Some(_) => break,
-            }
+    async fn reject(&mut self, status: u16, body: Incoming) {
+        match guard(&self.cancel, &mut self.input, error_body(body)).await {
+            None => self.finish(),
+            Some(text) => self.end_with_error(format!("HTTP {status}: {}", text.trim())),
         }
-        let text = String::from_utf8_lossy(&text);
-        self.end_with_error(format!("HTTP {status}: {}", text.trim()));
     }
 
     async fn read(&mut self) {
@@ -251,6 +242,25 @@ impl<P: Protocol> Run<P> {
             }
         }
     }
+}
+
+/// Reads the body of an error until it ends, has [`ERROR_BODY_LIMIT`] bytes or has taken
+/// [`ERROR_BODY_WAIT`] in all. A part that comes at that moment still counts.
+async fn error_body(mut body: impl Body<Data = Bytes> + Unpin) -> String {
+    let mut bytes = Vec::new();
+    let read = async {
+        while bytes.len() < ERROR_BODY_LIMIT {
+            let Some(Ok(frame)) = body.frame().await else {
+                break;
+            };
+            if let Some(data) = frame.data_ref() {
+                bytes.extend_from_slice(data);
+            }
+        }
+    };
+    // What came before the time was up is enough.
+    _ = tokio::time::timeout(ERROR_BODY_WAIT, read).await;
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn describe(error: &dyn StdError) -> String {
@@ -325,5 +335,92 @@ async fn guard<F: Future>(
         value = work => Some(value),
         () = cancelled => None,
         () = message => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+
+    use futures::stream;
+    use http_body_util::StreamBody;
+    use hyper::body::Frame;
+    use tokio::time::{Instant, sleep, timeout};
+
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(1);
+    const MS: Duration = Duration::from_millis(1);
+
+    /// A body whose parts come after these waits, and that then ends or stays open.
+    fn body(
+        parts: &[(Duration, &str)],
+        ends: bool,
+    ) -> impl Body<Data = Bytes, Error = Infallible> + Unpin + use<> {
+        let parts: Vec<_> = parts
+            .iter()
+            .map(|(wait, part)| (*wait, Bytes::copy_from_slice(part.as_bytes())))
+            .collect();
+        let parts = stream::iter(parts).then(|(wait, part)| async move {
+            sleep(wait).await;
+            Ok(Frame::data(part))
+        });
+        let rest = if ends {
+            stream::empty().boxed()
+        } else {
+            stream::pending().boxed()
+        };
+        StreamBody::new(parts.chain(rest).boxed())
+    }
+
+    /// What is read of a body, and how long that takes.
+    async fn read(body: impl Body<Data = Bytes> + Unpin) -> (String, Duration) {
+        let start = Instant::now();
+        let text = timeout(LIMIT * 60, error_body(body)).await;
+        (text.expect("no end"), start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_stops_is_read_for_the_limit() {
+        assert_eq!(read(body(&[], false)).await, (String::new(), LIMIT));
+        let stops = body(&[(MS, "no "), (MS, "key")], false);
+        assert_eq!(read(stops).await, ("no key".into(), LIMIT));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_part_counts_if_it_comes_by_the_limit() {
+        for (wait, text) in [
+            (LIMIT - MS, "no key"),
+            (LIMIT, "no key"),
+            (LIMIT + MS, "no "),
+        ] {
+            let late = body(&[(Duration::ZERO, "no "), (wait, "key")], false);
+            assert_eq!(read(late).await, (text.into(), LIMIT), "{wait:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn parts_do_not_extend_the_limit() {
+        let drip = [(LIMIT / 4, "x"); 100];
+        assert_eq!(read(body(&drip, false)).await, ("xxxx".into(), LIMIT));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_ends_is_not_waited_for() {
+        for wait in [Duration::ZERO, LIMIT - MS] {
+            let whole = body(&[(wait, "no key")], true);
+            assert_eq!(read(whole).await, ("no key".into(), wait));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_is_read_until_it_has_at_least_4096_bytes() {
+        for (size, wait) in [(4095, LIMIT), (4096, MS), (4097, MS)] {
+            let (text, took) = read(body(&[(MS, &"x".repeat(size))], false)).await;
+            assert_eq!((text.len(), took), (size, wait));
+        }
+        let parts = [(MS, &*"x".repeat(4095)), (MS, "xxx"), (MS, "x")];
+        let (text, took) = read(body(&parts, false)).await;
+        assert_eq!((text.len(), took), (4098, MS * 2));
     }
 }

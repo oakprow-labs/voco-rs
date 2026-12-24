@@ -46,6 +46,8 @@ let tts = PhononTts::open("phonon-31m-en", PhononOptions::default())?;
 - The cancel token, `TtsInput::Cancel` and dropping the stream all end a run at
   once. The next run starts without waiting for the old one, unless three or
   more cancelled speeches are still stopping.
+- A `TtsInput::Cancel` sent while 64 KiB or more of text waits to be spoken is
+  not read until less is waiting. The token and dropping the stream always work.
 - When the caller stops taking audio, the model pauses once its queues are full,
   which can be several seconds of audio ahead.
 - `PhononOptions::temperature` (default 0.3) sets how freely the voice varies. Two
@@ -69,9 +71,11 @@ Other architectures need no flag. A debug build is far too slow to talk to.
 
 The model computes on one thread pool, shared by the whole process and as wide
 as the machine. Set `RAYON_NUM_THREADS=2` before the process starts: two
-threads are enough, and more gave less even times here. The pool belongs to
-[rayon](https://docs.rs/rayon), so the setting applies to everything else in
-your program that uses it.
+threads are enough, and more gave less even times here. The pool is that of
+`xn`, the tensor crate under `ptts`, which reads the same variable as
+[rayon](https://docs.rs/rayon). So the setting also applies to everything in your
+program that uses rayon, but setting the width of rayon's pool in code does not
+change the threads of the model.
 
 ## Speed
 

@@ -76,13 +76,18 @@ their limits and licences.
   longer, the turn fails; `--time-limit` does not change that. A server that loads its
   model at the first request may need longer, so send it a request before the talk.
 - **Its address** is refused at the start if it is not valid, for example without the
-  name of a server or with a port above 65535.
+  name of a server or with a port above 65535. A user name, a password, a query (`?`) and
+  a fragment (`#`) are not supported, so an address with one of them is refused too.
 - **The API key** is read from `VOCO_LLM_API_KEY` and nowhere else. There is no flag
   for it, because other users of a machine can often see the flags of a program.
   Without the variable no key is sent. A key with a character that is not printable
   ASCII, such as a line break or a curly quote, is refused at the start.
 - **`voco` hides the key.** If the server repeats it word for word in an error,
   `[VOCO_LLM_API_KEY]` is shown in its place. `voco` does not look for it in a reply.
+  An error about the command line leaves out what stands before an `@` and after a
+  `?` in an address. Of an argument with an `=`, such as `VOCO_LLM_API_KEY=...` after
+  `voco talk`, it leaves out all that follows the `=`. An argument without these is
+  shown as it is, even if it is a key. So is the name of a file that cannot be used.
 - **An `http://` address is not encrypted.** The key and the words can be read on
   the way, so use it only for a server on your own machine or network.
 
@@ -97,6 +102,10 @@ up as above:
 cargo run -p voco-testdata --features fetch --bin voco-fetch
 cargo run --release -p voco-cli -- bench --mid echo
 ```
+
+`voco-fetch` names each clip that it cannot get, goes on with the others and ends
+with exit code 1. Some servers are at times too busy to answer, so run it again: what
+it has is kept. `voco bench` needs only the ten clips whose names begin with `ls-`.
 
 The clips play in real time, so one round takes about three minutes. The report is
 Markdown. This one is from 2026-12-24, on a cloud machine that did other work at the same
@@ -139,8 +148,9 @@ time, so take the times as rough:
 - **A clip can become several turns,** because a pause of 600 ms ends a turn. The part of
   the clip that is spoken during the reply is not heard, so with a shorter or longer
   reply a clip can have another number of turns.
-- **"Not completed"** counts the turns without a whole reply, for example because no words
-  were heard or the reply was empty. The standard error output says why.
+- **"Not completed"** counts the turns without a reply that was played to its end, for
+  example because no words were heard or the reply was empty. The standard error output
+  says why.
 - **Each clip is a conversation of its own.** The middle is not told what was said in
   earlier clips, so a language model gets short prompts in every round.
 - **`--mid echo` has no language model.** Its row is then close to zero and the total is
@@ -194,7 +204,7 @@ Either `--mid echo` or `--llm-url` is needed.
 A variable that is empty counts as not set.
 
 - **Input files** are mono 16-bit WAV (PCM) or mono 16-bit FLAC, at any common
-  sample rate. Anything else is refused before the talk starts.
+  sample rate from 8000 Hz up. Anything else is refused before the talk starts.
 - **One file is one turn.** The microphone is off while a reply plays, as it will
   be in a live talk. A pause of about half a second or more in a file ends the
   turn, and so do 60 s of speech without such a pause. What comes after that is
@@ -244,13 +254,19 @@ the models and the test data.
 
 | Code | Meaning |
 |---|---|
-| 0 | Every file or clip got a whole reply. |
+| 0 | Every file or clip got a reply that was played to its end. |
 | 1 | The run failed: a file or clip cannot be read or got no reply, a model cannot be loaded, a turn failed, a reply was empty, audio was lost, the time limit was reached, or the output cannot be written. `voco bench` still prints its report if a turn or a clip is all that failed. |
 | 2 | The command line is wrong, the API key cannot be sent, or `--out` is one of the input files. |
 
 A reply without words is not a reply: the code is 1, also if the file or clip got
-another reply that was whole. A sound in which no words were heard needs no reply, so
-it is reported but does not change the code if the file or clip got a whole reply.
+another reply that was played to its end. A sound in which no words were heard needs no
+reply, so it is reported but does not change the code if the file or clip got a reply
+that was played to its end.
+
+A reply can end too early without an error. If the model stopped at its length limit,
+`voco` does not know that and takes the reply for whole
+([enhancements.md](enhancements.md#a-reply-that-reached-its-length-limit-ends-like-a-whole-one)).
+If the content filter of the server stopped it, the turn failed.
 
 ## Check it with the real models
 

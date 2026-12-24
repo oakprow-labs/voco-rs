@@ -21,7 +21,7 @@ The events joined with newlines equal `crates/voco-wire/tests/golden/fake_conver
 
 ## Where the names come from
 
-- `voco-ffi`: GP's M3b answer of 2026-12-15, item 4 ("voco-ffi stays unsafe-free"), and the layering in the M3b bindings draft. The spec names no such crate.
+- `voco-ffi`: GP's M3b answer of 2026-12-15, item 4 ("voco-ffi stays unsafe-free"), and the layering in the draft for the bindings, a working note that is not in this repository. The spec names no such crate. The decision is [ADR 62](adr/0062-shared-safe-crate-for-bindings.md).
 - `Session` and its methods, and `SessionError` with its two variants: ours, unchanged from the private module that was `crates/voco-capi/src/session.rs` (PR #21). New here: the types are public, `SessionError` is `#[non_exhaustive]` and has `Display` and `std::error::Error`, and `Session` has a sample-free `Debug`.
 
 ## How voco-capi maps the errors
@@ -31,6 +31,6 @@ The events joined with newlines equal `crates/voco-wire/tests/golden/fake_conver
 ## Rejected
 
 - Keeping the session private in `voco-capi` and copying it into each binding: the copies would drift (ours).
-- Python and Node binding the C surface of `voco-capi`: loses typed errors and costs a C round trip per event (M3b draft, section 3).
+- Python and Node binding the C surface of `voco-capi`: loses typed errors and costs a C round trip per event (from the same draft).
 - A tokio runtime, threads, a `next_event` timeout or callbacks now: rejected in PR #21 until a real backend or async host needs them; not retried.
 - The session in `voco-core`: it would put binding-shaped API into the core (ours).

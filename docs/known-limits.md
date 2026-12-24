@@ -30,7 +30,7 @@ so do not copy it; remove this note with whichever of the two is done.
   acceptance check ("loopback recording shows no underruns over 10 minutes;
   counter matches samples played within one buffer") passes on the fake device
   only. The check on real devices is deferred to a validation day (GP,
-  2026-12-15), proposed for 2026-12-22; its steps are in
+  2026-12-15). It is not done yet and no date is set; its steps are in
   [manual-validation.md](manual-validation.md).
   `CpalInput`, a microphone alone, was added after 0.2.0 and has the same
   limit. The [microphone test](mic-test.md) will be its first run on hardware.

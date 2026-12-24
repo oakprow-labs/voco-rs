@@ -1,7 +1,11 @@
 //! Anthropic Messages SSE streaming as a voco `Mid`.
 
+mod address;
+mod hidden;
 mod run;
 mod sse;
+
+use std::fmt;
 
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
@@ -10,6 +14,7 @@ use voco_core::{
     MidOutput, Role, Usage,
 };
 
+use hidden::HIDDEN;
 use run::{Client, Item, Protocol, Request};
 
 /// The `anthropic-version` header value sent unless [`AnthropicConfig::api_version`] sets another.
@@ -20,7 +25,9 @@ pub const DEFAULT_MAX_TOKENS: u32 = 1024;
 pub const DEFAULT_MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// Settings for an [`AnthropicMid`]. Start from [`AnthropicConfig::new`] and chain the setters.
-#[derive(Clone, Debug)]
+///
+/// `Debug` shows whether there is an [`api_key`](Self::api_key), but not the key. In [`base_url`](Self::base_url) it hides what stands before an `@` and after a `?`.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct AnthropicConfig {
     /// The server address without the `/v1/messages` path, such as `https://api.anthropic.com`. An `http://` address skips TLS.
@@ -31,7 +38,7 @@ pub struct AnthropicConfig {
     pub api_key: Option<String>,
     /// The system prompt sent with each request. None is sent when it is `None`.
     pub system: Option<String>,
-    /// The `max_tokens` value sent with each request.
+    /// The `max_tokens` value sent with each request. The model cuts off a reply that would be longer, and the run does not tell.
     pub max_tokens: u32,
     /// The `anthropic-version` header value.
     pub api_version: String,
@@ -113,17 +120,51 @@ impl AnthropicConfig {
     }
 }
 
+impl fmt::Debug for AnthropicConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            base_url,
+            model,
+            api_key,
+            system,
+            max_tokens,
+            api_version,
+            can_speculate,
+            history,
+            tools,
+            max_event_bytes,
+        } = self;
+        f.debug_struct("AnthropicConfig")
+            .field("base_url", &hidden::address(base_url))
+            .field("model", model)
+            .field("api_key", &api_key.as_ref().map(|_| HIDDEN))
+            .field("system", system)
+            .field("max_tokens", max_tokens)
+            .field("api_version", api_version)
+            .field("can_speculate", can_speculate)
+            .field("history", history)
+            .field("tools", tools)
+            .field("max_event_bytes", max_event_bytes)
+            .finish()
+    }
+}
+
 /// A [`Mid`] that sends each user text to the Anthropic Messages API as a streaming request and yields the reply as text deltas and a final usage count.
 ///
 /// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it stay apart, as the API combines them itself.
+///
+/// A reply that the model refused (`stop_reason` `refusal`) ends in [`MidOutput::Error`], which names the reason. Text that came before it is not an answer. A reply that was cut off, at [`max_tokens`](AnthropicConfig::max_tokens) or because the context window is full, ends in [`MidOutput::Done`] like a whole one.
+///
+/// A run has no time limit of its own, because a model may think for long: it waits for as long as the server keeps the connection open. The caller must set a limit, and end the run with its [`CancelToken`] or drop the stream. Only the body of an answer with an error status is read for no longer than 1 s.
 pub struct AnthropicMid {
     config: AnthropicConfig,
     client: Client,
 }
 
 impl AnthropicMid {
-    /// Builds a mid for `config`. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
+    /// Builds a mid for `config`. Fails with [`Error::Unsupported`] if no request can be sent to its `base_url`, such as without the name of a server or with a port above 65535, and if that address has a user name, a password, a query or a fragment in it. The error does not repeat the address. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
     pub fn new(config: AnthropicConfig) -> Result<Self, Error> {
+        address::check(&endpoint(&config))?;
         let client = run::client(&config.base_url)?;
         Ok(Self { config, client })
     }
@@ -160,6 +201,10 @@ impl Mid for AnthropicMid {
     }
 }
 
+fn endpoint(config: &AnthropicConfig) -> String {
+    format!("{}/v1/messages", config.base_url.trim_end_matches('/'))
+}
+
 fn build_request(config: &AnthropicConfig, history: &History, text: String) -> Request {
     let history = history.entries();
     let nothing_before = config.history.is_empty() && spoken(history).next().is_none();
@@ -176,7 +221,7 @@ fn build_request(config: &AnthropicConfig, history: &History, text: String) -> R
         headers.push(("x-api-key", key.clone()));
     }
     Request {
-        uri: format!("{}/v1/messages", config.base_url.trim_end_matches('/')),
+        uri: endpoint(config),
         headers,
         body,
     }
@@ -270,6 +315,10 @@ impl Protocol for Events {
                 }
             }
             Some("message_delta") => {
+                let delta = &event["delta"];
+                if delta["stop_reason"] == "refusal" {
+                    return Item::Fail(refusal(&delta["stop_details"]));
+                }
                 if let Some(tokens) = event["usage"]["output_tokens"].as_u64() {
                     self.usage.output_tokens = tokens;
                 }
@@ -280,6 +329,18 @@ impl Protocol for Events {
             _ => Item::Skip,
         }
     }
+}
+
+/// Says that the model refused, with the category and the explanation if the API gives them.
+fn refusal(details: &Value) -> String {
+    let mut message = "the model refused to answer (stop_reason refusal)".to_owned();
+    for given in [&details["category"], &details["explanation"]] {
+        if let Some(text) = given.as_str() {
+            message.push_str(": ");
+            message.push_str(text);
+        }
+    }
+    message
 }
 
 fn error_message(error: &Value) -> String {

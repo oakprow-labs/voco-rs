@@ -1,23 +1,29 @@
 //! OpenAI-compatible chat completions streaming as a voco `Mid`.
 
+mod address;
+mod hidden;
 mod run;
 mod sse;
 
+use std::fmt;
+
 use futures::stream::BoxStream;
-use hyper::Uri;
 use serde_json::{Value, json};
 use voco_core::{
     CancelToken, Capabilities, Error, Event, EventStream, History, HistoryEntry, Mid, MidInput,
     MidOutput, Role, Usage,
 };
 
+use hidden::HIDDEN;
 use run::{Client, Item, Protocol, Request};
 
 /// The `max_event_bytes` value used unless [`OpenAiCompatConfig::max_event_bytes`] sets another: 1 MiB.
 pub const DEFAULT_MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// Settings for an [`OpenAiCompatMid`]. Start from [`OpenAiCompatConfig::new`] and chain the setters.
-#[derive(Clone, Debug)]
+///
+/// `Debug` shows whether there is an [`api_key`](Self::api_key), but not the key. In [`base_url`](Self::base_url) it hides what stands before an `@` and after a `?`.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct OpenAiCompatConfig {
     /// The server address without the `/chat/completions` path, such as `https://api.openai.com/v1`. An `http://` address skips TLS.
@@ -92,18 +98,47 @@ impl OpenAiCompatConfig {
     }
 }
 
+impl fmt::Debug for OpenAiCompatConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            base_url,
+            model,
+            api_key,
+            system,
+            can_speculate,
+            history,
+            tools,
+            max_event_bytes,
+        } = self;
+        f.debug_struct("OpenAiCompatConfig")
+            .field("base_url", &hidden::address(base_url))
+            .field("model", model)
+            .field("api_key", &api_key.as_ref().map(|_| HIDDEN))
+            .field("system", system)
+            .field("can_speculate", can_speculate)
+            .field("history", history)
+            .field("tools", tools)
+            .field("max_event_bytes", max_event_bytes)
+            .finish()
+    }
+}
+
 /// A [`Mid`] that sends each user text to an OpenAI-compatible chat completions endpoint as a streaming request and yields the reply as text deltas and a final usage count.
 ///
 /// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it are joined with a newline, also with the text to answer, because some models refuse two messages of one role in a row.
+///
+/// A reply that the content filter of the server stopped (`finish_reason` `content_filter`) ends in [`MidOutput::Error`], which names the reason. Text that came before it is not an answer. A reply that reached a length limit (`length`) ends in [`MidOutput::Done`] like a whole one.
+///
+/// A run has no time limit of its own, because a model may think for long: it waits for as long as the server keeps the connection open. The caller must set a limit, and end the run with its [`CancelToken`] or drop the stream. Only the body of an answer with an error status is read for no longer than 1 s.
 pub struct OpenAiCompatMid {
     config: OpenAiCompatConfig,
     client: Client,
 }
 
 impl OpenAiCompatMid {
-    /// Builds a mid for `config`. Fails with [`Error::Unsupported`] if no request can be sent to its `base_url`, and with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
+    /// Builds a mid for `config`. Fails with [`Error::Unsupported`] if no request can be sent to its `base_url`, such as without the name of a server or with a port above 65535, and if that address has a user name, a password, a query or a fragment in it. The error does not repeat the address. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, Error> {
-        check_address(&endpoint(&config))?;
+        address::check(&endpoint(&config))?;
         let client = run::client(&config.base_url)?;
         Ok(Self { config, client })
     }
@@ -142,26 +177,6 @@ impl Mid for OpenAiCompatMid {
 
 fn endpoint(config: &OpenAiCompatConfig) -> String {
     format!("{}/chat/completions", config.base_url.trim_end_matches('/'))
-}
-
-/// Checks that a request can be sent to `address`. The error does not repeat it, because it may hold a password.
-fn check_address(address: &str) -> Result<(), Error> {
-    let refuse = |why: &str| Error::Unsupported(format!("the server address is not valid: {why}"));
-    let uri = Uri::try_from(address).map_err(|e| refuse(&e.to_string()))?;
-    let (Some("http" | "https"), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
-        return Err(refuse("it does not start with http:// or https://"));
-    };
-    let host = authority.host();
-    if host.is_empty() {
-        return Err(refuse("it names no server"));
-    }
-    let server = authority.as_str().rsplit('@').next().unwrap_or_default();
-    let port = server.strip_prefix(host).unwrap_or_default();
-    // The client would use port 80 or 443 instead.
-    if !matches!(port, "" | ":") && authority.port().is_none() {
-        return Err(refuse("its port is not a number up to 65535"));
-    }
-    Ok(())
 }
 
 fn build_request(config: &OpenAiCompatConfig, history: &History, text: String) -> Request {
@@ -245,6 +260,9 @@ fn message(role: &str, text: &str) -> String {
     format!(r#"{{"role":{},"content":{}}}"#, json!(role), json!(text))
 }
 
+const FILTERED: &str =
+    "the server's content filter stopped the reply (finish_reason content_filter)";
+
 #[derive(Default)]
 struct Chunks {
     usage: Usage,
@@ -268,7 +286,11 @@ impl Protocol for Chunks {
                 usage["completion_tokens"].as_u64().unwrap_or(0),
             );
         }
-        match chunk["choices"][0]["delta"]["content"].as_str() {
+        let choice = &chunk["choices"][0];
+        if choice["finish_reason"] == "content_filter" {
+            return Item::Fail(FILTERED.into());
+        }
+        match choice["delta"]["content"].as_str() {
             Some(text) if !text.is_empty() => Item::Text(text.to_owned()),
             _ => Item::Skip,
         }

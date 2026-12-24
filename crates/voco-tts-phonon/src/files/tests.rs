@@ -52,6 +52,16 @@ fn the_right_files_pass_and_others_beside_them_are_ignored() {
     assert_eq!(check(&dir.0, &FILES), Ok(()));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_to_the_right_file_passes() {
+    let dir = Dir::new("link")
+        .with("elsewhere", b"abc")
+        .with("empty.bin", b"");
+    std::os::unix::fs::symlink("elsewhere", dir.0.join("abc.bin")).unwrap();
+    assert_eq!(check(&dir.0, &FILES), Ok(()));
+}
+
 #[test]
 fn a_missing_file_is_named_with_where_to_get_it_and_its_hash() {
     let text = Dir::new("missing").with("empty.bin", b"").refusal();

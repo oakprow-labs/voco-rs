@@ -19,6 +19,9 @@ use crate::{CliError, TalkOptions};
 
 /// How often the device is moved on.
 const TICK: Duration = Duration::from_millis(10);
+/// The lowest rate of a recording. A much lower one, as in a damaged header, would turn a small
+/// file into gigabytes at the rate of the device.
+const LOWEST_RATE: u32 = 8_000;
 
 /// The stages that a talk runs over.
 #[non_exhaustive]
@@ -63,8 +66,9 @@ pub(crate) fn failed(why: impl Display) -> CliError {
 ///
 /// Returns [`CliError::Usage`] if the output file is one of the recordings, and
 /// [`CliError::Failed`] if a file cannot be used, the engine refuses a stage, `out` cannot be
-/// written, the time limit is reached, a recording gets no whole reply, a turn fails or gets an
-/// empty reply, or audio is lost.
+/// written, the time limit is reached, a recording gets no reply that is played to its end, a
+/// turn fails or gets an empty reply, or audio is lost. A reply that the model stopped at its
+/// length limit is no error.
 pub async fn talk<V: Vad>(
     options: &TalkOptions,
     stages: Stages,
@@ -127,6 +131,12 @@ fn load(path: &Path) -> Result<Vec<f32>, CliError> {
 
 /// Converts a recording to the rate of the device.
 pub(crate) fn resample(audio: &Audio) -> Result<Vec<f32>, CliError> {
+    if audio.sample_rate < LOWEST_RATE {
+        return Err(failed(format!(
+            "the sample rate of {} Hz is below {LOWEST_RATE} Hz",
+            audio.sample_rate
+        )));
+    }
     let convert = || {
         let mut resampler = Resampler::new(audio.sample_rate, DeviceConfig::default().sample_rate)?;
         let mut samples = resampler.process(&audio.samples)?;
@@ -285,7 +295,7 @@ impl<V: Vad> Rig<V> {
 /// How the recordings of a conversation were received.
 #[derive(Default)]
 pub(crate) struct Reception {
-    /// The names of the recordings that got no whole reply.
+    /// The names of the recordings that got no reply that was played to its end.
     pub(crate) unanswered: Vec<String>,
     /// Something failed, took too long or was lost, or a reply was empty.
     pub(crate) trouble: bool,
@@ -299,7 +309,7 @@ struct Progress {
     idle_since: Option<Instant>,
     /// The open turn has had some of its reply.
     replying: bool,
-    /// The recording that plays has got a whole reply.
+    /// The recording that plays has got a reply that was played to its end.
     replied: bool,
     reception: Reception,
 }

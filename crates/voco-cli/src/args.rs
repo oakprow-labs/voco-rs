@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::CliError;
+use crate::hidden::{self, HIDDEN};
 
 const TIME_LIMITS: RangeInclusive<u32> = 1..=3600;
 const TALK_TIME_LIMIT: Duration = Duration::from_secs(600);
@@ -120,7 +122,10 @@ pub struct BenchOptions {
 }
 
 /// What answers the user.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` hides what stands before an `@` and after a `?` in the address, such as a password or a
+/// key.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Middle {
     /// The words of the user again.
@@ -135,6 +140,20 @@ pub enum Middle {
         /// Instructions for the model.
         system: Option<String>,
     },
+}
+
+impl fmt::Debug for Middle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Echo => f.write_str("Echo"),
+            Self::OpenAiCompat { url, model, system } => f
+                .debug_struct("OpenAiCompat")
+                .field("url", &hidden::address(url))
+                .field("model", model)
+                .field("system", system)
+                .finish(),
+        }
+    }
 }
 
 fn usage(text: impl Into<String>) -> CliError {
@@ -161,9 +180,23 @@ pub fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Comm
         (Some("credits"), None) => Ok(Command::Credits),
         (Some("help"), None) => Ok(Command::Help),
         (Some(name @ ("credits" | "help")), Some(extra)) => {
-            Err(usage(format!("{name} takes no more: {}", extra.display())))
+            Err(usage(format!("{name} takes no more: {}", repeated(extra))))
         }
-        _ => Err(usage(format!("unknown command {}", command.display()))),
+        _ => Err(usage(format!("unknown command {}", repeated(command)))),
+    }
+}
+
+/// `arg` as a refusal repeats it: without what may be a secret in an address, and without what
+/// follows an `=`, which may be a key.
+fn repeated(arg: impl AsRef<OsStr>) -> String {
+    let arg = arg.as_ref().to_string_lossy();
+    // An address may come right after a flag, if the space is missing. No flag has a `:`.
+    let is_flag = |name: &str| name.starts_with('-') && !name.contains(':');
+    match arg.split_once('=') {
+        // The `@` may be the end of a password that has the `=` in it.
+        Some((name, value)) if value.contains('@') && !is_flag(name) => HIDDEN.into(),
+        Some((name, _)) => hidden::address(&format!("{name}={HIDDEN}")),
+        None => hidden::address(&arg),
     }
 }
 
@@ -224,7 +257,7 @@ impl Flags {
         while let Some(arg) = args.next() {
             let single = COMMON.iter().chain(more).find(|flag| arg == *flag);
             if single.is_none() && repeatable.is_none_or(|flag| arg != flag) {
-                return Err(usage(format!("unknown flag {}", arg.display())));
+                return Err(usage(format!("unknown flag {}", repeated(arg))));
             }
             // A file whose name starts with two hyphens can be written as ./--name.
             let value = args
@@ -266,9 +299,10 @@ impl Flags {
         match value.parse() {
             Ok(number) if range.contains(&number) => Ok(Some(number)),
             _ => Err(usage(format!(
-                "{flag} takes {} to {}{unit}, not {value:?}",
+                "{flag} takes {} to {}{unit}, not {:?}",
                 range.start(),
-                range.end()
+                range.end(),
+                repeated(value)
             ))),
         }
     }
@@ -295,6 +329,7 @@ fn middle(
     system: Option<String>,
 ) -> Result<Middle, CliError> {
     if let Some(name) = mid.as_ref().filter(|name| *name != "echo") {
+        let name = repeated(name);
         return Err(usage(format!("--mid takes echo, not {name:?}")));
     }
     let Some(url) = url else {
