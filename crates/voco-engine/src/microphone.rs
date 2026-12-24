@@ -144,6 +144,11 @@ impl<'a, A: Aec> Microphone<'a, A> {
         (self.ready.len() >= len).then(|| self.ready.drain(..len).collect())
     }
 
+    /// How many times [`Microphone::frame`] can be called before the next read.
+    pub(crate) fn waiting(&self, len: usize) -> usize {
+        self.ready.len() / len
+    }
+
     /// Forgets what was read and not listened to.
     pub(crate) fn clear(&mut self) {
         self.ready.clear();

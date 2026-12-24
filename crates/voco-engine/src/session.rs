@@ -471,6 +471,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             turn,
             began,
             self.recent.drain(..),
+            self.microphone.waiting(self.engine.frame_len),
             self.engine.frame_len,
         )
     }

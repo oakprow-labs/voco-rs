@@ -47,14 +47,18 @@ pub(crate) struct Hearing {
 }
 
 impl Hearing {
+    /// Starts a run that gets the frames of `lead` now and those `waiting` before the stage has
+    /// a chance to read any.
     pub(crate) fn start(
         stt: &dyn Stt,
         turn: TurnId,
         began: Duration,
         lead: impl ExactSizeIterator<Item = Vec<f32>>,
+        waiting: usize,
         frame_len: usize,
     ) -> Result<Self, TurnOutcome> {
-        let (sender, audio) = channel(lead.len() + BACKLOG_SAMPLES.div_ceil(frame_len));
+        let backlog = BACKLOG_SAMPLES.div_ceil(frame_len);
+        let (sender, audio) = channel(lead.len() + waiting + backlog);
         let cancel = CancelOnDrop::default();
         let mut hearing = Self {
             events: Some(stt.run(audio.boxed(), cancel.token())),

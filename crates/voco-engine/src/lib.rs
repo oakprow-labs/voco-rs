@@ -25,7 +25,9 @@
 //!   into the whole transcript, lies before the end of the last `Final` fails the turn. Any
 //!   other one only announces that the next `Partial` or `Final` replaces the last `Partial`.
 //! - **Read the audio as it comes.** The turn fails once more than 5 s of audio waits unread,
-//!   also when the backend is slow to start reading.
+//!   also when the backend is slow to start reading. Audio that a [`FullDuplexEngine`] already
+//!   had when the run began, because the user spoke before their last transcript was there, comes
+//!   at once and does not count.
 //! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
 //!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
 //!   last audio. Either is an error if its stream ends first. A reply is cut off at
