@@ -138,3 +138,12 @@ fn pure_silence_names_the_setting_to_open() {
         "{text}"
     );
 }
+
+/// macOS ends the sound of a microphone also when its rate is changed.
+#[test]
+fn a_microphone_that_sent_nothing_may_be_unplugged_or_changed_by_another_program() {
+    let text = Problem::NothingArrived.to_string();
+    for cause in ["unplugged", "another program"] {
+        assert!(text.contains(cause), "{text}");
+    }
+}

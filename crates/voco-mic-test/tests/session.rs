@@ -195,6 +195,17 @@ fn a_microphone_that_does_not_start_brings_back_the_choice() {
     assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
 }
 
+/// 47,999 to 16,000 Hz is a ratio that the resampler refuses.
+#[test]
+fn a_microphone_whose_rate_cannot_be_converted_brings_back_the_choice() {
+    let microphones = Studio::new(&[("Odd Microphone", 47_999), BUILT_IN]);
+    let steps = [&[ENTER, (None, "2")][..], &BEGIN[1..], &LINE].concat();
+    let (ended, printed) = run_test(&microphones, &FakeStt::perfect(1), steps);
+    assert_eq!(ended, Ok(()));
+    assert!(printed.contains("Odd Microphone does not open: "));
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
 #[test]
 fn enter_pressed_twice_is_not_a_reading() {
     let steps = [&BEGIN[..], &[ENTER, ENTER], &LINE].concat();
