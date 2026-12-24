@@ -374,7 +374,8 @@ many of its own replies:
 | 50 ppm | 13 one way, 17 the other |
 | 100 ppm | 66 |
 
-The simulated microphone had noise at -60 dBFS. With more noise it was fewer.
+The simulated microphone had noise at -60 dBFS. With noise at -50 dBFS it was 3 again
+at 20 ppm, and fewer in the other rows.
 
 **When it matters.** With the speakers of a computer and a USB microphone, or any
 other two devices. `CpalDevice` opens the system's default output and input, which
