@@ -26,7 +26,8 @@ use crate::{EngineEvent, EngineOptions};
 ///
 /// - After noise, and after a backchannel such as "mm-hm", the reply goes on where it stopped.
 /// - An interruption ends the turn with [`TurnOutcome::Interrupted`](crate::TurnOutcome). **What
-///   the user said is not answered yet**, and the rest of it is ignored until they pause.
+///   the user said is not answered yet**, and the rest of it is ignored until they pause. What
+///   they say after the pause is the next turn.
 ///
 /// The words of a sound are waited for after it has stopped, at most for
 /// [`EngineOptions::overlap_stt_limit`]. A sound that goes on for longer than the minimum speech

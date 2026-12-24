@@ -445,6 +445,19 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         Ok(())
     }
 
+    /// Ends the turn with `outcome` and starts the next, as [`Session::start_turn`] does. An
+    /// `Err` instead would lose the speech: its beginning is reported only once.
+    fn start_next_turn(
+        &mut self,
+        outcome: TurnOutcome,
+        began: Duration,
+        heard: Duration,
+        now: Instant,
+    ) -> Result<(), TurnOutcome> {
+        self.end_turn(outcome).map_err(stt_failed)?;
+        self.start_turn(began, heard, now)
+    }
+
     fn start_hearing(
         &mut self,
         turn: TurnId,
@@ -472,7 +485,9 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         now: Instant,
     ) -> Result<(), TurnOutcome> {
         // An earlier sound whose transcript is not there yet does not get to wait for it.
-        self.judge_overlap(now, true)?;
+        if let Err(outcome) = self.judge_overlap(now, true) {
+            return self.start_next_turn(outcome, began, heard, now);
+        }
         let Phase::Replying(reply) = &mut self.phase else {
             return Ok(());
         };
@@ -482,8 +497,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         if reply.is_over() {
             // Nothing is left to interrupt, so this is the user's next turn.
             drop(pause);
-            self.end_turn(TurnOutcome::Completed).map_err(stt_failed)?;
-            return self.start_turn(began, heard, now);
+            return self.start_next_turn(TurnOutcome::Completed, began, heard, now);
         }
         self.talk
             .conversation
