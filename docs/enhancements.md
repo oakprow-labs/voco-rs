@@ -225,6 +225,41 @@ Not a milestone yet: it waits on the owner's decision.
 
 ## Speech-to-text
 
+### The microphone test does not see gaps, or distortion of one channel
+
+**Limit.** `CpalInput`, which the [microphone test](mic-test.md) uses, does not
+report errors of a running stream. A moment of sound that the system drops shows
+only as a wrong word. A microphone that is unplugged, or stopped because another
+program changed its rate, shows only when a recording stays empty. The channels
+are averaged before the test looks at them, so a voice that is distorted on one of
+two channels looks like a clean one at half the level.
+
+**When it matters.** If the test finds many wrong words on a busy computer, or
+with an audio interface that has the voice on one channel only. The program and
+the guide warn about the second.
+
+**Options.** Count the errors as `CpalDevice::stream_errors` does, have `CpalInput`
+keep the highest sample of any channel, and show both after the line
+(recommended, once someone has seen it happen); leave it.
+
+**Source.** The microphone test pull request.
+
+### The microphone test cannot tell whether a folder is synced
+
+**Limit.** With `--save`, the [microphone test](mic-test.md) refuses a folder
+inside a git work tree, but not one that iCloud, Dropbox or a backup copies. It
+also does not see a work tree whose repository is elsewhere, as with
+`git --work-tree`. The program and the guide warn about synced folders in words.
+
+**When it matters.** When someone saves recordings of a voice to Desktop or
+Documents on a Mac that keeps those in iCloud.
+
+**Options.** Leave it, since the guide's own command names a folder outside of
+Desktop and Documents (recommended); refuse the folders that are known to be
+synced, a list that would never be complete.
+
+**Source.** The pull request that lets the microphone test save its recordings.
+
 ### WeNet: many errors in noise
 
 **Limit.** The model of `voco-stt-wenet` was trained on read speech without
@@ -235,10 +270,12 @@ knows only English and writes neither punctuation nor capitals.
 
 **When it matters.** In a room with a fan, traffic or other voices.
 
-**Options.** Try recordings from real microphones first, then change the model
-if they are poor (recommended); a streaming Zipformer got 4.5% and 12% wrong in
-the same noise, but music under share-alike terms was in its training data, so
-it needs the owner's decision; clean the audio before the model.
+**Options.** The owner tries it with a real microphone first, which a release
+waits for anyway ([stt-wenet.md](stt-wenet.md#temporary-and-held-back-from-releases)),
+then change the model if that is poor (recommended); a streaming Zipformer got
+4.5% and 12% wrong in the same noise, but music under share-alike terms was in
+its training data, so it needs the owner's decision; clean the audio before the
+model.
 
 **Source.** The WeNet speech-to-text pull requests.
 
@@ -351,7 +388,7 @@ subframe can predict past 16 bits, so it returns `Ok` with interleaved samples
 or values outside `-1.0..=1.0`, against its documentation.
 
 **When it matters.** Only for a crafted or damaged file. The bundled clips are
-pinned by SHA-256.
+pinned by SHA-256, but `voco talk --in` reads any file the user names.
 
 **Options.** Check each frame's channels and sample size, and each sample's
 range, and return `InvalidFlac` (recommended); narrow the documentation to
@@ -366,7 +403,8 @@ stream info, so a small file of constant subframes allocates far more than its
 size before the error (about 260 MB of memory for 13 KB), and with no promised
 count there is no bound.
 
-**When it matters.** Only if the reader is given untrusted files.
+**When it matters.** Only if the reader is given untrusted files. `voco talk --in`
+reads any file the user names.
 
 **Options.** Stop as soon as the decoded count passes the promised total, and
 set a fixed cap when none is promised (recommended); leave it for trusted files.
@@ -602,12 +640,13 @@ speculative TTS to direct `Speculator` users.
 
 ### The Mid crates take tools only as a fixed snapshot
 
-**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` get the earlier
-turns with each request, as `MidInput::History`, but take tools only from
-`tools(..)` on their config. A `Mid` is built once, so its tools cannot change
-from turn to turn. Up to 0.2.0 this was so for the history as well. The
-Anthropic crate does not read `cache_read_input_tokens`, so the benefit of the
-breakpoint is not measured.
+**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take the earlier
+turns per request, as `MidInput::History`, but tools only from `tools(..)` on
+their config. A `Mid` is built once, so its tools cannot change from turn to
+turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` sends
+the history; `Conversation` does not add it to the input it returns, so another
+caller has to send it itself. The Anthropic crate does not read
+`cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
 
 **When it matters.** When the tools on offer depend on the conversation. The
 caller must then rebuild the Mid, which is cheap but drops the HTTP client.
@@ -1009,6 +1048,54 @@ scripts when one is needed; cut on Unicode UAX #29 boundaries (a dependency or
 a table of our own).
 
 **Source.** The text chunker pull request.
+
+## Command line
+
+### Speech in a file during a reply is lost without a word
+
+**Limit.** `voco talk` plays each file to its end, and the engine does not listen
+during a reply. Once a pause or the 60 s limit on one utterance has ended the turn,
+the file is not heard while the reply plays, and nothing says so.
+
+**When it matters.** With a recording of someone who pauses for about half a second
+or more, or speaks for over a minute, or asks several questions.
+
+**Options.** One question per file (the documented rule, recommended); hold the
+file back while a turn is being answered, which needs an engine event for the end
+of the user's turn; warn when the file is not silent during a reply, which needs a
+level that tells speech from noise.
+
+**Source.** The pull request that added `voco-cli`.
+
+### On Windows `--out` can overwrite a question through a hard link
+
+**Limit.** `voco talk` refuses an `--out` that is one of the `--in` files. On Unix it
+compares device and inode numbers. Elsewhere it compares the full paths, which two
+hard links to one file do not share, so the recording is overwritten.
+
+**When it matters.** On Windows, for someone who keeps hard links to recordings.
+
+**Options.** Leave it, as [cli.md](cli.md) says so (recommended); compare
+[`file_index`](https://doc.rust-lang.org/std/os/windows/fs/trait.MetadataExt.html#tymethod.file_index)
+and the volume number once Rust has them outside nightly; the
+[same-file](https://crates.io/crates/same-file/1.0.6) crate (Unlicense or MIT), a new
+dependency for one check.
+
+**Source.** The pull request that added `voco-cli`.
+
+### The recording of a talk is kept in memory
+
+**Limit.** With `--out`, everything that was played is kept until the end of the
+talk: 11.5 MB a minute, and for a moment two and a half times that while the file
+is written.
+
+**When it matters.** For talks near the longest time limit, an hour: about 1.7 GB.
+
+**Options.** Leave it, as talks are short (recommended); write the file as the
+audio plays, which needs a WAV writer that fills in the length at the end and a
+`FakeDevice` that hands its output on.
+
+**Source.** The pull request that added `voco-cli`.
 
 ## Engine
 

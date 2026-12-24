@@ -51,6 +51,31 @@ impl Side {
             ..self.config
         }
     }
+
+    /// Builds the stream that mixes the channels of this input into one for `input`.
+    fn build_input(
+        &self,
+        requested_frames: usize,
+        mut input: InputCallback,
+        on_error: impl FnMut(Error) + Send + 'static,
+    ) -> Result<Stream, AudioError> {
+        let channels = self.channels;
+        let mut scratch = vec![0.0_f32; CHUNK_FRAMES];
+        self.device
+            .build_input_stream(
+                self.stream_config(requested_frames),
+                move |data: &[f32], _: &InputCallbackInfo| {
+                    for chunk in data.chunks(CHUNK_FRAMES * channels) {
+                        let mono = &mut scratch[..chunk.len() / channels];
+                        downmix(chunk, channels, mono);
+                        input(mono);
+                    }
+                },
+                on_error,
+                None,
+            )
+            .map_err(|e| device_error("build input stream", e))
+    }
 }
 
 /// Default input and output devices through `cpal`. Experimental, not yet
@@ -113,15 +138,13 @@ impl AudioDevice for CpalDevice {
     fn start(
         &mut self,
         mut output: OutputCallback,
-        mut input: InputCallback,
+        input: InputCallback,
     ) -> Result<(), AudioError> {
         if self.streams.is_some() {
             return Err(AudioError::Device("device already started".into()));
         }
         let out_channels = self.output.channels;
-        let in_channels = self.input.channels;
         let mut out_scratch = vec![0.0_f32; CHUNK_FRAMES];
-        let mut in_scratch = vec![0.0_f32; CHUNK_FRAMES];
 
         let output_stream = self
             .output
@@ -140,22 +163,9 @@ impl AudioDevice for CpalDevice {
                 None,
             )
             .map_err(|e| device_error("build output stream", e))?;
-        let input_stream = self
-            .input
-            .device
-            .build_input_stream(
-                self.input.stream_config(self.config.buffer_frames),
-                move |data: &[f32], _: &InputCallbackInfo| {
-                    for chunk in data.chunks(CHUNK_FRAMES * in_channels) {
-                        let mono = &mut in_scratch[..chunk.len() / in_channels];
-                        downmix(chunk, in_channels, mono);
-                        input(mono);
-                    }
-                },
-                self.count_errors(),
-                None,
-            )
-            .map_err(|e| device_error("build input stream", e))?;
+        let input_stream =
+            self.input
+                .build_input(self.config.buffer_frames, input, self.count_errors())?;
 
         output_stream
             .play()
@@ -165,5 +175,93 @@ impl AudioDevice for CpalDevice {
             .map_err(|e| device_error("start input stream", e))?;
         self.streams = Some((output_stream, input_stream));
         Ok(())
+    }
+}
+
+/// One microphone through `cpal`, at the microphone's own rate and without a speaker.
+/// Experimental, not yet validated on hardware.
+///
+/// [`CpalDevice`] runs a microphone at the rate of the speaker, for a conversation. This is for
+/// programs that only listen.
+pub struct CpalInput {
+    input: Side,
+    stream: Option<Stream>,
+}
+
+impl CpalInput {
+    /// The names of the microphones, the system's default first and each name once.
+    ///
+    /// Fails with [`AudioError::Device`] when the system does not list its devices.
+    pub fn names() -> Result<Vec<String>, AudioError> {
+        let mut names: Vec<String> = Vec::new();
+        for (name, _) in Self::devices()? {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        Ok(names)
+    }
+
+    /// Opens the first microphone of this name. Nothing is heard before [`start`](Self::start).
+    ///
+    /// Fails with [`AudioError::Device`] when there is none or it cannot be opened.
+    pub fn open(name: &str) -> Result<Self, AudioError> {
+        let (_, device) = Self::devices()?
+            .into_iter()
+            .find(|(other, _)| other == name)
+            .ok_or_else(|| AudioError::Device(format!("no microphone named {name}")))?;
+        let config = device
+            .default_input_config()
+            .map_err(|e| device_error("input config", e))?;
+        Ok(Self {
+            input: Side::new("input", device, &config, config.sample_rate())?,
+            stream: None,
+        })
+    }
+
+    /// Samples per second that [`start`](Self::start) delivers.
+    pub fn sample_rate(&self) -> u32 {
+        self.input.config.sample_rate
+    }
+
+    /// Channels of the microphone, which are averaged into one.
+    pub fn channels(&self) -> usize {
+        self.input.channels
+    }
+
+    /// Calls `input` with mono samples until this value is dropped. The calls stop without an
+    /// error if the microphone is unplugged, or on macOS if another program changes its rate.
+    ///
+    /// Fails with [`AudioError::Device`] when the microphone does not start or runs already.
+    /// macOS does not count missing permission as a failure: it delivers zeros.
+    pub fn start(&mut self, input: InputCallback) -> Result<(), AudioError> {
+        if self.stream.is_some() {
+            return Err(AudioError::Device("microphone already started".into()));
+        }
+        let stream = self.input.build_input(0, input, |_| {})?;
+        stream
+            .play()
+            .map_err(|e| device_error("start input stream", e))?;
+        self.stream = Some(stream);
+        Ok(())
+    }
+
+    /// Every device that can record, the default first, with its name. One without a readable name
+    /// is left out.
+    fn devices() -> Result<Vec<(String, Device)>, AudioError> {
+        let host = cpal::default_host();
+        let inputs = host
+            .input_devices()
+            .map_err(|e| device_error("list of input devices", e))?;
+        Ok(host
+            .default_input_device()
+            .filter(DeviceTrait::supports_input)
+            .into_iter()
+            .chain(inputs)
+            .filter_map(|device| {
+                let name = device.description().ok()?.name().to_owned();
+                Some((name, device))
+            })
+            .collect())
     }
 }

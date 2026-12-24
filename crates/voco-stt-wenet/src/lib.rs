@@ -3,6 +3,16 @@
 //! [`WenetStt`] is an [`Stt`](voco_core::Stt) stage. The model runs in pure Rust, on
 //! [`rten`](https://github.com/robertknight/rten).
 //!
+//! # Temporary, and held back from releases
+//!
+//! WeNet is the temporary speech-to-text model of voco-rs, not the final pick. No release may
+//! contain this crate until the licence of the model files is confirmed (they state none; CC BY
+//! 4.0 is inferred) and the project owner's own test with a real microphone looks good. What that
+//! means for the next release is in `docs/stt-wenet.md`.
+//!
+//! Write code against [`Stt`](voco_core::Stt) and name [`WenetStt`] only where the stage is made,
+//! so that another model can take its place.
+//!
 //! # Use
 //!
 //! Get the files that [`WenetModel::files`] lists into one directory; this crate never downloads

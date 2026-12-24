@@ -25,6 +25,10 @@
 //!   other one only announces that the next `Partial` or `Final` replaces the last `Partial`.
 //! - **Read the audio as it comes.** The turn fails once more than 5 s of audio waits unread,
 //!   also when the backend is slow to start reading.
+//! - **Expect the history before the text.** From the second turn on, the input of a
+//!   [`Mid`](voco_core::Mid) starts with [`MidInput::History`](voco_core::MidInput::History),
+//!   which holds what was said before. The text to answer comes after it. A turn without words
+//!   does not count.
 //! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
 //!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
 //!   last audio. Either is an error if its stream ends first. A reply is cut off at
