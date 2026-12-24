@@ -16,6 +16,8 @@ fn what_may_be_secret_in_an_address_is_hidden() {
             "ws://[hidden]@a/?[hidden]",
         ),
         ("ws://me:secret/x@a", "ws://[hidden]@a"),
+        ("ws://me:secret@x@a", "ws://[hidden]@a"),
+        ("ws://a/?token=secret?x", "ws://a/?[hidden]"),
         ("ws://me:secret?x@a", "ws://[hidden]"),
     ] {
         let launch = WebSocketLaunch::new(url);

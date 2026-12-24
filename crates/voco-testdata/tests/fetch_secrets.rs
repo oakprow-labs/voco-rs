@@ -34,6 +34,8 @@ fn what_may_be_secret_in_the_base_address_is_hidden() {
         ("https://hub.test/a", "https://hub.test/a"),
         ("https://me:secret@hub.test", "https://[hidden]@hub.test"),
         ("https://hub.test?key=secret", "https://hub.test?[hidden]"),
+        ("https://me:secret@x@hub.test", "https://[hidden]@hub.test"),
+        ("https://hub.test?key=secret?x", "https://hub.test?[hidden]"),
         ("https://me:secret?x@hub.test", "https://[hidden]"),
     ] {
         let debug = format!("{:?}", HttpFetcher::new().with_base_url(address));

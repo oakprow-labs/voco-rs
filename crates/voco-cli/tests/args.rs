@@ -185,6 +185,8 @@ fn the_options_are_shown_without_what_may_be_secret_in_the_address() {
         ("http://localhost:8080/v1", "http://localhost:8080/v1"),
         ("http://me:secret@localhost", "http://[hidden]@localhost"),
         ("http://a/v1?key=secret", "http://a/v1?[hidden]"),
+        ("http://me:secret@x@a", "http://[hidden]@a"),
+        ("http://a/v1?key=secret?x", "http://a/v1?[hidden]"),
         ("http://me:secret?x@a", "http://[hidden]"),
     ] {
         let line = ["--in", "q.wav", "--llm-model", "small", "--llm-url", url];
