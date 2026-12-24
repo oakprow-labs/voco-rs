@@ -498,6 +498,38 @@ bound, which still lets an overcommitted allocation fail later on the zero-fill.
 **Source.** 0.1.0 freeze stress test (aec shard); `crates/voco-aec/src/reframe.rs`;
 [api-m7.md](api-m7.md), "Follow-up: reframing into the backend's fixed frames".
 
+### Every gap makes the echo canceller start again
+
+**Limit.** `FullDuplexEngine` resets its echo canceller after lost audio and after
+every frame the canceller refuses, a single one included. Until the canceller has
+adapted again, some echo gets through. On a synthetic echo `SonoraAec` took it
+down by 31 dB over the first second after a reset, against 45 dB later.
+
+**When it matters.** With barge-in: the agent may then hear itself and stop. With a
+sound card or a voice that now and then gives a sample that is not a number, it
+happens each time.
+
+**Options.** Keep the canceller, and give both sides silence for as long as the gap
+lasted, so that they stay in step (recommended, if gaps turn out to be common on
+real devices; the engine then has to know the length of a gap on each side);
+accept it.
+
+**Source.** The pull request of the full-duplex engine's first part;
+[api-m7.md](api-m7.md), "Part 3".
+
+### The echo canceller is chosen when the program is built
+
+**Limit.** `FullDuplexEngine` has the canceller's type in its own, so an engine
+with `PassthroughAec` and one with `SonoraAec` are two types.
+
+**When it matters.** In a program that lets its user choose between headphones and
+speakers.
+
+**Options.** Implement `Aec` for a boxed `Aec` in `voco-aec` (recommended, with the
+first such program; it only adds); the program wraps both in an enum of its own.
+
+**Source.** The pull request of the full-duplex engine's first part.
+
 ## Text-to-speech
 
 ### Phonon: a third quick interruption waits for the model
@@ -611,10 +643,10 @@ speculative TTS to direct `Speculator` users.
 **Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take the earlier
 turns per request, as `MidInput::History`, but tools only from `tools(..)` on
 their config. A `Mid` is built once, so its tools cannot change from turn to
-turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` sends
-the history; `Conversation` does not add it to the input it returns, so another
-caller has to send it itself. The Anthropic crate does not read
-`cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
+turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` and
+`FullDuplexEngine` send the history; `Conversation` does not add it to the input
+it returns, so another caller has to send it itself. The Anthropic crate does not
+read `cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
 
 **When it matters.** When the tools on offer depend on the conversation. The
 caller must then rebuild the Mid, which is cheap but drops the HTTP client.
@@ -1066,6 +1098,9 @@ audio plays, which needs a WAV writer that fills in the length at the end and a
 **Source.** The pull request that added `voco-cli`.
 
 ## Engine
+
+`HalfDuplexEngine` and `FullDuplexEngine` share their handling of a turn, so an
+entry here that names only the first holds for both.
 
 ### A stage that blocks its poll holds up the engine
 

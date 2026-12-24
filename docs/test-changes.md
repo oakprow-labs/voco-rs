@@ -168,3 +168,14 @@ is unchanged: one `CaptureLost`, and the speech goes on in a new turn.
 that deletes something. The guide now also deletes `~/voco-recordings`, which its
 new command with `--save` makes, so the list has that line too. It is still the
 whole list, so any other such command fails the test.
+
+## The full-duplex engine: the harness builds either engine
+
+`Setup`, `build`, `a_middle_or_voice_that_does_not_fit_is_refused` in
+`crates/voco-engine/tests/replying.rs` and
+`a_new_call_starts_without_the_turns_of_the_last_one` in `tests/memory.rs` now
+make their engine with `Engine::new` of `tests/support`, not with
+`HalfDuplexEngine::new`. In every existing test file it still makes a
+`HalfDuplexEngine`. The new `tests/full_duplex.rs` has those files as modules and
+runs all their tests again on a `FullDuplexEngine`. No expected value changed and
+no case was removed.

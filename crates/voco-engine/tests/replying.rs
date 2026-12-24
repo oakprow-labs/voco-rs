@@ -8,7 +8,7 @@ use voco_core::{
     AudioFrame, EchoMid, Error, Event, LatencyRow, LoopbackAudioMid, MidInput, MidOutput,
     ScriptedMid, ScriptedStt, ScriptedTts, TextKind, TtsOutput, TurnId,
 };
-use voco_engine::{EngineEvent, EngineOptions, HalfDuplexEngine, TurnOutcome};
+use voco_engine::{EngineEvent, EngineOptions, TurnOutcome};
 
 const T0: TurnId = TurnId(0);
 
@@ -443,7 +443,7 @@ async fn the_middle_gets_the_whole_final_text_once() {
 #[test]
 fn a_middle_or_voice_that_does_not_fit_is_refused() {
     let refused = |mid: Arc<dyn voco_core::Mid>, tts: Arc<dyn voco_core::Tts>, options| {
-        HalfDuplexEngine::new(answering_stt("hi"), mid, tts, LoudVad, options)
+        Engine::new(answering_stt("hi"), mid, tts, LoudVad, options)
             .err()
             .map(|e| matches!(e, Error::Unsupported(_)))
     };

@@ -8,7 +8,7 @@ use support::*;
 use tokio::time::sleep;
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
 use voco_core::{CancelToken, Event, History, HistoryEntry, MidInput, ScriptedMid, TextKind};
-use voco_engine::{EngineStage, HalfDuplexEngine, TurnOutcome};
+use voco_engine::{EngineStage, TurnOutcome};
 
 const WORDS: [&str; 3] = ["one", "two", "three"];
 
@@ -183,7 +183,7 @@ async fn the_history_and_the_text_are_events_of_the_same_turn() {
 #[tokio::test(start_paused = true)]
 async fn a_new_call_starts_without_the_turns_of_the_last_one() {
     let mid = answering_mid();
-    let mut engine = HalfDuplexEngine::new(
+    let mut engine = Engine::new(
         counting_stt(),
         mid.clone(),
         speaking_tts(),

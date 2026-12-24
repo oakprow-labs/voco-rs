@@ -7,6 +7,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use tokio::task::consume_budget;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval};
+use voco_aec::Aec;
 use voco_audio::{AudioEngine, CAPTURE_SAMPLE_RATE, PlaybackBuffer};
 use voco_core::{
     CancelToken, Conversation, Error, History, LatencyTracer, ManualClock, Mark, MidInput,
@@ -15,8 +16,10 @@ use voco_core::{
 use voco_vad::{TurnEndDecision, Vad, VadEvent};
 
 use crate::hearing::Hearing;
+use crate::microphone::{Echo, Gap, Microphone};
+use crate::parts::Parts;
 use crate::reply::{Item, Reply};
-use crate::{EngineEvent, EngineStage, HalfDuplexEngine, TurnOutcome};
+use crate::{EngineEvent, EngineStage, TurnOutcome};
 
 /// How often the microphone, the speaker, the limits and the stop token are looked at.
 const TICK: Duration = Duration::from_millis(10);
@@ -72,17 +75,16 @@ enum Input {
     Tts(Item<TtsOutput>),
 }
 
-/// One call of [`HalfDuplexEngine::run`]. Dropping it leaves nothing running or queued.
+/// One call of an engine's `run`. Dropping it leaves nothing running or queued.
 ///
 /// A step's `Err` ends the turn, well or badly.
-pub(crate) struct Session<'a, V: Vad> {
+pub(crate) struct Session<'a, V: Vad, A: Aec> {
     phase: Phase,
-    engine: &'a mut HalfDuplexEngine<V>,
-    audio: &'a mut AudioEngine,
+    engine: &'a mut Parts<V>,
+    microphone: Microphone<'a, A>,
     playback: PlaybackBuffer,
+    playback_rate: u32,
     talk: Talk,
-    /// Captured audio short of a whole frame.
-    captured: VecDeque<f32>,
     captured_at: Instant,
     /// Frames the endpointer has seen since its reset.
     frames: u64,
@@ -92,26 +94,29 @@ pub(crate) struct Session<'a, V: Vad> {
     replied_at: Option<Instant>,
     /// Audio was thrown away, so the endpointer has to start afresh.
     skipped: bool,
-    /// The audio engine's count of lost samples when it was last looked at.
-    lost: u64,
     vad_failing: bool,
 }
 
-impl<V: Vad> Drop for Session<'_, V> {
+impl<V: Vad, A: Aec> Drop for Session<'_, V, A> {
     fn drop(&mut self) {
         self.playback.flush();
     }
 }
 
-impl<'a, V: Vad> Session<'a, V> {
-    pub(crate) fn new(engine: &'a mut HalfDuplexEngine<V>, audio: &'a mut AudioEngine) -> Self {
+impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
+    pub(crate) fn new(
+        engine: &'a mut Parts<V>,
+        audio: &'a mut AudioEngine,
+        echo: Option<&'a mut Echo<A>>,
+    ) -> Self {
         let now = Instant::now();
         let clock = ManualClock::new();
-        let mut session = Self {
+        Self {
             phase: Phase::Listening,
             playback: audio.playback(),
+            playback_rate: audio.playback_sample_rate(),
             engine,
-            audio,
+            microphone: Microphone::open(audio, echo),
             talk: Talk {
                 conversation: Conversation::new(),
                 events: Vec::new(),
@@ -119,17 +124,13 @@ impl<'a, V: Vad> Session<'a, V> {
                 clock,
                 origin: now,
             },
-            captured: VecDeque::new(),
             captured_at: now,
             frames: 0,
             recent: VecDeque::new(),
             replied_at: None,
             skipped: true,
-            lost: 0,
             vad_failing: false,
-        };
-        session.ignore_captured();
-        session
+        }
     }
 
     pub(crate) async fn run(
@@ -221,44 +222,31 @@ impl<'a, V: Vad> Session<'a, V> {
         }
     }
 
-    /// Reads what the microphone has queued, and returns how many samples it read.
-    fn read_captured(&mut self) -> usize {
-        let before = self.captured.len();
-        let mut chunk = [0.0; 1600];
-        loop {
-            match self.audio.read_capture(&mut chunk) {
-                0 => return self.captured.len() - before,
-                read => self.captured.extend(&chunk[..read]),
-            }
+    /// Forgets all audio up to now.
+    fn ignore_captured(&mut self) {
+        // Read all the same: an echo canceller has to hear what is ignored.
+        if let Err(Gap::Refused { error, repeated }) = self.microphone.read() {
+            self.aec_failed(error, repeated);
         }
-    }
-
-    /// Forgets all audio up to now, and returns how many samples were never listened to.
-    fn ignore_captured(&mut self) -> u64 {
-        self.read_captured();
-        let lost = self.audio.capture_dropped();
-        let ignored = self.captured.len() as u64 + (lost - self.lost);
-        self.captured.clear();
+        self.microphone.clear();
         self.recent.clear();
         self.skipped = true;
-        self.lost = lost;
-        ignored
     }
 
     fn capture(&mut self, now: Instant) -> Result<(), TurnOutcome> {
-        if self.read_captured() > 0 {
-            self.captured_at = now;
+        match self.microphone.read() {
+            Ok(0) => {}
+            Ok(_) => self.captured_at = now,
+            Err(gap) => return self.go_on_after(gap, now),
         }
-        if self.audio.capture_dropped() > self.lost && self.is_open(now) {
-            return self.capture_lost();
-        }
-        while self.is_open(now) && self.captured.len() >= self.engine.frame_len {
+        while self.is_open(now)
+            && let Some(frame) = self.microphone.frame(self.engine.frame_len)
+        {
             if self.skipped {
                 self.engine.endpointer.reset();
                 self.frames = 0;
                 self.skipped = false;
             }
-            let frame = self.captured.drain(..self.engine.frame_len).collect();
             self.hear(frame, now)?;
         }
         if !self.is_open(now) {
@@ -269,19 +257,38 @@ impl<'a, V: Vad> Session<'a, V> {
 
     /// Goes on after a gap in the audio. The queued audio from before the gap is dropped too, as
     /// speech cut off by the gap would give a wrong transcript.
-    fn capture_lost(&mut self) -> Result<(), TurnOutcome> {
+    fn go_on_after(&mut self, gap: Gap, now: Instant) -> Result<(), TurnOutcome> {
         // An endpointer that was following speech keeps doing so, which ignores the rest of it.
-        let afresh = self.skipped || !self.engine.endpointer.is_speaking();
-        let samples = self.ignore_captured();
-        self.skipped = afresh;
-        if matches!(self.phase, Phase::Hearing(_)) {
-            return Err(TurnOutcome::Failed {
+        self.skipped |= !self.engine.endpointer.is_speaking();
+        self.recent.clear();
+        let open = self.is_open(now);
+        let hearing = open && matches!(self.phase, Phase::Hearing(_));
+        match gap {
+            Gap::Lost(samples) if hearing => Err(TurnOutcome::Failed {
                 stage: EngineStage::Capture,
                 error: Error::Backend(format!("{samples} samples of audio were lost")),
-            });
+            }),
+            Gap::Refused { error, .. } if hearing => Err(TurnOutcome::Failed {
+                stage: EngineStage::Aec,
+                error,
+            }),
+            Gap::Lost(samples) => {
+                if open {
+                    self.talk.events.push(EngineEvent::CaptureLost { samples });
+                }
+                Ok(())
+            }
+            Gap::Refused { error, repeated } => {
+                self.aec_failed(error, repeated);
+                Ok(())
+            }
         }
-        self.talk.events.push(EngineEvent::CaptureLost { samples });
-        Ok(())
+    }
+
+    fn aec_failed(&mut self, error: Error, repeated: bool) {
+        if !repeated {
+            self.talk.events.push(EngineEvent::AecFailed { error });
+        }
     }
 
     fn hear(&mut self, frame: Vec<f32>, now: Instant) -> Result<(), TurnOutcome> {
@@ -429,7 +436,7 @@ impl<'a, V: Vad> Session<'a, V> {
             turn,
             request,
             self.playback.clone(),
-            self.audio.playback_sample_rate(),
+            self.playback_rate,
             &mut self.talk,
             now,
         )));

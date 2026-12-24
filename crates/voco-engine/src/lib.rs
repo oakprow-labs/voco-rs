@@ -1,8 +1,13 @@
-//! Runs a half-duplex spoken conversation over any `Stt`, `Mid` and `Tts`.
+//! Runs a spoken conversation over any `Stt`, `Mid` and `Tts`.
 //!
-//! [`HalfDuplexEngine`] listens on an [`AudioEngine`](voco_audio::AudioEngine), cuts the
-//! user's speech into utterances, and speaks the reply to each one before it listens again.
-//! It is the only place where the stages of the pipeline run together.
+//! An engine listens on an [`AudioEngine`](voco_audio::AudioEngine), cuts the user's speech into
+//! utterances, and speaks the reply to each one before it listens again. It is the only place
+//! where the stages of the pipeline run together. There are two:
+//!
+//! - [`HalfDuplexEngine`] takes the microphone as it is.
+//! - [`FullDuplexEngine`] takes the agent's own voice out of it with an echo canceller. That is
+//!   what an engine needs to listen while it speaks, which this one does not do yet: it ignores
+//!   the microphone during replies too.
 //!
 //! # What a backend must do
 //!
@@ -39,11 +44,15 @@
 
 mod engine;
 mod event;
+mod full_duplex;
 mod hearing;
+mod microphone;
 mod options;
+mod parts;
 mod reply;
 mod session;
 
 pub use engine::HalfDuplexEngine;
 pub use event::{EngineEvent, EngineStage, TurnOutcome};
+pub use full_duplex::FullDuplexEngine;
 pub use options::EngineOptions;
