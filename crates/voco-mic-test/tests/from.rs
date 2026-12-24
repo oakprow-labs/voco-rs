@@ -4,7 +4,7 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use common::{
     BEGIN, ENTER, FakeStt, LINE, READ, Scratch, Studio, all, run_and_save, spoken, summary,
@@ -100,13 +100,18 @@ fn a_folder_without_recordings_is_an_error() {
 }
 
 #[test]
-fn a_file_that_is_not_such_a_recording_is_named_after_the_summary_so_far() {
-    let scratch = Scratch::new();
-    put(&scratch.0, &["quiet-01.wav"]);
-    fs::write(scratch.0.join("quiet-02.wav"), "a letter").unwrap();
-    let (ended, printed) = run_from(&scratch.0, &FakeStt::perfect(1));
-    assert!(ended.unwrap_err().contains("quiet-02.wav"));
-    assert!(summary(&printed).contains("1 of 10 lines"));
+fn what_is_not_such_a_recording_is_named_after_the_summary_so_far() {
+    let letter = |path: PathBuf| fs::write(path, "a letter").unwrap();
+    let folder = |path: PathBuf| fs::create_dir(path).unwrap();
+    let not_recordings: [fn(PathBuf); 2] = [letter, folder];
+    for make in not_recordings {
+        let scratch = Scratch::new();
+        put(&scratch.0, &["quiet-01.wav", "quiet-03.wav"]);
+        make(scratch.0.join("quiet-02.wav"));
+        let (ended, printed) = run_from(&scratch.0, &FakeStt::perfect(1));
+        assert!(ended.unwrap_err().contains("quiet-02.wav"));
+        assert!(summary(&printed).contains("1 of 10 lines"));
+    }
 }
 
 #[test]
