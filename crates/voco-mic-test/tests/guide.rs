@@ -27,7 +27,7 @@ fn no_command_has_a_comment() {
 /// Without `-f`, `rm` asks about each file that git made read-only, and takes the next line that
 /// was pasted for the answer.
 #[test]
-fn only_the_two_folders_of_the_test_are_deleted_and_without_a_question() {
+fn only_the_folders_of_the_test_are_deleted_and_without_a_question() {
     let mut deletes = commands();
     deletes.retain(|command| command.contains("rm "));
     assert_eq!(deletes, ["rm -rf ~/voco-wenet", "rm -rf ~/voco-rs"]);
