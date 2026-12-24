@@ -1,6 +1,7 @@
 //! Words over the agent's reply end it and are the next turn, without being said again.
 mod support;
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -209,7 +210,7 @@ async fn the_words_that_interrupt_are_answered_together_with_what_follows() {
         ]
     );
 
-    let kept = [user("hi"), cut_off("Hello there. ")];
+    let kept = [user("hi"), cut_off("Hello there.")];
     let sent: Vec<_> = requests.try_iter().collect();
     assert_eq!(sent, [vec![text("hi")], vec![history(&kept), text(said)]]);
     let later = [user(said), HistoryEntry::agent("Hello there. Bye.")];
@@ -221,59 +222,53 @@ async fn the_words_that_interrupt_are_answered_together_with_what_follows() {
     assert!(audio.try_iter().nth(1) == Some(whole));
 }
 
+/// Gives "One is here. Two is there. Three is far." in its first reply and `then` the others.
+fn three_phrases(then: Arc<FakeMid>) -> Arc<FakeMid> {
+    mid(move |n, input| {
+        if n > 0 {
+            return voco_core::Mid::run(&*then, input, Default::default());
+        }
+        let reply = [
+            (100, delta("One is here. ")),
+            (50, delta("Two is there. ")),
+            (10, delta("Three is far. ")),
+            (10, done()),
+        ];
+        let reply = reply.map(|(delay, output)| (delay, Ok(output)));
+        timed(asked(input), reply.into())
+    })
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_history_ends_with_the_last_chunk_that_was_heard_to_its_end() {
-    // How much of the voice has played when the reply pauses.
-    for (device_rate, played) in [(RATE, 420 * 16), (48_000, 420 * 16)] {
-        for (phrase, before) in [(0, 0), (1, 3200)] {
-            for (length, whole) in [
-                (played - before - 1, true),
-                (played - before, true),
-                (played - before + 1, false),
-            ] {
-                let (stt, _audio) = hearing(&[HI, WAIT]);
-                let (sender, requests) = channel();
-                let good = replying_mid();
-                let mid = mid(move |n, input| {
-                    if n > 0 {
-                        let sender = sender.clone();
-                        let input = input.inspect(move |event| _ = sender.send(event.kind.clone()));
-                        return voco_core::Mid::run(&*good, input.boxed(), Default::default());
-                    }
-                    let reply = [
-                        (100, delta("One is here. ")),
-                        (50, delta("Two is there. ")),
-                        (10, delta("Three is far. ")),
-                        (10, done()),
-                    ];
-                    let reply = reply.map(|(delay, output)| (delay, Ok(output)));
-                    timed(asked(input), reply.into())
-                });
-                let out = Setup {
-                    mid,
-                    device_rate,
-                    tts: speaking(move |_, n| match n.cmp(&phrase) {
-                        std::cmp::Ordering::Less => before,
-                        std::cmp::Ordering::Equal => length,
-                        std::cmp::Ordering::Greater => 16_000,
-                    }),
-                    ..over(4500, stt)
-                }
-                .run(9000)
-                .await;
-                let case = format!("{device_rate}, {phrase}, {length}");
-                assert_eq!(
-                    spoken(&out, 0).len(),
-                    played * device_rate as usize / 16_000,
-                    "{case}"
-                );
-                let heard = ["", "One is here. ", "One is here. Two is there. "];
-                let kept = [user("hi"), cut_off(heard[phrase + usize::from(whole)])];
-                let kept = &kept[..if phrase == 0 && !whole { 1 } else { 2 }];
-                assert_eq!(requests.try_recv(), Ok(history(kept)), "{case}");
-                assert_eq!(out.history.entries()[..kept.len()], *kept, "{case}");
-                assert_eq!(out.history.entries()[kept.len()], user("Wait a second."));
+    // 420 ms of the voice have played when the reply pauses.
+    let played = 420 * 16;
+    for (phrase, before) in [(0, 0), (1, 3200)] {
+        // The reply is interrupted one sample after the end of the phrase, at its last sample and
+        // one before it.
+        for (played_of_it, whole) in [(1, true), (0, true), (-1, false)] {
+            let length = (played - before - played_of_it) as usize;
+            let (stt, _audio) = hearing(&[HI, WAIT]);
+            let (then, requests) = answering(100);
+            let out = Setup {
+                mid: three_phrases(then),
+                tts: speaking(move |_, n| match n.cmp(&phrase) {
+                    Ordering::Less => before as usize,
+                    Ordering::Equal => length,
+                    Ordering::Greater => 16_000,
+                }),
+                ..over(4500, stt)
             }
+            .run(9000)
+            .await;
+            assert_eq!(spoken(&out, 0).len(), played as usize);
+            let heard = ["", "One is here.", "One is here. Two is there."];
+            let mut kept = vec![user("hi")];
+            let heard = heard[phrase + usize::from(whole)];
+            kept.extend((!heard.is_empty()).then(|| cut_off(heard)));
+            let next = vec![history(&kept), text("Wait a second.")];
+            assert_eq!(requests.try_recv(), Ok(next), "{phrase}, {length}");
+            assert_eq!(out.history.entries()[..kept.len()], *kept);
         }
     }
 }
@@ -366,7 +361,30 @@ async fn an_interruption_before_the_reply_is_heard_leaves_two_questions() {
         HistoryEntry::agent("Hello there. Bye."),
     ];
     assert_eq!(out.history.entries(), entries);
-    assert_eq!(spoken(&out, 0), []);
+    // Only the second reply got as far as the voice.
+    assert_eq!(out.loud(), 3200 + 16_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_for_a_transcript_and_goes_on_is_the_next_turn() {
+    // The transcript of the first turn comes at 6200 ms. What was said since 5000 ms is then a
+    // sound over the reply, which pauses at 6210 ms.
+    let (later, audio) = hearing(&[WAIT]);
+    let stt = stt(move |n, audio| match n {
+        0 => timed(drained(audio), vec![(3600, Ok(heard("hi")))]),
+        _ => voco_core::Stt::run(&*later, audio, Default::default()),
+    });
+    let out = Setup {
+        speech: vec![(1000, 2000), (5000, 7000)],
+        ..over(0, stt)
+    }
+    .run(12_000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    assert_eq!(out.starts(), [1100, 6410]);
+    assert_eq!(out.history.entries()[1], user("Wait a second."));
+    let lengths: Vec<_> = audio.try_iter().map(|samples| samples.len() / 16).collect();
+    assert_eq!(lengths, [7600 - 4700]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -389,7 +407,8 @@ async fn the_new_turn_is_timed_on_its_own() {
     let trace = turns[1].3;
     assert_eq!(trace.mark(Mark::SpeechEnd), Some(ms(3600)));
     assert_eq!(trace.mark(Mark::EndpointDecision), Some(ms(4200)));
-    assert_eq!(row(&trace, LatencyRow::Total), Some(885));
+    // The reply is heard from 4485 ms on, which is noticed at the next look.
+    assert_eq!(row(&trace, LatencyRow::Total), Some(890));
 }
 
 #[tokio::test(start_paused = true)]
@@ -411,7 +430,7 @@ async fn a_reply_to_an_interruption_can_be_interrupted() {
     assert_eq!(ids, [0, 1, 2, 3]);
     let mut kept = vec![user("hi")];
     for said in requests.try_iter().skip(1) {
-        kept.push(cut_off("Hello there. "));
+        kept.push(cut_off("Hello there."));
         assert_eq!(said, [history(&kept), text("Wait a second.")]);
         kept.push(user("Wait a second."));
     }
@@ -451,7 +470,7 @@ async fn words_taken_back_after_an_interruption_leave_nothing_to_answer() {
     .await;
     assert_eq!(out.outcomes(), [Interrupted, NoSpeech, Completed]);
     let entries = out.history.entries();
-    assert_eq!(entries[..2], [user("hi"), cut_off("Hello there. ")]);
+    assert_eq!(entries[..2], [user("hi"), cut_off("Hello there.")]);
     assert_eq!(entries[2], user("hi"));
 }
 

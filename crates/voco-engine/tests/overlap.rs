@@ -612,10 +612,7 @@ async fn speech_that_waited_for_the_transcript_of_the_turn_can_interrupt() {
         for text in ["wait a second", "stop"] {
             let out = waited(2700, until, unfinished(text)).run(12_000).await;
             assert_eq!(overlaps(&out, 0), [(6310, Interruption)], "{until}");
-            assert_eq!(out.outcomes()[0], TurnOutcome::Interrupted);
-            // It is the next turn if the detector has not told its end by then.
-            let next: &[u64] = if until < 6000 { &[] } else { &[6310] };
-            assert_eq!(out.starts()[1..], *next, "{until}");
+            assert_eq!(out.outcomes(), [TurnOutcome::Interrupted]);
         }
         for delay in [0, 60, 600, 2490] {
             let out = waited(2700, until, late(delay)).run(12_000).await;
