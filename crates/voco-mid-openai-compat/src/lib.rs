@@ -1,7 +1,10 @@
 //! OpenAI-compatible chat completions streaming as a voco `Mid`.
 
+mod hidden;
 mod run;
 mod sse;
+
+use std::fmt;
 
 use futures::stream::BoxStream;
 use hyper::Uri;
@@ -11,13 +14,16 @@ use voco_core::{
     MidOutput, Role, Usage,
 };
 
+use hidden::HIDDEN;
 use run::{Client, Item, Protocol, Request};
 
 /// The `max_event_bytes` value used unless [`OpenAiCompatConfig::max_event_bytes`] sets another: 1 MiB.
 pub const DEFAULT_MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// Settings for an [`OpenAiCompatMid`]. Start from [`OpenAiCompatConfig::new`] and chain the setters.
-#[derive(Clone, Debug)]
+///
+/// `Debug` shows whether there is an [`api_key`](Self::api_key), but not the key. In [`base_url`](Self::base_url) it hides what stands before an `@` and after a `?`.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct OpenAiCompatConfig {
     /// The server address without the `/chat/completions` path, such as `https://api.openai.com/v1`. An `http://` address skips TLS.
@@ -89,6 +95,31 @@ impl OpenAiCompatConfig {
     pub fn tools(mut self, tools: impl IntoIterator<Item = Value>) -> Self {
         self.tools = tools.into_iter().collect();
         self
+    }
+}
+
+impl fmt::Debug for OpenAiCompatConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            base_url,
+            model,
+            api_key,
+            system,
+            can_speculate,
+            history,
+            tools,
+            max_event_bytes,
+        } = self;
+        f.debug_struct("OpenAiCompatConfig")
+            .field("base_url", &hidden::address(base_url))
+            .field("model", model)
+            .field("api_key", &api_key.as_ref().map(|_| HIDDEN))
+            .field("system", system)
+            .field("can_speculate", can_speculate)
+            .field("history", history)
+            .field("tools", tools)
+            .field("max_event_bytes", max_event_bytes)
+            .finish()
     }
 }
 

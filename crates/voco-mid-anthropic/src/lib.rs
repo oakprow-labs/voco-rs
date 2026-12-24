@@ -1,7 +1,10 @@
 //! Anthropic Messages SSE streaming as a voco `Mid`.
 
+mod hidden;
 mod run;
 mod sse;
+
+use std::fmt;
 
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
@@ -10,6 +13,7 @@ use voco_core::{
     MidOutput, Role, Usage,
 };
 
+use hidden::HIDDEN;
 use run::{Client, Item, Protocol, Request};
 
 /// The `anthropic-version` header value sent unless [`AnthropicConfig::api_version`] sets another.
@@ -20,7 +24,9 @@ pub const DEFAULT_MAX_TOKENS: u32 = 1024;
 pub const DEFAULT_MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// Settings for an [`AnthropicMid`]. Start from [`AnthropicConfig::new`] and chain the setters.
-#[derive(Clone, Debug)]
+///
+/// `Debug` shows whether there is an [`api_key`](Self::api_key), but not the key. In [`base_url`](Self::base_url) it hides what stands before an `@` and after a `?`.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct AnthropicConfig {
     /// The server address without the `/v1/messages` path, such as `https://api.anthropic.com`. An `http://` address skips TLS.
@@ -110,6 +116,35 @@ impl AnthropicConfig {
     pub fn tools(mut self, tools: impl IntoIterator<Item = Value>) -> Self {
         self.tools = tools.into_iter().collect();
         self
+    }
+}
+
+impl fmt::Debug for AnthropicConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            base_url,
+            model,
+            api_key,
+            system,
+            max_tokens,
+            api_version,
+            can_speculate,
+            history,
+            tools,
+            max_event_bytes,
+        } = self;
+        f.debug_struct("AnthropicConfig")
+            .field("base_url", &hidden::address(base_url))
+            .field("model", model)
+            .field("api_key", &api_key.as_ref().map(|_| HIDDEN))
+            .field("system", system)
+            .field("max_tokens", max_tokens)
+            .field("api_version", api_version)
+            .field("can_speculate", can_speculate)
+            .field("history", history)
+            .field("tools", tools)
+            .field("max_event_bytes", max_event_bytes)
+            .finish()
     }
 }
 
