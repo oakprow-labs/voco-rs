@@ -520,18 +520,39 @@ repeats it, as now.
 the reply is there, the first sound is judged by the words known by then, and its
 run is dropped. If those words are an interruption, the second sound is the next
 turn and is heard whole. If not, it is a new sound over the reply. The core can count
-two such sounds as one; the engine does not use that. And speech that goes on after
-its sound has been listened to for the longest time, 2.5 s, is not heard at all until
-there is a pause in it.
+two such sounds as one; the engine does not use that. Speech that goes on after its
+sound has been listened to for the longest time, 2.5 s, is not heard at all until
+there is a pause in it. And a sentence that goes on for that long is noise if the
+speech-to-text stage gives no words before its audio closes: the agent talks on.
 
 **When it matters.** The first with a speech-to-text stage that takes longer to
 finish than the detector takes to confirm a sound, 96 ms by default. WeNet took 55
 to 75 ms. The second when a voice in the background is followed by the user's own
-without a pause.
+without a pause. The third with a stage without partials. WeNet gives one for each
+640 ms of audio that adds text.
 
 **Options.** Join the texts of both runs and judge them as one sound (recommended,
 together with an interruption by a short word, which needs the same); start a new
-run for a sound that goes on, once the reply has played for a while.
+run for a sound that goes on, once the reply has played for a while; give the stage
+`overlap_stt_limit` after the audio has closed also without words, which lets every
+endless noise hold the reply for 3 s instead of 2.5 s.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### A pause in speech that waited is judged without its words
+
+**Limit.** What the user says while the transcript of their last turn is on the way
+reaches the speech-to-text stage all at once. If it becomes the next turn, the
+end-of-turn rule sees its pauses before there are any words, so an unfinished
+sentence gets the usual hold of 600 ms and not the longer one of 3 s. It may become
+two turns.
+
+**When it matters.** When the transcript takes so long that a pause of 600 ms fits
+into the wait.
+
+**Options.** Listen no faster than the user spoke once such a pause begins
+(recommended if it is seen in practice; the next turn then starts later); judge the
+pause again when the words are there; keep it.
 
 **Source.** The pull request that made the engine listen during replies.
 

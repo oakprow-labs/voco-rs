@@ -28,6 +28,10 @@
 //!   also when the backend is slow to start reading. Audio that a [`FullDuplexEngine`] already
 //!   had when the run began, because the user spoke before their last transcript was there, comes
 //!   at once and does not count.
+//! - **Give partials.** A [`FullDuplexEngine`] takes a sound over the reply that goes on for 2.5 s
+//!   without a word for noise, and the reply goes on. The time is the `min_speech_ms` and the
+//!   `resume_timeout_ms` of [`EngineOptions::overlap`] together. A backend that gives words only
+//!   once the audio has closed cannot be interrupted by a longer sentence.
 //! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
 //!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
 //!   last audio. Either is an error if its stream ends first. A reply is cut off at

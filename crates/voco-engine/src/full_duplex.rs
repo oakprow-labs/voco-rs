@@ -32,13 +32,16 @@ use crate::{EngineEvent, EngineOptions};
 /// The words of a sound are waited for after it has stopped, at most for
 /// [`EngineOptions::overlap_stt_limit`]. A sound is listened to for as long as the minimum speech
 /// and the resume timeout of [`OverlapConfig`](voco_core::OverlapConfig) together, from the pause
-/// of the reply on. What is left of it after that is ignored until there is a pause in it.
+/// of the reply on. If it still goes on then and has no words yet, it is noise at once. What is
+/// left of it is ignored until there is a pause in it.
 ///
 /// Speech that starts before the reply is over but is confirmed only once all of it has played
 /// is the next turn. There is no [`EngineOptions::listen_delay`].
 ///
 /// Speech that comes while the transcript of the user's turn is still on the way waits for it. It
-/// is then a sound over the reply, or the next turn if there is no reply.
+/// is then a sound over the reply, or the next turn if there is no reply. Its words count as soon
+/// as they are there, and the speech-to-text stage has as much time to find them as if the user
+/// spoke from the pause of the reply on.
 pub struct FullDuplexEngine<V: Vad, A: Aec> {
     parts: Parts<V>,
     echo: Echo<A>,
