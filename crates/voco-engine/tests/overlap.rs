@@ -44,28 +44,55 @@ fn counted_tts(last_phrase: usize) -> Arc<FakeTts> {
 
 type Words = Vec<(u64, Result<SttEvent, Error>)>;
 
-/// Hears "hi" in every utterance but the second, which gets `early` from its start on and `late`
-/// once its audio has closed.
+/// Gives `early` from now on and `late` once the audio has closed.
+fn words(
+    audio: BoxStream<'static, AudioFrame>,
+    early: Words,
+    late: Words,
+) -> EventStream<SttEvent> {
+    let early = timed(async { TurnId(0) }, early);
+    let late = timed(drained(audio), late).map(|event| {
+        event.map(|mut event| {
+            event.seq += 100;
+            event
+        })
+    });
+    early.chain(late).boxed()
+}
+
+/// Hears "hi" in every utterance but the second, which gets `early` and `late` as [`words`] does.
 fn hearing(early: Words, late: Words) -> Arc<FakeStt> {
-    second(move |audio| {
-        let early = timed(async { TurnId(0) }, early.clone());
-        let late = timed(drained(audio), late.clone()).map(|event| {
-            event.map(|mut event| {
-                event.seq += 100;
-                event
-            })
-        });
-        early.chain(late).boxed()
-    })
+    second(move |audio| words(audio, early.clone(), late.clone()))
 }
 
 fn second(
     run: impl Fn(BoxStream<'static, AudioFrame>) -> EventStream<SttEvent> + Send + Sync + 'static,
 ) -> Arc<FakeStt> {
+    second_after(50, run)
+}
+
+/// Hears "hi" in the first utterance, `delay` ms after its audio has closed, and in every later
+/// one but the second.
+fn second_after(
+    delay: u64,
+    run: impl Fn(BoxStream<'static, AudioFrame>) -> EventStream<SttEvent> + Send + Sync + 'static,
+) -> Arc<FakeStt> {
     stt(move |n, audio| match n {
+        0 => timed(drained(audio), vec![(delay, Ok(heard("hi")))]),
         1 => run(audio),
         _ => timed(drained(audio), vec![(50, Ok(heard("hi")))]),
     })
+}
+
+/// Gives `text` as a partial after 100 ms, and never says that it is done.
+fn unfinished(
+    text: &'static str,
+) -> impl Fn(BoxStream<'static, AudioFrame>) -> EventStream<SttEvent> {
+    move |audio| {
+        let early = timed(async { TurnId(0) }, vec![(100, Ok(partial(text)))]);
+        let open = futures::stream::once(drained(audio));
+        early.chain(open.flat_map(|_| hang())).boxed()
+    }
 }
 
 /// Hears `text` in the sound over the reply, 60 ms after its audio has closed.
@@ -406,14 +433,7 @@ async fn the_beginning_of_a_backchannel_does_not_interrupt() {
         ("uh huh", Backchannel),
         ("yeah yeah", Backchannel),
     ] {
-        let unfinished = second(move |audio| {
-            let early = timed(async { TurnId(0) }, vec![(100, Ok(partial(text)))]);
-            let open = drained(audio);
-            early
-                .chain(futures::stream::once(open).flat_map(|_| hang()))
-                .boxed()
-        });
-        let out = over(3300, unfinished).run(9000).await;
+        let out = over(3300, second(unfinished(text))).run(9000).await;
         assert_eq!(overlaps(&out, 0), [(4120, class)], "{text}");
     }
 }
@@ -539,6 +559,79 @@ async fn speech_that_waited_for_a_transcript_is_heard_however_long_it_is() {
         assert_eq!(out.starts(), [1100, 9610]);
         assert_eq!(out.outcomes(), [TurnOutcome::NoSpeech, outcome]);
         assert_eq!(out.turns()[1].0, ended);
+    }
+}
+
+/// As [`over`], but the transcript of the user's turn, who is done at 2600 ms, comes only at
+/// 6200 ms. What they have said meanwhile is then a sound over the reply, which pauses at 6210 ms.
+fn waited(
+    from: u64,
+    until: u64,
+    run: impl Fn(BoxStream<'static, AudioFrame>) -> EventStream<SttEvent> + Send + Sync + 'static,
+) -> Setup {
+    Setup {
+        speech: vec![(1000, 2000), (from, until)],
+        ..over(0, second_after(3600, run))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_for_the_transcript_of_the_turn_can_interrupt() {
+    // It has lasted for 2490 ms or more from its confirmation on, and the stage gets all of it at
+    // once. A sound without words is noise after 2500 ms.
+    let late = |delay| move |audio| words(audio, vec![], vec![(delay, Ok(heard("stop")))]);
+    for until in [5290, 5300, 5310, 6100, 9000] {
+        for text in ["wait a second", "stop"] {
+            let out = waited(2700, until, unfinished(text)).run(12_000).await;
+            assert_eq!(overlaps(&out, 0), [(6310, Interruption)], "{until}");
+            assert_eq!(out.outcomes(), [TurnOutcome::Interrupted]);
+        }
+        for delay in [0, 60, 600, 2490] {
+            let out = waited(2700, until, late(delay)).run(12_000).await;
+            assert_eq!(overlaps(&out, 0), [(6210 + delay, Interruption)], "{until}");
+        }
+    }
+    let out = waited(2700, 5300, late(2500)).run(12_000).await;
+    assert_eq!(overlaps(&out, 0), [(8710, Noise)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_of_the_speech_that_waited_counts() {
+    // A word interrupts once the sound has lasted 500 ms from its confirmation on. The last two
+    // still go on when the word comes.
+    for (from, until, at) in [
+        (4000, 4590, 7520),
+        (4000, 4600, 6310),
+        (5710, 9000, 6310),
+        (5720, 9000, 6320),
+    ] {
+        let out = waited(from, until, unfinished("stop")).run(9000).await;
+        assert_eq!(overlaps(&out, 0), [(at, Interruption)], "{from} to {until}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_gives_the_stage_as_much_time_as_any_other() {
+    for resume_timeout in [0, 2000] {
+        let options =
+            || with_overlap(OverlapConfig::default().with_resume_timeout_ms(resume_timeout));
+        for length in [0, 490, 500, 2490, 2500, 2600] {
+            for text in ["", "a", "yeah"] {
+                let mut decided = Vec::new();
+                for (paused_at, setup) in [
+                    (3300, over(3300 + length, second(unfinished(text)))),
+                    (6210, waited(2700, 2800 + length, unfinished(text))),
+                ] {
+                    let options = options();
+                    let out = Setup { options, ..setup }.run(12_000).await;
+                    for (at, class) in overlaps(&out, 0) {
+                        decided.push((at - paused_at, class));
+                    }
+                }
+                assert_eq!(decided.len(), 2);
+                assert_eq!(decided[0], decided[1], "{resume_timeout}, {length}, {text}");
+            }
+        }
     }
 }
 
