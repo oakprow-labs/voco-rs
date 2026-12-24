@@ -997,6 +997,25 @@ leave it to the Mid.
 **Source.** The conversation memory pull request;
 `crates/voco-mcp/src/session.rs`.
 
+### An MCP turn has no time limit
+
+**Limit.** `voco-mcp` waits for the Mid and the TTS for as long as they take, and
+the two Mid crates have no time limit of their own. With a model server that never
+answers, or that sends no text, a session stays in the `responding` state with no
+event until the client calls `cancel`.
+
+**When it matters.** With a real model server. The `voco-mcp` binary uses the
+fakes, which always answer.
+
+**Options.** A limit on the wait for the next Mid event, set through
+`ServerOptions`, that records an `error` event and ends the turn (recommended; the
+engines have such a limit, `EngineOptions::mid_limit`); the same for the next TTS
+event, once TTS errors can be recorded (see the next entry); leave it to the client,
+which can call `cancel` (works today).
+
+**Source.** The stress test before the next release;
+`drive_mid` in `crates/voco-mcp/src/session.rs`.
+
 ### TTS errors are not recorded in MCP sessions
 
 **Limit.** An `Err` from the TTS stream ends the turn without an event: the

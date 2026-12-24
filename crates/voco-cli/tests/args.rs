@@ -126,12 +126,16 @@ fn only_in_may_be_given_twice() {
 fn an_unknown_command_or_flag_is_refused_by_name() {
     assert_eq!(refused(&["sing"]), "unknown command sing");
     assert_eq!(refused(&["--in", "q.wav"]), "unknown command --in");
-    for flag in ["--loud", "-o", "q.wav", "--in=q.wav", ""] {
+    for flag in ["--loud", "-o", "q.wav", ""] {
         assert_eq!(
             refused(&["talk", flag, "x"]),
             format!("unknown flag {flag}")
         );
     }
+    assert_eq!(
+        refused(&["talk", "--in=q.wav", "x"]),
+        "unknown flag --in=[hidden]"
+    );
     assert_eq!(refused(&["credits", "x"]), "credits takes no more: x");
     assert!(refused(&[]).contains("no command"));
 }
@@ -173,6 +177,115 @@ fn an_address_starts_with_http_or_https() {
             "--llm-url takes an address that starts with http:// or https://"
         );
     }
+}
+
+#[test]
+fn the_options_are_shown_without_what_may_be_secret_in_the_address() {
+    for (url, shown) in [
+        ("http://localhost:8080/v1", "http://localhost:8080/v1"),
+        ("http://me:secret@localhost", "http://[hidden]@localhost"),
+        ("http://a/v1?key=secret", "http://a/v1?[hidden]"),
+        ("http://me:secret@x@a", "http://[hidden]@a"),
+        ("http://a/v1?key=secret?x", "http://a/v1?[hidden]"),
+        ("http://me:secret?x@a", "http://[hidden]"),
+    ] {
+        let line = ["--in", "q.wav", "--llm-model", "small", "--llm-url", url];
+        let debug = format!("{:?}", talk(&line).unwrap());
+        let middle =
+            format!("middle: OpenAiCompat {{ url: {shown:?}, model: \"small\", system: None }}, ");
+        assert!(debug.contains(&middle), "{debug}");
+    }
+    assert_eq!(format!("{:?}", Middle::Echo), "Echo");
+}
+
+/// A key belongs into a variable, but may be given as a flag by mistake.
+#[test]
+fn a_refusal_does_not_repeat_what_may_be_secret() {
+    for (url, shown) in [
+        (
+            "http://me:secret@localhost/v1",
+            "http://[hidden]@localhost/v1",
+        ),
+        ("http://localhost/v1?secret", "http://localhost/v1?[hidden]"),
+        (
+            "http://me:secret@localhost/v1?key=secret",
+            "http://[hidden]@localhost/v1?[hidden]",
+        ),
+    ] {
+        let with_url = &format!("--llm-url={url}");
+        for (line, message) in [
+            (vec!["talk", url], format!("unknown flag {shown}")),
+            (
+                vec!["talk", with_url],
+                "unknown flag --llm-url=[hidden]".into(),
+            ),
+            (vec![url], format!("unknown command {shown}")),
+            (vec![with_url], "unknown command --llm-url=[hidden]".into()),
+            (
+                vec!["credits", url],
+                format!("credits takes no more: {shown}"),
+            ),
+            (
+                vec!["talk", "--mid", url],
+                format!("--mid takes echo, not {shown:?}"),
+            ),
+            (
+                vec!["talk", "--time-limit", url],
+                format!("--time-limit takes 1 to 3600 whole seconds, not {shown:?}"),
+            ),
+        ] {
+            assert_eq!(refused(&line), message);
+        }
+    }
+}
+
+/// `voco talk NAME=value` is an easy slip: a shell takes a variable only before the command.
+#[test]
+fn a_refusal_hides_every_value_after_an_equals_sign() {
+    for (arg, shown) in [
+        ("VOCO_LLM_API_KEY=secret", "VOCO_LLM_API_KEY=[hidden]"),
+        ("\u{2014}llm-api-key=secret", "\u{2014}llm-api-key=[hidden]"),
+        ("--llm-api-key=secret", "--llm-api-key=[hidden]"),
+        ("--llm-model=secret", "--llm-model=[hidden]"),
+        ("-k=secret", "-k=[hidden]"),
+        ("k=secret=secret", "k=[hidden]"),
+        ("k=secret?secret", "k=[hidden]"),
+        ("k=", "k=[hidden]"),
+        ("=secret", "=[hidden]"),
+        (
+            "http://me:secret@a/k=secret",
+            "http://[hidden]@a/k=[hidden]",
+        ),
+        ("--k=secret@secret", "--k=[hidden]"),
+        // Without a hyphen, this may be an address with the `=` in its password.
+        ("k=secret@secret", "[hidden]"),
+        ("http://me:secret=secret@a", "[hidden]"),
+        ("secret==@a", "[hidden]"),
+        // This may be one too, after a flag without its space.
+        ("--llm-urlhttp://me:secret=secret@a", "[hidden]"),
+        ("--llm-urlme:secret=secret@a", "[hidden]"),
+        ("-http://me:secret=secret@a", "[hidden]"),
+        (
+            "--llm-urlhttp://me:secret@a/k=secret",
+            "[hidden]@a/k=[hidden]",
+        ),
+    ] {
+        let flag = format!("unknown flag {shown}");
+        assert_eq!(refused(&["talk", arg]), flag);
+        assert_eq!(refused(&["bench", arg]), flag);
+        assert_eq!(refused(&[arg]), format!("unknown command {shown}"));
+        let extra = format!("credits takes no more: {shown}");
+        assert_eq!(refused(&["credits", arg]), extra);
+    }
+    let arg = "VOCO_LLM_API_KEY=secret";
+    assert_eq!(
+        refused(&["talk", "--mid", arg]),
+        "--mid takes echo, not \"VOCO_LLM_API_KEY=[hidden]\""
+    );
+    assert_eq!(
+        refused(&["talk", "--time-limit", arg]),
+        "--time-limit takes 1 to 3600 whole seconds, not \"VOCO_LLM_API_KEY=[hidden]\""
+    );
 }
 
 #[test]

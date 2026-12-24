@@ -9,6 +9,7 @@ mod backends;
 mod bench;
 mod error;
 mod hardware;
+mod hidden;
 mod print;
 mod run;
 
