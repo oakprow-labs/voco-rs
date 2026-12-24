@@ -561,9 +561,10 @@ the reply is there, the first sound is judged by the words known by then. If tho
 are an interruption, both sounds are the next turn. If there are none yet, or only a
 backchannel, its run is dropped and the second is a new sound over the reply. The core
 can count two such sounds as one; the engine does not use that. And if a sound still
-goes on when it has been listened to for the longest time, 2.5 s, and the
-speech-to-text stage has given no words by then or only backchannels, the agent talks
-on, and the rest is not heard until there is a pause in it.
+goes on when it has been listened to for the longest time, 2.5 s, the agent talks on if
+the speech-to-text stage has given no words by then, or if there are only backchannels
+also in its final, for which it has another 500 ms. The rest is then not heard until
+there is a pause in it.
 
 **When it matters.** The first with a speech-to-text stage that takes longer to
 finish than the detector takes to confirm a sound, 96 ms by default. WeNet took 55
@@ -594,6 +595,25 @@ their last turn was on the way.
 **Options.** Close the audio at the last pause between words before the cut
 (recommended if it is seen in practice); give the second run some of the audio before
 the cut as well and take out the words that both have; keep it.
+
+**Source.** The pull request that made a short interruption the next turn.
+
+### The first sound of a word may go to the turn before
+
+**Limit.** Speech counts once the detector has confirmed it, 96 ms after it began by
+default. If the hold of the user's turn ends in that time, the turn is over, and its
+speech-to-text run has the beginning of the new speech. The next run gets only the rest,
+whatever the pre-roll is. This is about `FullDuplexEngine`. It does not happen after a
+turn that was only a short interruption, as no run gets audio during its hold.
+
+**When it matters.** When the user goes on within the last 96 ms before the turn is over.
+The first word of the next turn may then be wrong, and the turn before it may end in a
+word that nobody said.
+
+**Options.** Give the next run the latest audio of the turn before as well (recommended if
+it is seen in practice; both runs then hear the same few milliseconds); wait until the
+detector has decided about a sound that has begun before the turn is over, up to 96 ms
+more; keep it.
 
 **Source.** The pull request that made a short interruption the next turn.
 
