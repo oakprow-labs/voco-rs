@@ -351,7 +351,8 @@ fn the_level_is_that_of_the_sound_the_model_gets() {
     fn with_whistle(rate: u32) -> Vec<f32> {
         assert_eq!(rate, 48_000);
         let whistle = [0.0, 0.05, 0.0, -0.05].into_iter().cycle();
-        let both = spoken(rate).into_iter().zip(whistle);
+        let syllable = [tone(rate, 0.1, 0.001), tone(rate, 0.1, 0.2)].concat();
+        let both = syllable.repeat(10).into_iter().zip(whistle);
         both.map(|(voice, whistle)| voice + whistle).collect()
     }
     for (model_rate, shown) in [(16_000, 46), (48_000, 12)] {
