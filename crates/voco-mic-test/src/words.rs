@@ -86,8 +86,11 @@ fn cost(changes: &[Change]) -> (usize, usize) {
 ///
 /// Case, punctuation and the apostrophe of a possessive are dropped, a hyphen separates words,
 /// numbers up to 999 become words (`6:30` is "six thirty"), and contractions are written in full
-/// ("don't" is "do not"). Two forms with more than one meaning stay as they are: "'d", which is
-/// "had" or "would", and "'s" after anything but the few words after which it means "is".
+/// ("don't" is "do not").
+///
+/// It does not look at the meaning. "'s" becomes "is" after the few words where that is likely, so
+/// "he's gone" is not the same as "he has gone". "'d" stays as it is, because it is as often "had"
+/// as "would". Commas split numbers too: `1,000` is "one zero".
 pub fn words(text: &str) -> Vec<String> {
     let text = text.to_lowercase().replace('\u{2019}', "'");
     let mut words = Vec::new();
@@ -155,12 +158,13 @@ fn in_full(word: &str) -> (&str, &str) {
         ("'ve", "have"),
         ("'m", "am"),
     ];
-    const BEFORE_IS: [&str; 9] = [
-        "it", "that", "what", "there", "here", "where", "who", "he", "she",
+    const BEFORE_IS: [&str; 10] = [
+        "it", "that", "what", "there", "here", "where", "who", "how", "he", "she",
     ];
     match word {
         "can't" | "cannot" => return ("can", "not"),
         "won't" => return ("will", "not"),
+        "shan't" => return ("shall", "not"),
         "let's" => return ("let", "us"),
         _ => {}
     }

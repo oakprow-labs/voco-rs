@@ -290,10 +290,11 @@ impl Session<'_> {
                  a better chance."
             )?;
         }
-        if format.channels > 2 {
+        if format.channels > 1 {
             writeln!(
                 self.out,
-                "The channels are mixed into one, so a voice on only one of them becomes quieter."
+                "The channels are mixed into one. A voice on only one of them becomes quieter, and \
+                 distortion of it is not noticed."
             )?;
         }
         let name = name.into();
