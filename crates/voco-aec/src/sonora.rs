@@ -9,12 +9,24 @@ const MAX_SAMPLE_RATE: u32 = 48_000;
 /// An [`Aec`] backed by the pure Rust AEC3 echo canceller of the `sonora`
 /// crate (a port of WebRTC's).
 ///
+/// **Use it only if the speaker and the microphone run on the same clock.** Two
+/// separate devices, such as the speakers of a computer and a USB microphone,
+/// each have a clock of their own. With clocks about 50 ppm (50 millionths)
+/// apart, the agent can already hear itself and cut off its own reply, and no
+/// error says so. Take one device for both, or headphones with
+/// [`PassthroughAec`](crate::PassthroughAec).
+///
 /// Frames are 10 ms long, so [`frame_len`](Aec::frame_len) is the sample rate
-/// divided by 100. The canceller finds the delay between the far end and the
-/// capture by itself; the caller only feeds each far-end frame before the
-/// capture frame it should be subtracted from. Only the echo canceller runs:
-/// noise suppression and gain control are off, so a capture with no echo
-/// comes back unchanged apart from a high-pass filter below about 100 Hz.
+/// divided by 100. The caller feeds each far-end frame before the capture frame
+/// it should be subtracted from. The canceller finds the delay between the two
+/// by itself if it is between about 3 and 500 ms. The echo of any other delay
+/// stays in, also without an error.
+///
+/// Only the echo canceller runs: noise suppression and gain control are off.
+/// While the far end is silent, the capture comes back unchanged apart from a
+/// high-pass filter below about 100 Hz and, at rates above 32 kHz, the loss of
+/// what lies above about 13 kHz. While the far end plays, speech in the capture
+/// may be attenuated, even if there is no echo in it.
 ///
 /// The canceller adapts over the first seconds of far-end audio; the echo is
 /// attenuated fully only after that.

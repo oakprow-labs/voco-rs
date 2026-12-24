@@ -83,6 +83,10 @@ their limits and licences.
   ASCII, such as a line break or a curly quote, is refused at the start.
 - **`voco` hides the key.** If the server repeats it word for word in an error,
   `[VOCO_LLM_API_KEY]` is shown in its place. `voco` does not look for it in a reply.
+  An error about the command line leaves out what stands before an `@` and after a
+  `?` in an address. Of an argument with an `=`, such as `VOCO_LLM_API_KEY=...` after
+  `voco talk`, it leaves out all that follows the `=`. An argument without these is
+  shown as it is, even if it is a key. So is the name of a file that cannot be used.
 - **An `http://` address is not encrypted.** The key and the words can be read on
   the way, so use it only for a server on your own machine or network.
 
@@ -97,6 +101,10 @@ up as above:
 cargo run -p voco-testdata --features fetch --bin voco-fetch
 cargo run --release -p voco-cli -- bench --mid echo
 ```
+
+`voco-fetch` names each clip that it cannot get, goes on with the others and ends
+with exit code 1. Some servers are at times too busy to answer, so run it again: what
+it has is kept. `voco bench` needs only the ten clips whose names begin with `ls-`.
 
 The clips play in real time, so one round takes about three minutes. The report is
 Markdown. This one is from 2026-12-24, on a cloud machine that did other work at the same
@@ -194,7 +202,7 @@ Either `--mid echo` or `--llm-url` is needed.
 A variable that is empty counts as not set.
 
 - **Input files** are mono 16-bit WAV (PCM) or mono 16-bit FLAC, at any common
-  sample rate. Anything else is refused before the talk starts.
+  sample rate from 8000 Hz up. Anything else is refused before the talk starts.
 - **One file is one turn.** The microphone is off while a reply plays, as it will
   be in a live talk. A pause of about half a second or more in a file ends the
   turn, and so do 60 s of speech without such a pause. What comes after that is

@@ -46,3 +46,15 @@ skip themselves but still count as passed. `cargo deny` is a separate tool:
 
 Dependencies must be under a licence that `deny.toml` allows (MIT, Apache-2.0,
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0), and should be few.
+
+## Nightly checks
+
+Each night the [nightly workflow](.github/workflows/nightly.yml) runs the
+randomised tests of `gpullela/dev` with many more cases, and
+[cargo-mutants](https://mutants.rs) on the code changed since its last complete
+run. On Linux, [.cargo/mutants.toml](.cargo/mutants.toml) limits each test
+program of a mutation run to 1 GiB of memory: a mutant that allocates without
+end then fails its test and does not take the machine down. A plain `cargo test`
+has no such limit. If a new test needs more, the nightly fails in "Unmutated
+baseline" with `memory allocation of ... bytes failed`. Raise the limit then,
+but keep room for two test programs at once in 16 GB.

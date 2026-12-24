@@ -22,8 +22,9 @@ use crate::speeches::Speeches;
 ///
 /// A run computes on a thread of its own, which pauses when the caller falls behind. The
 /// cancel token, a [`TtsInput::Cancel`] for any turn and dropping the stream all end the run at
-/// once. The model itself stops a little later, on the run's thread; a new run does not wait
-/// for it unless three or more cancelled ones are still stopping.
+/// once. Only a [`TtsInput::Cancel`] sent while 64 KiB or more of text waits to be spoken is not
+/// read until less is waiting. The model itself stops a little later, on the run's thread; a new
+/// run does not wait for it unless three or more cancelled ones are still stopping.
 pub struct PhononTts {
     engine: Arc<dyn Engine>,
     speeches: Arc<Speeches>,
