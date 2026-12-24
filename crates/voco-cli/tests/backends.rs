@@ -214,7 +214,9 @@ async fn a_server_that_repeats_the_key_in_an_error_does_not_get_it_shown() {
     let scripts = vec![Script::status(401, &refusal), Script::sse(vec![streamed])];
     let server = FakeServer::start_each(scripts).await.unwrap();
     let url = server.url();
-    let (code, out, err) = voco(&ask(&url, &files), &[("VOCO_LLM_API_KEY", KEY)]).await;
+    // As from a file. A server does not repeat the space around it.
+    let key = format!(" {KEY} \r\n");
+    let (code, out, err) = voco(&ask(&url, &files), &[("VOCO_LLM_API_KEY", &key)]).await;
     assert_eq!(code, 1);
     let sent = server.request().await.unwrap();
     assert_eq!(
@@ -245,7 +247,7 @@ async fn without_a_key_the_server_gets_none() {
 async fn a_key_that_no_request_can_carry_is_refused_before_the_talk() {
     let files = ["no-such.wav".to_owned()];
     let line = ask("http://localhost:1", &files);
-    for key in ["sk-voco\n", "sk-\r\nvoco", "sk-\0voco"] {
+    for key in ["sk-\nvoco", "sk-\r\nvoco\n", "sk-\0voco"] {
         let (code, out, err) = voco(&line, &[("VOCO_LLM_API_KEY", key)]).await;
         assert_eq!((code, out.as_str()), (2, ""));
         assert!(
@@ -256,7 +258,7 @@ async fn a_key_that_no_request_can_carry_is_refused_before_the_talk() {
     }
     // Nothing reads the key for the echo.
     let echo = ["talk", "--mid", "echo", "--in", "no-such.wav"];
-    let (code, _, _) = voco(&echo, &[("VOCO_LLM_API_KEY", "sk-voco\n")]).await;
+    let (code, _, _) = voco(&echo, &[("VOCO_LLM_API_KEY", "sk-\nvoco")]).await;
     assert_eq!(code, 1);
 }
 
@@ -272,5 +274,5 @@ async fn a_key_that_is_not_text_is_refused() {
     let mut err = Vec::new();
     let code = voco_cli::run(line, odd, &mut Vec::new(), &mut err).await;
     assert_eq!(code, 2);
-    assert!(err.starts_with(b"voco: VOCO_LLM_API_KEY is not text in UTF-8\n"));
+    assert!(err.starts_with(b"voco: VOCO_LLM_API_KEY is not UTF-8 text\n"));
 }

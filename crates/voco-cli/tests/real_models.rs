@@ -1,7 +1,7 @@
 //! A talk of two turns with the real speech models and a scripted language model. The questions
 //! are spoken by the text-to-speech model, and what it answered is transcribed back.
 //!
-//! It runs on the real clock, for about 25 s, and only where the model files are:
+//! It runs on the real clock, for about 15 s, and only where the model files are:
 //!
 //! VOCO_STT_WENET_DIR=<directory> VOCO_PHONON_DIR=<directory> \
 //!   RUSTFLAGS="-C target-cpu=x86-64-v3" \
