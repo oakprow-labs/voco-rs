@@ -399,6 +399,68 @@ async fn a_sound_that_interrupts_after_its_audio_has_closed_is_heard_to_its_end(
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_gap_in_a_long_sound_ends_the_turn_until_it_is_known_what_the_sound_is() {
+    // The sound goes on all the time. Its audio closes at 5800 ms, and its last words are there at
+    // 6250 ms. If they interrupt, the next turn needs all that was said in between.
+    let sound = |last| {
+        let first = (vec![(100, Ok(partial("yeah")))], after(450, last).1);
+        let (stt, _audio) = hearing(vec![after(50, "hi"), first, after(60, "not today")]);
+        over(&[(3200, 12_000)], stt)
+    };
+    let lost = |last, at| Setup {
+        burst: Some((at, TOO_MUCH)),
+        ..sound(last)
+    };
+    let refused: fn(u64) -> f32 = |index| match index / 16 {
+        6000..6010 => f32::NAN,
+        1000..2000 | 3200..12_000 => 0.5,
+        _ => 0.0,
+    };
+    let refusing = |aec| Setup {
+        input: Some(refused),
+        aec,
+        ..sound("yeah stop")
+    };
+    let stops = Setup {
+        device_dies: 5810,
+        options: options().with_capture_limit(ms(400)),
+        ..sound("yeah")
+    };
+    // The second run has heard the rest of this one by 6700 ms, and is done at 6760 ms.
+    let heard = Setup {
+        speech: vec![(1000, 2000), (3200, 6100)],
+        ..lost("yeah stop", 6720)
+    };
+    let (capture, aec) = (Some(EngineStage::Capture), FakeAec::new(|_, near| near).0);
+    for (case, (setup, turns, stage)) in [
+        (lost("yeah stop", 5790), 1, capture),
+        (lost("yeah stop", 5800), 1, capture),
+        (lost("yeah stop", 6240), 1, capture),
+        (lost("yeah stop", 6250), 2, capture),
+        (lost("yeah", 6240), 1, capture),
+        (lost("yeah", 6250), 1, None),
+        (refusing(None), 1, Some(EngineStage::Vad)),
+        (refusing(Some(aec)), 1, Some(EngineStage::Aec)),
+        (stops, 1, capture),
+        (heard, 2, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = setup.run(9000).await;
+        assert_eq!(out.starts().len(), turns, "{case}");
+        let ended_by = match out.outcomes().last() {
+            Some(TurnOutcome::Failed { stage, .. } | TurnOutcome::TimedOut { stage, .. }) => {
+                Some(*stage)
+            }
+            _ => None,
+        };
+        assert_eq!(ended_by, stage, "{case}");
+        assert_eq!(out.capture_lost().len(), usize::from(stage.is_none()));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_long_sound_that_waited_for_a_transcript_is_heard_to_its_end() {
     // The transcript of the first turn comes at 6200 ms. What was said since 2700 ms is then a
     // sound over the reply. Its first 2.5 s go to the stage at once, up to 5300 ms.
