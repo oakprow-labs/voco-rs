@@ -204,12 +204,16 @@ async fn three_words_interrupt_at_once_and_two_when_they_have_lasted() {
         .run(12_000)
         .await;
         assert_eq!(overlaps(&out, 0), [(at, Interruption)], "{text}");
-        // The rest of what the user says is ignored for now. A reply cut short uses up two ids.
-        assert_eq!(out.starts(), [1100, 8100]);
-        let outcomes = [TurnOutcome::Interrupted, TurnOutcome::Completed];
+        // The user is still speaking, so this is the next turn. The stage gives no final for it.
+        assert_eq!(out.starts(), [1100, at, 8100]);
+        let failed = TurnOutcome::Failed {
+            stage: EngineStage::Stt,
+            error: backend("it ended its stream before its last words were final"),
+        };
+        let outcomes = [TurnOutcome::Interrupted, failed, TurnOutcome::Completed];
         assert_eq!(out.outcomes(), outcomes);
         let turns = out.turns();
-        assert_eq!((turns[0].0, turns[0].1, turns[1].1), (at, 0, 2));
+        assert_eq!((turns[0].0, turns[0].1, turns[2].1), (at, 0, 2));
         assert_eq!(out.history(), [&[("hi", false)], &WHOLE[..]].concat());
         // 420 ms of the first reply until the pause, and none of it later.
         assert_eq!(out.loud(), 420 * 16 + 2 * PHRASE);
@@ -608,7 +612,10 @@ async fn speech_that_waited_for_the_transcript_of_the_turn_can_interrupt() {
         for text in ["wait a second", "stop"] {
             let out = waited(2700, until, unfinished(text)).run(12_000).await;
             assert_eq!(overlaps(&out, 0), [(6310, Interruption)], "{until}");
-            assert_eq!(out.outcomes(), [TurnOutcome::Interrupted]);
+            assert_eq!(out.outcomes()[0], TurnOutcome::Interrupted);
+            // It is the next turn if the detector has not told its end by then.
+            let next: &[u64] = if until < 6000 { &[] } else { &[6310] };
+            assert_eq!(out.starts()[1..], *next, "{until}");
         }
         for delay in [0, 60, 600, 2490] {
             let out = waited(2700, until, late(delay)).run(12_000).await;

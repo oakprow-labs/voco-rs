@@ -1,0 +1,512 @@
+//! Words over the agent's reply end it and are the next turn, without being said again.
+mod support;
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+
+use futures::{StreamExt, stream};
+use support::*;
+use tokio::time::{Instant, sleep};
+use voco_core::{
+    History, HistoryEntry, LatencyRow, Mark, MidInput, MidOutput, TextKind, TtsOutput, TurnId,
+};
+use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
+
+use TurnOutcome::{Completed, Interrupted, NoSpeech};
+
+/// What the user says in one run of the speech-to-text stage: partials, each so many milliseconds
+/// after the one before, and the final, 50 ms after the audio has closed.
+type Said = (&'static [(u64, &'static str)], &'static str);
+
+const HI: Said = (&[], "hi");
+/// The words come 200 ms after the reply has paused.
+const WAIT: Said = (&[(200, "wait a second")], "Wait a second.");
+
+/// Hears what `runs` say, and gives the audio of each run that got to its end.
+fn hearing(runs: &'static [Said]) -> (Arc<FakeStt>, Receiver<Vec<f32>>) {
+    let (sender, audio) = channel();
+    let stt = stt(move |n, audio| {
+        let (partials, last) = runs[n];
+        let sender = sender.clone();
+        let read = async move {
+            let frames: Vec<_> = audio.map(|frame| frame.samples).collect().await;
+            _ = sender.send(frames.concat());
+            TurnId(0)
+        };
+        let partials = partials.iter().map(|&(delay, text)| (delay, partial(text)));
+        let partials = partials.map(|(delay, event)| (delay, Ok(event))).collect();
+        let last = timed(read, vec![(50, Ok(heard(last)))]).map(|event| {
+            event.map(|mut event| {
+                event.seq += 100;
+                event
+            })
+        });
+        timed(async { TurnId(0) }, partials).chain(last).boxed()
+    });
+    (stt, audio)
+}
+
+/// Answers every request with "Hello there. Bye." after `delay` ms, and gives what it was sent.
+fn answering(delay: u64) -> (Arc<FakeMid>, Receiver<Vec<MidInput>>) {
+    let (sender, requests) = channel();
+    let mid = mid(move |_, input| {
+        let sender = sender.clone();
+        let asked = async move {
+            let events: Vec<_> = input.collect().await;
+            let turn = events[0].turn_id;
+            _ = sender.send(events.into_iter().map(|event| event.kind).collect());
+            turn
+        };
+        let reply = [delta("Hello there. "), delta("Bye."), done()];
+        timed(
+            asked,
+            reply.into_iter().zip([delay, 50, 10]).map(swap).collect(),
+        )
+    });
+    (mid, requests)
+}
+
+fn swap<E>((event, delay): (MidOutput, u64)) -> (u64, Result<MidOutput, E>) {
+    (delay, Ok(event))
+}
+
+/// Never stops talking in its first reply. The others are "Hello there. Bye.".
+fn talkative() -> Arc<FakeMid> {
+    let good = replying_mid();
+    mid(move |n, input| {
+        if n > 0 {
+            return voco_core::Mid::run(&*good, input, Default::default());
+        }
+        let words = stream::iter(0..).then(|seq| async move {
+            sleep(ms(20)).await;
+            Ok(voco_core::Event::new(TurnId(0), seq, delta("word ")))
+        });
+        words.boxed()
+    })
+}
+
+/// How loud the voice is in its run number `run`.
+fn loudness(run: usize) -> f32 {
+    0.2 + run as f32 / 10.0
+}
+
+/// Speaks phrase number `phrase` of run number `run` as `length(run, phrase)` samples, 80 ms
+/// after it arrives.
+fn speaking(length: impl Fn(usize, usize) -> usize + Copy + Send + Sync + 'static) -> Arc<FakeTts> {
+    tts(move |run, input| {
+        voice(input, 80, 0, RATE)
+            .enumerate()
+            .map(move |(phrase, event)| {
+                event.map(|mut event| {
+                    if let TtsOutput::Audio { frame, .. } = &mut event.kind {
+                        frame.samples = vec![loudness(run); length(run, phrase)];
+                    }
+                    event
+                })
+            })
+            .boxed()
+    })
+}
+
+/// Where in the output the samples of run number `run` of the voice are.
+fn spoken(out: &Outcome, run: usize) -> Vec<usize> {
+    let loud = |&at: &usize| (out.played[at] - loudness(run)).abs() < 0.01;
+    (0..out.played.len()).filter(loud).collect()
+}
+
+/// A reply whose first phrase the device plays from 2885 ms to 3085 ms, and whose second, of a
+/// second, is paused at 3300 ms for a sound that began at 3200 ms.
+fn over(until: u64, stt: Arc<FakeStt>) -> Setup {
+    Setup {
+        stt,
+        tts: speaking(|_, phrase| if phrase == 0 { 3200 } else { 16_000 }),
+        speech: vec![(1000, 2000), (3200, until)],
+        ..talking()
+    }
+}
+
+fn text(text: &str) -> MidInput {
+    MidInput::UserText {
+        kind: TextKind::Final,
+        text: text.into(),
+        speculative: false,
+    }
+}
+
+fn history(entries: &[HistoryEntry]) -> MidInput {
+    let mut history = History::new();
+    entries
+        .iter()
+        .cloned()
+        .for_each(|entry| history.push(entry));
+    MidInput::History(history)
+}
+
+fn user(text: &str) -> HistoryEntry {
+    HistoryEntry::user(text)
+}
+
+fn cut_off(text: &str) -> HistoryEntry {
+    HistoryEntry::interrupted_agent(text)
+}
+
+/// The microphone at sample `index`, loud from 1000 to 2000 ms and from 3200 to 4500 ms.
+fn microphone(index: u64) -> f32 {
+    match index / 16 {
+        1000..2000 | 3200..4500 => 0.2 + (index % 4096) as f32 / 8192.0,
+        _ => 0.0,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_words_that_interrupt_are_answered_together_with_what_follows() {
+    let (stt, audio) = hearing(&[
+        HI,
+        (
+            &[
+                (150, "wait"),
+                (50, "wait a second"),
+                (400, "wait a second what"),
+            ],
+            "Wait a second, what about Monday?",
+        ),
+    ]);
+    let (mid, requests) = answering(100);
+    let out = Setup {
+        mid,
+        input: Some(microphone),
+        ..over(0, stt.clone())
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    let turns = out.turns();
+    assert_eq!((turns[0].0, turns[0].1, turns[1].1), (3500, 0, 1));
+
+    // The old turn is over before the new one begins, and the words so far come with it.
+    let is_overlap = |(_, event): &_| matches!(event, EngineEvent::Overlap { .. });
+    let from = out.events.iter().position(is_overlap).unwrap();
+    assert!(matches!(
+        out.events[from + 1],
+        (3500, EngineEvent::TurnEnded { .. })
+    ));
+    let turn_id = TurnId(1);
+    let transcript = |kind, text: &str| EngineEvent::Transcript {
+        turn_id,
+        kind,
+        text: text.into(),
+    };
+    let said = "Wait a second, what about Monday?";
+    assert_eq!(
+        out.events[from + 2..from + 7],
+        [
+            (3500, EngineEvent::TurnStarted { turn_id }),
+            (3500, transcript(TextKind::Partial, "wait a second")),
+            (3900, transcript(TextKind::Partial, "wait a second what")),
+            // The user is done at 4500 ms, and the hold is 600 ms.
+            (5150, transcript(TextKind::Partial, said)),
+            (5150, transcript(TextKind::Final, said)),
+        ]
+    );
+
+    let kept = [user("hi"), cut_off("Hello there. ")];
+    let sent: Vec<_> = requests.try_iter().collect();
+    assert_eq!(sent, [vec![text("hi")], vec![history(&kept), text(said)]]);
+    let later = [user(said), HistoryEntry::agent("Hello there. Bye.")];
+    assert_eq!(out.history.entries(), [kept, later].concat());
+
+    // One run of the stage has heard all of it, from 300 ms before the sound on.
+    assert_eq!((stt.runs.started(), stt.runs.live()), (2, 0));
+    let whole: Vec<_> = (2900 * 16..5100 * 16).map(microphone).collect();
+    assert!(audio.try_iter().nth(1) == Some(whole));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_history_ends_with_the_last_chunk_that_was_heard_to_its_end() {
+    // How much of the voice has played when the reply pauses.
+    for (device_rate, played) in [(RATE, 420 * 16), (48_000, 420 * 16)] {
+        for (phrase, before) in [(0, 0), (1, 3200)] {
+            for (length, whole) in [
+                (played - before - 1, true),
+                (played - before, true),
+                (played - before + 1, false),
+            ] {
+                let (stt, _audio) = hearing(&[HI, WAIT]);
+                let (sender, requests) = channel();
+                let good = replying_mid();
+                let mid = mid(move |n, input| {
+                    if n > 0 {
+                        let sender = sender.clone();
+                        let input = input.inspect(move |event| _ = sender.send(event.kind.clone()));
+                        return voco_core::Mid::run(&*good, input.boxed(), Default::default());
+                    }
+                    let reply = [
+                        (100, delta("One is here. ")),
+                        (50, delta("Two is there. ")),
+                        (10, delta("Three is far. ")),
+                        (10, done()),
+                    ];
+                    let reply = reply.map(|(delay, output)| (delay, Ok(output)));
+                    timed(asked(input), reply.into())
+                });
+                let out = Setup {
+                    mid,
+                    device_rate,
+                    tts: speaking(move |_, n| match n.cmp(&phrase) {
+                        std::cmp::Ordering::Less => before,
+                        std::cmp::Ordering::Equal => length,
+                        std::cmp::Ordering::Greater => 16_000,
+                    }),
+                    ..over(4500, stt)
+                }
+                .run(9000)
+                .await;
+                let case = format!("{device_rate}, {phrase}, {length}");
+                assert_eq!(
+                    spoken(&out, 0).len(),
+                    played * device_rate as usize / 16_000,
+                    "{case}"
+                );
+                let heard = ["", "One is here. ", "One is here. Two is there. "];
+                let kept = [user("hi"), cut_off(heard[phrase + usize::from(whole)])];
+                let kept = &kept[..if phrase == 0 && !whole { 1 } else { 2 }];
+                assert_eq!(requests.try_recv(), Ok(history(kept)), "{case}");
+                assert_eq!(out.history.entries()[..kept.len()], *kept, "{case}");
+                assert_eq!(out.history.entries()[kept.len()], user("Wait a second."));
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_of_the_reply_is_heard_after_an_interruption() {
+    // The voice has spoken more than the engine's queue for playback holds, 3 s.
+    let (stt, _audio) = hearing(&[HI, WAIT]);
+    let out = Setup {
+        tts: speaking(|run, _| if run == 0 { 80_000 } else { 16_000 }),
+        ..over(4500, stt)
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    let (first, second) = (spoken(&out, 0), spoken(&out, 1));
+    assert_eq!((first.len(), second.len()), (420 * 16, 32_000));
+    assert_eq!(out.loud(), first.len() + second.len());
+    assert!(first.last() < second.first());
+    assert!(!out.playback.is_paused());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_reply_is_silent_within_150_ms_of_the_user_starting_to_speak() {
+    // The detector here scores the first sample of every 10 ms.
+    for from in 3200..=3210 {
+        let (stt, _audio) = hearing(&[HI, WAIT]);
+        let out = Setup {
+            options: EngineOptions::default(),
+            speech: vec![(1000, 2000), (from, 4500)],
+            ..over(0, stt)
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.outcomes(), [Interrupted, Completed]);
+        let silent = spoken(&out, 0).last().unwrap() / 16;
+        let after = silent - from as usize;
+        assert!((90..=150).contains(&after), "{after} ms from {from}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stages_are_cancelled_within_100_ms_of_the_interruption() {
+    let (stt, _audio) = hearing(&[HI, WAIT]);
+    let setup = over(4500, stt);
+    let mid = talkative();
+    let voice = speaking(|_, _| 16_000);
+    let start = Instant::now();
+    let runs = [mid.runs.clone(), voice.runs.clone()];
+    let let_go = tokio::spawn(async move {
+        let gone = |runs: &Runs| runs.started() > 0 && runs.live() == 0 && runs.all_cancelled();
+        while !runs.iter().all(gone) {
+            sleep(ms(1)).await;
+        }
+        start.elapsed()
+    });
+    let out = Setup {
+        mid,
+        tts: voice,
+        ..setup
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    // The words come at 3500 ms.
+    let at = let_go.await.unwrap();
+    assert!((ms(3500)..=ms(3600)).contains(&at), "{at:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interruption_before_the_reply_is_heard_leaves_two_questions() {
+    // The reply would begin at 4730 ms.
+    let (stt, _audio) = hearing(&[HI, WAIT]);
+    let (mid, requests) = answering(2000);
+    let out = Setup {
+        mid,
+        speech: vec![(1000, 2000), (2800, 4000)],
+        ..over(0, stt)
+    }
+    .run(12_000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    assert_eq!(out.starts(), [1100, 3100]);
+    let sent: Vec<_> = requests.try_iter().collect();
+    let next = [history(&[user("hi")]), text("Wait a second.")];
+    assert_eq!(sent[1], next);
+    let entries = [
+        user("hi"),
+        user("Wait a second."),
+        HistoryEntry::agent("Hello there. Bye."),
+    ];
+    assert_eq!(out.history.entries(), entries);
+    assert_eq!(spoken(&out, 0), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_new_turn_is_timed_on_its_own() {
+    // The user is done at 3600 ms and the words come at 3850 ms, before the detector has told the
+    // end of the speech. The middle goes on talking until then.
+    let (stt, _audio) = hearing(&[HI, (&[(550, "wait a second")], "Wait a second.")]);
+    let out = Setup {
+        mid: talkative(),
+        ..over(3600, stt)
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.starts(), [1100, 3850]);
+    let turns = out.turns();
+    assert_eq!(turns.len(), 2);
+    for (_, turn, _, trace) in &turns {
+        assert_eq!(trace.turn_id().0, *turn);
+    }
+    let trace = turns[1].3;
+    assert_eq!(trace.mark(Mark::SpeechEnd), Some(ms(3600)));
+    assert_eq!(trace.mark(Mark::EndpointDecision), Some(ms(4200)));
+    assert_eq!(row(&trace, LatencyRow::Total), Some(885));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_to_an_interruption_can_be_interrupted() {
+    let (stt, _audio) = hearing(&[HI, WAIT, WAIT, WAIT]);
+    let (mid, requests) = answering(100);
+    let out = Setup {
+        mid,
+        // Each sound begins 315 ms after the reply before it.
+        speech: vec![(1000, 2000), (3200, 4200), (5400, 6400), (7600, 8600)],
+        ..over(0, stt.clone())
+    }
+    .run(13_000)
+    .await;
+    assert_eq!(out.starts(), [1100, 3500, 5700, 7900]);
+    let outcomes = [Interrupted, Interrupted, Interrupted, Completed];
+    assert_eq!(out.outcomes(), outcomes);
+    let ids: Vec<_> = out.turns().iter().map(|turn| turn.1).collect();
+    assert_eq!(ids, [0, 1, 2, 3]);
+    let mut kept = vec![user("hi")];
+    for said in requests.try_iter().skip(1) {
+        kept.push(cut_off("Hello there. "));
+        assert_eq!(said, [history(&kept), text("Wait a second.")]);
+        kept.push(user("Wait a second."));
+    }
+    assert_eq!(kept.len(), 7);
+    assert_eq!((stt.runs.started(), stt.runs.live()), (4, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_next_sound_gets_none_of_the_audio_of_the_interruption() {
+    // The turn ends at 4200 ms. The next sound begins right after it and gets the audio since.
+    let (stt, audio) = hearing(&[
+        HI,
+        (&[(550, "wait a second")], "Wait a second."),
+        (&[], "mm-hm"),
+    ]);
+    let out = Setup {
+        options: options().with_pre_roll(ms(1000)),
+        speech: vec![(1000, 2000), (3200, 3600), (4250, 4400)],
+        ..over(0, stt)
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    let lengths: Vec<_> = audio.try_iter().map(|samples| samples.len() / 16).collect();
+    // The last one with the 320 ms of silence that ended the sound.
+    assert_eq!(lengths[2], 4720 - 4200);
+}
+
+#[tokio::test(start_paused = true)]
+async fn words_taken_back_after_an_interruption_leave_nothing_to_answer() {
+    let (stt, _audio) = hearing(&[HI, (&[(200, "wait a second")], ""), HI]);
+    let out = Setup {
+        speech: vec![(1000, 2000), (3200, 4500), (6000, 7000)],
+        ..over(0, stt)
+    }
+    .run(12_000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, NoSpeech, Completed]);
+    let entries = out.history.entries();
+    assert_eq!(entries[..2], [user("hi"), cut_off("Hello there. ")]);
+    assert_eq!(entries[2], user("hi"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stage_that_fails_after_an_interruption_ends_the_new_turn() {
+    let good = hearing(&[HI, HI, HI]).0;
+    let stt = stt(move |n, audio| {
+        if n != 1 {
+            return voco_core::Stt::run(&*good, audio, Default::default());
+        }
+        let words = vec![
+            (200, Ok(partial("wait a second"))),
+            (100, Err(backend("x"))),
+        ];
+        timed(async { TurnId(0) }, words)
+    });
+    let out = Setup {
+        speech: vec![(1000, 2000), (3200, 4500), (6000, 7000)],
+        ..over(0, stt)
+    }
+    .run(12_000)
+    .await;
+    let failed = TurnOutcome::Failed {
+        stage: EngineStage::Stt,
+        error: backend("x"),
+    };
+    assert_eq!(out.outcomes(), [Interrupted, failed, Completed]);
+    let ends: Vec<_> = out.turns().iter().map(|turn| (turn.0, turn.1)).collect();
+    assert_eq!(ends[..2], [(3500, 0), (3600, 1)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stage_that_ended_its_run_early_is_answered_with_what_it_heard() {
+    let stt = stt(|n, audio| match n {
+        0 => timed(drained(audio), vec![(50, Ok(heard("hi")))]),
+        _ => timed(async { TurnId(0) }, vec![(200, Ok(heard("wait a second")))]),
+    });
+    let out = over(4500, stt).run(9000).await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    let transcripts = [
+        (3500, TextKind::Partial, "wait a second"),
+        (5100, TextKind::Final, "wait a second"),
+    ];
+    assert_eq!(out.transcripts(1), transcripts);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_longest_utterance_counts_from_the_beginning_of_the_sound() {
+    let (stt, _audio) = hearing(&[HI, WAIT, HI]);
+    let out = Setup {
+        options: options().with_max_utterance(ms(2000)),
+        ..over(9000, stt)
+    }
+    .run(6000)
+    .await;
+    let last = out.transcripts(1).last().map(|transcript| transcript.0);
+    assert_eq!(last, Some(3200 + 2000 + 50));
+}
