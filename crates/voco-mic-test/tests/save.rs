@@ -80,6 +80,7 @@ fn a_line_that_counts_when_the_reader_stops_is_saved() {
     let steps = [&BEGIN[..], &LINE, &[ENTER, READ, (None, "q")]].concat();
     let (_, printed) = run_and_save(&studio(), &FakeStt::perfect(1), Some(&folder), steps);
     assert!(summary(&printed).contains("2 of 10 lines"));
+    assert!(!printed.contains("line 3 of 10"));
     assert_eq!(scratch.files(""), ["quiet-01.wav", "quiet-02.wav"]);
 }
 
