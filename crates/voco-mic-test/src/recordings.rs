@@ -61,10 +61,18 @@ impl SaveFolder {
         Ok(Self(path))
     }
 
+    /// Saves the recording of a line in place of an earlier one, which stays as it was if this
+    /// fails.
     pub(crate) fn save(&self, round: &str, line: usize, sound: &Audio) -> Result<(), String> {
         let file = file(&self.0, round, line);
-        fs::write(&file, write_wav(sound))
-            .map_err(|e| format!("{} could not be saved: {e}", file.display()))
+        let unfinished = file.with_extension("part");
+        fs::write(&unfinished, write_wav(sound))
+            .and_then(|()| fs::rename(&unfinished, &file))
+            .map_err(|error| {
+                // It may not even exist, and the first error is the one to show.
+                let _ = fs::remove_file(&unfinished);
+                format!("{} could not be saved: {error}", file.display())
+            })
     }
 }
 

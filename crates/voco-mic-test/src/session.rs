@@ -111,14 +111,17 @@ impl<'a> Model<'a> {
 /// Reads one line from the keyboard. `None` when the keyboard is closed.
 pub type Keyboard<'a> = &'a mut dyn FnMut() -> io::Result<Option<String>>;
 
-/// Runs the whole test: choice of microphone, sound check, both rounds, summary. Each recording
-/// that counts is saved if there is a folder for it.
+/// Runs the whole test: choice of microphone, sound check, both rounds, summary.
+///
+/// If there is a folder to save to, each reading is saved before the reader is asked whether to
+/// go on, in place of an earlier one of the same line. So the folder has the readings of the
+/// summary, and after Ctrl-C, which leaves no summary, those until then.
 ///
 /// # Errors
 ///
 /// Returns a text for the user when the model, the terminal or saving fails. What was read until
-/// then is summed up first. A microphone that fails is no error: the reader can connect it again
-/// or choose another.
+/// then is summed up first, even a reading that could not be saved. A microphone that fails is no
+/// error: the reader can connect it again or choose another.
 pub fn run(
     microphones: &mut dyn Microphones,
     model: &Model,
@@ -441,7 +444,8 @@ impl Session<'_> {
         }))
     }
 
-    /// Has one line read until the reader is content with it, adds it to the round and saves it.
+    /// Has one line read until the reader is content with it. Each reading takes the place of the
+    /// one before in the round and in the folder.
     fn read_aloud(
         &mut self,
         line: (usize, &str),
@@ -458,7 +462,7 @@ impl Session<'_> {
             // Only a new reading replaces the one before, so `r` and then `q` loses nothing.
             round.read_again += round.readings.drain(lines_before..).count();
             round.readings.push(reading);
-            // Saved before the answer, so that the folder always holds the readings that count.
+            // Before the answer, because the reading counts whatever that is.
             if let Some(folder) = self.save_to {
                 let saved = folder.save(round.name, line.0, &recorded);
                 saved.map_err(End::Failed)?;
