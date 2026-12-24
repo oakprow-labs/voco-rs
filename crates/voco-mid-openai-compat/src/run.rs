@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, select_biased};
 use http_body_util::{BodyExt, Full};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::{Method, Request as HttpRequest};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::Client as HyperClient;
@@ -194,21 +194,11 @@ impl<P: Protocol> Run<P> {
         }
     }
 
-    async fn reject(&mut self, status: u16, mut body: Incoming) {
-        let mut text = Vec::new();
-        while text.len() < ERROR_BODY_LIMIT {
-            match guard(&self.cancel, &mut self.input, body.frame()).await {
-                None => return self.finish(),
-                Some(Some(Ok(frame))) => {
-                    if let Some(data) = frame.data_ref() {
-                        text.extend_from_slice(data);
-                    }
-                }
-                Some(_) => break,
-            }
+    async fn reject(&mut self, status: u16, body: Incoming) {
+        match guard(&self.cancel, &mut self.input, error_body(body)).await {
+            None => self.finish(),
+            Some(text) => self.end_with_error(format!("HTTP {status}: {}", text.trim())),
         }
-        let text = String::from_utf8_lossy(&text);
-        self.end_with_error(format!("HTTP {status}: {}", text.trim()));
     }
 
     async fn read(&mut self) {
@@ -251,6 +241,19 @@ impl<P: Protocol> Run<P> {
             }
         }
     }
+}
+
+async fn error_body(mut body: impl Body<Data = Bytes> + Unpin) -> String {
+    let mut bytes = Vec::new();
+    while bytes.len() < ERROR_BODY_LIMIT {
+        let Some(Ok(frame)) = body.frame().await else {
+            break;
+        };
+        if let Some(data) = frame.data_ref() {
+            bytes.extend_from_slice(data);
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn describe(error: &dyn StdError) -> String {
