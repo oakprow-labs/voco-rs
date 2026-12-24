@@ -282,3 +282,15 @@ way. The sound is now the next turn, so three of the four cases expect one more 
 a timeout of the speech-to-text stage, because the stage of this test never gives a transcript.
 The fourth case, in which the speech-to-text stage itself fails, is unchanged, and so is what
 the test says about the time of the failure, the history and the audio played.
+
+## A server address with a user name or a password is refused
+
+Two tests had such an address as one that is accepted. The HTTP client leaves both out of
+the request and writes them to its debug log, so the address is now refused.
+
+- `an_address_that_names_a_server_is_taken` in
+  `crates/voco-mid-openai-compat/tests/address.rs`: its two addresses with `me:secret@`
+  are now in the new test `a_user_name_or_a_password_is_refused`.
+- `an_address_that_is_not_valid_is_refused_before_the_talk` in
+  `crates/voco-cli/tests/backends.rs`: the accepted address with the highest port, 65535,
+  no longer has `me:secret@` in it. What the test says about the port is unchanged.

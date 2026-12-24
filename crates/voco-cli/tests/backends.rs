@@ -233,6 +233,25 @@ async fn a_server_that_repeats_the_key_in_an_error_does_not_get_it_shown() {
     assert!(err.contains("the turn failed in the middle: backend error: HTTP 401: "));
 }
 
+/// `voco` cannot tell a reply that reached its length limit from a whole one.
+#[tokio::test]
+async fn a_filtered_reply_fails_the_turn_but_not_one_that_reached_its_length_limit() {
+    let files = questions(&folder("finish-reasons"), 1);
+    let failure = "voco: the turn failed in the middle: backend error: the server's content filter \
+                   stopped the reply (finish_reason content_filter)";
+    for (reason, failures) in [("length", 0), ("content_filter", 1)] {
+        let mut script = reply(&["You should never"]);
+        let last = format!(r#"{{"choices":[{{"delta":{{}},"finish_reason":"{reason}"}}]}}"#);
+        script
+            .steps
+            .insert(1, Step::send(&format!("data: {last}\n\n")));
+        let server = FakeServer::start(script).await.unwrap();
+        let (code, _, err) = voco(&ask(&server.url(), &files), &[]).await;
+        assert_eq!(err.matches(failure).count(), failures, "{reason}: {err}");
+        assert_eq!(usize::from(code), failures, "{reason}: {err}");
+    }
+}
+
 #[tokio::test]
 async fn without_a_key_the_server_gets_none() {
     let files = questions(&folder("no-key"), 1);
@@ -288,6 +307,10 @@ async fn an_address_that_is_not_valid_is_refused_before_the_talk() {
         "http://a b/",
         "https://me:secret@:8080/v1",
         "http://me:secret@localhost:65536/v1",
+        "http://me:secret@localhost/v1",
+        "http://localhost/v1?key=secret",
+        "http://localhost/v1#x",
+        "http://[]/v1",
     ] {
         let (code, out, err) = voco(&ask(url, &files), &[]).await;
         assert_eq!((code, out.as_str()), (2, ""), "{url}: {err}");
@@ -298,7 +321,7 @@ async fn an_address_that_is_not_valid_is_refused_before_the_talk() {
         assert!(!err.contains("secret"), "{err}");
     }
     // The highest port. The recording is what is missing.
-    let highest = ask("http://me:secret@localhost:65535/v1", &files);
+    let highest = ask("http://localhost:65535/v1", &files);
     let (code, _, err) = voco(&highest, &[]).await;
     assert_eq!(code, 1);
     assert!(err.contains("no-such.wav"), "{err}");

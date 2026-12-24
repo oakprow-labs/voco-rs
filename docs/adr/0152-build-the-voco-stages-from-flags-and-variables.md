@@ -55,3 +55,5 @@ Status: proposed, 2026-12-24.
 - [tts-phonon.md](../tts-phonon.md), [stt-wenet.md](../stt-wenet.md), [cli.md](../cli.md)
 
 Edit (2026-12-24): the rejected option "`rayon` as a direct dependency to set the width of its pool" would not have worked. The model does not compute on rayon's pool but on that of `xn`, the tensor crate under `ptts`, which only reads the same variable ([xn 0.2.16, threadpool.rs](https://docs.rs/crate/xn/0.2.16/source/src/threadpool.rs), [utils.rs](https://docs.rs/crate/xn/0.2.16/source/src/utils.rs)). [enhancements.md](../enhancements.md), "Command line", has an option that would.
+
+Edit (2026-12-24): `voco-mid-anthropic` now checks its address in `AnthropicMid::new` too, with the same code. Before, it never found a port above 65535: it sent the request, and the key with it, to port 80 or 443. Both crates now also refuse an address with a user name, a password, a query or a fragment, and one with brackets that have no IPv6 address in them.

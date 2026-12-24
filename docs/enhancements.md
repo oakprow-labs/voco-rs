@@ -956,6 +956,28 @@ known to.
 
 **Source.** 0.2.0 freeze checks; `src/sse.rs` in both Mid crates.
 
+### A reply that reached its length limit ends like a whole one
+
+**Limit.** A model stops at a length limit, often in the middle of a sentence. The
+server says so: `stop_reason` is `max_tokens` or `model_context_window_exceeded`, or
+`finish_reason` is `length`. Both Mid crates then end the reply with a plain
+`MidOutput::Done`. So the engines keep the cut-off text as the whole reply, the next
+request repeats it to the model as such, and `voco` ends with exit code 0.
+
+**When it matters.** With long replies: `AnthropicConfig::max_tokens` is 1024 unless
+it is set, and a server can have a limit of its own. Also in a conversation that
+fills the context window.
+
+**Options.** A new field on `Usage`, which `Done` carries, that says how the reply
+ended, passed on by the engines and shown by `voco` (recommended; it is new public
+API and has to go into the wire format too, but `Usage` is `#[non_exhaustive]`, so it
+breaks no caller); a new variant of `MidOutput` that comes before `Done`, which makes
+two events of one end; `MidOutput::Error`, which needs no new API, but an engine then
+drops the speech that has not been played, so the user hears less than now.
+
+**Source.** The stress test before the release after 0.2.0; `Protocol::handle` in
+`crates/voco-mid-anthropic/src/lib.rs` and `crates/voco-mid-openai-compat/src/lib.rs`.
+
 ## Agent integrations
 
 ### An out-of-order event ends an MCP turn silently
@@ -1569,6 +1591,25 @@ Before that, a longer prompt costs more and may answer later.
 same for the provider's cache); a summary of the old turns written by the model.
 
 **Source.** The conversation memory pull request.
+
+### A refused question stays in the history
+
+**Limit.** When the model refuses to answer, the turn fails, but the question stays in
+the history that the engines send with every later question. Anthropic
+[says](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/handle-streaming-refusals)
+that later requests to the same model then keep getting refusals, and that the refused
+turn should be taken out of the history. The engines cannot do that, because to them a
+refusal is a `MidOutput::Error` like any other.
+
+**When it matters.** In a conversation that goes on after a refusal: the turns after it
+can fail the same way, whatever the user asks.
+
+**Options.** Leave the refused question out of the history (recommended if refusals
+follow each other in real talks; it goes in `voco-engine`, and needs a way to tell a
+refusal from another error, which is new public API); keep it, as now: the caller can
+stop the engine and call `run` again, which starts with an empty history.
+
+**Source.** PR #162; `Session::answer` in `crates/voco-engine/src/session.rs`.
 
 ### A stop can miss the last buffer the device took
 
