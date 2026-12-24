@@ -257,7 +257,8 @@ fn it_looks_again_when_there_is_no_microphone() {
 fn a_rate_below_44_100_hz_brings_a_word_about_bluetooth() {
     let warned = |rate| {
         let studio = Studio::new(&[("Headset", rate)]);
-        run_test(&studio, &FakeStt::perfect(0), vec![ENTER])
+        let any_rate = FakeStt::perfect(0).with_rates(&[]);
+        run_test(&studio, &any_rate, vec![ENTER])
             .1
             .contains("Bluetooth")
     };
