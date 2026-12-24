@@ -55,6 +55,10 @@ use crate::{EngineEvent, EngineOptions};
 ///
 /// With the default settings, a sound holds the reply for 3 s at most.
 ///
+/// If the middle or the voice fails or times out before it is known what a sound is, the reply is
+/// over and the sound is the next turn, whether the user has finished or not. A cough then makes a
+/// turn that ends with [`TurnOutcome::NoSpeech`](crate::TurnOutcome).
+///
 /// Speech that starts before the reply is over but is confirmed only once all of it has played
 /// is the next turn. There is no [`EngineOptions::listen_delay`].
 ///

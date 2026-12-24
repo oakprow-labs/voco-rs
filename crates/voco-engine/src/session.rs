@@ -680,7 +680,8 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
     }
 
     /// Lets go of the turn's stages, returns the conversation to listening and reports the turn.
-    /// What interrupted a reply is the next turn.
+    /// What interrupted a reply is the next turn, and so is a sound over a reply that failed: it is
+    /// not known yet whether that was an interruption.
     fn end_turn(&mut self, outcome: TurnOutcome) -> Result<(), Error> {
         let now = Instant::now();
         let Some(mut turn) = self.talk.conversation.current_turn() else {
@@ -708,7 +709,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             if reply.has_played() {
                 self.replied_at = Some(now);
             }
-            if outcome == TurnOutcome::Interrupted {
+            if outcome == TurnOutcome::Interrupted || is_failed_reply(&outcome) {
                 next = reply.overlap.map(Overlap::into_hearing);
             }
         }
@@ -740,7 +741,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         Ok(())
     }
 
-    /// Goes on with what has been heard of an interruption, in the turn that this has begun.
+    /// Goes on with what has been heard of a sound over the reply, in the turn that it has begun.
     fn go_on_hearing(&mut self, mut hearing: Hearing) {
         let Some(turn) = self.talk.conversation.current_turn() else {
             return;
@@ -756,4 +757,13 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         }
         self.phase = Phase::Hearing(Box::new(hearing));
     }
+}
+
+/// Whether a stage that makes the reply has failed or kept the engine waiting for too long.
+fn is_failed_reply(outcome: &TurnOutcome) -> bool {
+    matches!(
+        outcome,
+        TurnOutcome::Failed { stage, .. } | TurnOutcome::TimedOut { stage, .. }
+            if matches!(stage, EngineStage::Mid | EngineStage::Tts | EngineStage::Playback)
+    )
 }
