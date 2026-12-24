@@ -1,8 +1,10 @@
 //! Fake stages for tokio's paused clock, and the recorded files they talk about.
 #![allow(dead_code, clippy::panic, clippy::unwrap_used)]
 
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command as Process, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -15,7 +17,8 @@ use voco_core::{
     AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Mid, MidInput, MidOutput,
     ScriptedMid, Stt, SttEvent, Tts, TtsInput, TtsOutput, TurnId, Usage,
 };
-use voco_testdata::{Audio, read_wav, write_wav};
+use voco_test_sse::Step;
+use voco_testdata::{Audio, SynthSpec, read_wav, synthesize, write_wav};
 use voco_vad::{Vad, VadError};
 
 /// The rate of the recording.
@@ -210,6 +213,54 @@ impl Tts for Voice {
             })
             .boxed()
     }
+}
+
+/// Runs the program inside the test, with only these variables set. Returns its exit code and what
+/// it wrote.
+pub async fn voco(line: &[&str], variables: &[(&str, &str)]) -> (u8, String, String) {
+    let set = |name: &str| {
+        let variable = variables.iter().find(|(known, _)| *known == name);
+        variable.map(|(_, value)| OsString::from(value))
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = voco_cli::run(line, set, &mut out, &mut err).await;
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (code, text(out), text(err))
+}
+
+/// Runs the built program. Of the variables that it reads, only these are set.
+pub fn binary(line: &[OsString], variables: &[(&str, &str)]) -> Output {
+    let mut program = Process::new(env!("CARGO_BIN_EXE_voco"));
+    for name in [
+        "VOCO_STT_WENET_DIR",
+        "VOCO_PHONON_DIR",
+        "VOCO_LLM_API_KEY",
+        "RAYON_NUM_THREADS",
+    ] {
+        program.env_remove(name);
+    }
+    let variables = variables.iter().copied();
+    program.args(line).envs(variables).output().unwrap()
+}
+
+/// Writes a clip with a second of something that the real voice detector takes for speech.
+pub fn write_speech(path: &Path) {
+    let spec = SynthSpec::new(16_000, ms(1600)).with_speech(ms(300), ms(1300));
+    std::fs::write(path, write_wav(&synthesize(&spec).unwrap().audio)).unwrap();
+}
+
+/// A reply of an OpenAI-compatible server that streams these pieces of text.
+pub fn reply(pieces: &[&str]) -> voco_test_sse::Script {
+    let mut steps: Vec<_> = pieces
+        .iter()
+        .map(|text| {
+            Step::send(&format!(
+                "data: {{\"choices\":[{{\"delta\":{{\"content\":{text:?}}}}}]}}\n\n"
+            ))
+        })
+        .collect();
+    steps.push(Step::send("data: [DONE]\n\n"));
+    voco_test_sse::Script::sse(steps)
 }
 
 /// A new directory of the test's own in the target directory.

@@ -2714,7 +2714,11 @@ dependencies = [
  "voco-audio",
  "voco-core",
  "voco-engine",
+ "voco-mid-openai-compat",
+ "voco-stt-wenet",
+ "voco-test-sse",
  "voco-testdata",
+ "voco-tts-phonon",
  "voco-vad",
 ]
 
