@@ -16,8 +16,8 @@
 > [!WARNING]
 > voco-rs is a pre-alpha project and a work in progress. Its API changes
 > without notice, nothing is published, and it is not ready for use. The
-> command-line tool only plays recorded files to stand-ins for the models, the
-> only speech-to-text and text-to-speech backends are provisional, and the real
+> command-line tool only hears recorded files, not a microphone, the only
+> speech-to-text and text-to-speech backends are provisional, and the real
 > audio device backend has not been validated on hardware.
 
 voco-rs is meant to let a program listen, think and speak at once: the user can

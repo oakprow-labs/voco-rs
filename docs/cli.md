@@ -74,7 +74,8 @@ their limits and licences.
   was played. No audio is sent.
 - **The API key** is read from `VOCO_LLM_API_KEY` and nowhere else. There is no flag
   for it, because other users of a machine can often see the flags of a program.
-  Without the variable no key is sent.
+  Without the variable no key is sent. A key with a character that is not printable
+  ASCII, such as a line break or a curly quote, is refused at the start.
 - **`voco` hides the key.** If the server repeats it word for word in an error,
   `[VOCO_LLM_API_KEY]` is shown in its place. `voco` does not look for it in a reply.
 - **An `http://` address is not encrypted.** The key and the words can be read on
@@ -140,10 +141,15 @@ the models and the test data.
 ## Check it with the real models
 
 The usual tests need no model. One holds a talk of two turns with both models and a
-scripted server, and runs only when it is told where the files are:
+scripted server. It runs only in a release build, and when it is told where the files
+are:
 
 ```bash
 VOCO_STT_WENET_DIR=/path/to/wenet VOCO_PHONON_DIR=/path/to/phonon-31m-en \
   RUSTFLAGS="-C target-cpu=x86-64-v3" \
   cargo test --release -p voco-cli --test real_models -- --nocapture
 ```
+
+The tests of the two model crates read the same two variables. They are slow in a debug
+build, and those of the speech-to-text model also need the test clips. So if you have
+exported the variables, unset them before you run the tests of the whole workspace.

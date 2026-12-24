@@ -1016,7 +1016,8 @@ audio plays, which needs a WAV writer that fills in the length at the end and a
 **Limit.** `voco` replaces the key of `VOCO_LLM_API_KEY` in the errors of the
 language model server. It does not find a part of the key, or a key that the server
 has written in another way, such as with `\/` for `/`. It does not look for the key
-in a reply either, which is printed and spoken as it comes.
+in a reply either, which is printed and spoken as it comes. A key of one or two
+characters garbles the errors: with the key `e`, every `e` is replaced.
 
 **When it matters.** With a server or proxy that repeats what it was sent, when the
 output of `voco` is kept or shown to others.
@@ -1038,7 +1039,9 @@ workspace forbids.
 
 **Options.** The user sets the variable (the documented rule, recommended); `rayon` as
 a direct dependency, to set the width of its pool at the start; a pool of its own for
-the model in `voco-tts-phonon`, if `ptts` allows it.
+the model in `voco-tts-phonon`, if `ptts` allows it; `voco` starts itself again with the
+variable set, which needs no unsafe code, but on Windows leaves two processes, with
+Ctrl-C and the exit code to pass on.
 
 **Source.** The pull request that gave `voco` its models.
 
