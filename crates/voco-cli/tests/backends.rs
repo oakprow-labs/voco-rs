@@ -288,6 +288,10 @@ async fn an_address_that_is_not_valid_is_refused_before_the_talk() {
         "http://a b/",
         "https://me:secret@:8080/v1",
         "http://me:secret@localhost:65536/v1",
+        "http://me:secret@localhost/v1",
+        "http://localhost/v1?key=secret",
+        "http://localhost/v1#x",
+        "http://[]/v1",
     ] {
         let (code, out, err) = voco(&ask(url, &files), &[]).await;
         assert_eq!((code, out.as_str()), (2, ""), "{url}: {err}");
@@ -298,7 +302,7 @@ async fn an_address_that_is_not_valid_is_refused_before_the_talk() {
         assert!(!err.contains("secret"), "{err}");
     }
     // The highest port. The recording is what is missing.
-    let highest = ask("http://me:secret@localhost:65535/v1", &files);
+    let highest = ask("http://localhost:65535/v1", &files);
     let (code, _, err) = voco(&highest, &[]).await;
     assert_eq!(code, 1);
     assert!(err.contains("no-such.wav"), "{err}");

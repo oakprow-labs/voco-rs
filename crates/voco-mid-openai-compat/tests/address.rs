@@ -32,8 +32,9 @@ fn an_address_that_names_a_server_is_taken() {
         "http://127.0.0.1:8080/v1",
         "http://[::1]/v1",
         "http://[::1]:8080/v1",
-        "http://me:secret@localhost/v1",
-        "http://me:secret@localhost:8080/v1",
+        "http://[::ffff:127.0.0.1]/v1",
+        // A server on the same link, with the name of the interface to it.
+        "http://[fe80::1%eth0]:8080/v1",
     ] {
         assert_eq!(refusal(address), None, "{address}");
     }
@@ -85,5 +86,66 @@ fn a_port_that_does_not_exist_is_refused() {
         "http://me:secret@localhost:65536/v1",
     ] {
         is_refused(address, "its port is not a number up to 65535");
+    }
+}
+
+#[test]
+fn brackets_around_anything_but_an_ipv6_address_are_refused() {
+    for address in [
+        "http://[]/v1",
+        "http://[]:8080/v1",
+        "http://[%eth0]/v1",
+        "http://[zz]/v1",
+        "http://[localhost]:8080/v1",
+        "http://[127.0.0.1]/v1",
+        "http://[::1::2]/v1",
+        "http://local[::1]/v1",
+        "http://local[host]/v1",
+        "http://me:secret@[zz]/v1",
+    ] {
+        is_refused(address, "it has brackets without an IPv6 address in them");
+    }
+}
+
+/// The client would leave them out of the request, and write them to its debug log.
+#[test]
+fn a_user_name_or_a_password_is_refused() {
+    for address in [
+        "http://me:secret@localhost/v1",
+        "http://me:secret@localhost:8080/v1",
+        "http://me:secret@[::1]:8080/v1",
+        "http://secret@localhost/v1",
+        "http://:secret@localhost/v1",
+        "http://me:%73secret@localhost/v1",
+        "https://me:secret@localhost/v1",
+    ] {
+        is_refused(
+            address,
+            "it has a user name or a password, which is not supported",
+        );
+    }
+}
+
+/// The path of the request would end up behind them.
+#[test]
+fn a_query_or_a_fragment_is_refused() {
+    for address in [
+        "http://localhost?api-version=1",
+        "http://localhost/v1?api-version=1",
+        "http://localhost/v1/?key=secret",
+        "http://localhost/v1?",
+        "http://localhost#x",
+        "http://localhost/v1#x",
+        "http://localhost/v1/#",
+        "http://localhost:65536/v1?api-version=1",
+        "https://localhost/v1?api-version=1",
+        // Here the rest of the password is one.
+        "http://me:secret?x@localhost/v1",
+        "http://me:secret#x@localhost/v1",
+    ] {
+        is_refused(
+            address,
+            "it has a query or a fragment, which is not supported",
+        );
     }
 }
