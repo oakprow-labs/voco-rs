@@ -32,6 +32,10 @@
 //!   without a word for noise, and the reply goes on. The time is the `min_speech_ms` and the
 //!   `resume_timeout_ms` of [`EngineOptions::overlap`] together. A backend that gives words only
 //!   once the audio has closed cannot be interrupted by a longer sentence.
+//! - **Expect the history before the text.** From the second turn on, the input of a
+//!   [`Mid`](voco_core::Mid) starts with [`MidInput::History`](voco_core::MidInput::History),
+//!   which holds what was said before. The text to answer comes after it. A turn without words
+//!   does not count.
 //! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
 //!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
 //!   last audio. Either is an error if its stream ends first. A reply is cut off at

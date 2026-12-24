@@ -112,3 +112,8 @@ the crate's name, the new public names and the difference from the spec.
 [types.rs](../../crates/voco-core/src/types.rs),
 [resample.rs](../../crates/voco-audio/src/resample.rs),
 [playback.rs](../../crates/voco-audio/src/playback.rs).
+
+Edit (2026-12-24): since pull request #148 the middle also gets what was said in
+earlier turns, as `MidInput::History` before the turn's text. The consequence
+above that it gets only the turn's text no longer holds, and the last `Revisit`
+line is done. The file of that pull request in this folder has the decision.

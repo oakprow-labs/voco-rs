@@ -89,3 +89,11 @@ says why WeNet.
 [types.rs](../../crates/voco-core/src/types.rs),
 [network.rs](../../crates/voco-stt-wenet/src/network.rs),
 [stt-wenet.md](../stt-wenet.md).
+
+Edit (2026-12-23): the project owner decided that WeNet is the temporary
+speech-to-text model, not the final pick. The crate stays out of releases until
+the licence of the model files is confirmed and the owner's own test with a real
+microphone looks good. This says more exactly what "provisional" means for the
+model in the context above; how the model is run does not change. What it means
+for the next release is in
+[stt-wenet.md](../stt-wenet.md#temporary-and-held-back-from-releases).

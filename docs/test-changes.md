@@ -161,6 +161,14 @@ the burst that loses audio before the engine looks again comes at 3055 ms (it wa
 microphone would still be ignored and nothing would be lost. What the test checks
 is unchanged: one `CaptureLost`, and the speech goes on in a new turn.
 
+## The microphone test's guide deletes a third folder
+
+`only_the_folders_of_the_test_are_deleted_and_without_a_question` in
+`crates/voco-mic-test/tests/guide.rs` lists every command of `docs/mic-test.md`
+that deletes something. The guide now also deletes `~/voco-recordings`, which its
+new command with `--save` makes, so the list has that line too. It is still the
+whole list, so any other such command fails the test.
+
 ## The full-duplex engine: the harness builds either engine
 
 `Setup`, `build`, `a_middle_or_voice_that_does_not_fit_is_refused` in
