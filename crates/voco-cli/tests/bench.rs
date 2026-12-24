@@ -466,6 +466,23 @@ fn clips_that_are_missing_or_damaged_are_never_downloaded_but_explained() {
     assert_eq!(fs::read(&damaged).unwrap(), b"half a clip");
 }
 
+#[test]
+fn a_clip_that_cannot_be_read_is_named_with_its_path() {
+    let cache = folder("bench-unreadable-clip");
+    let manifest = Manifest::bundled().unwrap();
+    let (dataset, clip) = manifest.clip("ls-1089-134686-0000").unwrap();
+    let path = Cache::new(cache.join("voco/testdata")).clip_path(dataset, clip);
+    fs::create_dir_all(&path).unwrap();
+    let (code, out, err) = with_cache(&cache);
+    assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
+    let expected = format!(
+        "voco: cannot use the clip ls-1089-134686-0000, {}: i/o error: ",
+        path.display()
+    );
+    assert!(err.starts_with(&expected), "{err}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+}
+
 /// Only where the clips have been fetched. The times are those of the paused clock.
 #[tokio::test(start_paused = true)]
 async fn the_ten_clips_give_a_report() {
