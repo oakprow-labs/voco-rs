@@ -171,3 +171,30 @@ fn header(options: &BenchOptions, stages: &Stages, clips: &[LoadedClip]) -> Stri
          | Round | Clip | Turns | Not completed |\n|---|---|---|---|\n"
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, backends, parse};
+
+    /// Only the program builds stages that describe themselves, and it reports on nothing but the
+    /// real clips. So where those are missing, this is the only test of these lines.
+    #[test]
+    fn the_report_tells_what_the_program_built() {
+        let line = ["bench", "--mid", "echo", "--hardware", "my desk"];
+        let Command::Bench(options) = parse(line).unwrap() else {
+            panic!("not a bench")
+        };
+        let unset = |_: &str| None;
+        let stages =
+            backends::build(&options.middle, &None, &None, &unset, &mut Vec::new()).unwrap();
+        let header = header(&options, &stages, &[]);
+        let expected = "\n- Hardware: my desk\n\
+             - Speech-to-text: a stand-in, so its row is not that of a model\n\
+             - Middle: scripted, it repeats the words at once, so its row is not that of a \
+             language model\n\
+             - Text-to-speech: a stand-in, so its row is not that of a model\n\
+             - Speculation: off\n";
+        assert!(header.contains(expected), "{header}");
+    }
+}

@@ -314,16 +314,24 @@ async fn turns_that_were_not_completed_are_counted_and_named() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_turn_that_fails_beside_a_completed_one_fails_the_run() {
-    let pause = (3000, &[(0, 500), (2000, 3000)][..]);
-    let clips = clips("bench-partly", &[pause]);
+async fn turns_that_fail_beside_a_completed_one_fail_the_run_even_if_the_next_clip_goes_well() {
+    let pauses = (5000, &[(0, 500), (2000, 2500), (4000, 5000)][..]);
+    let clips = clips("bench-partly", &[pauses, SECOND]);
     let mid = mid(|run| {
-        let events = [vec![text("Fine."), done()], vec![Err(Error::Cancelled)]];
-        stream::iter(events[run].clone()).boxed()
+        let good = vec![text("Fine."), done()];
+        let events = match run {
+            0 | 3 => good,
+            _ => vec![Err(Error::Cancelled)],
+        };
+        stream::iter(events).boxed()
     });
-    let stt = hears(&["one", "two"]);
+    let stt = hears(&["one", "two", "three", "four"]);
     let run = run_bench(&options(&[]), &clips, stt, mid, Arc::new(Voice(100))).await;
-    assert_eq!(plays(&run.out), ["| 1 | clip-1 | 2 | 1 |"]);
+    assert_eq!(
+        plays(&run.out),
+        ["| 1 | clip-1 | 3 | 2 |", "| 1 | clip-2 | 1 | 0 |"]
+    );
+    assert!(figures(&run.out).starts_with("4 turns, 2 not completed\n"));
     assert_eq!(run.code(), 1);
     assert_eq!(run.message(), "a part of the run went wrong");
 }
