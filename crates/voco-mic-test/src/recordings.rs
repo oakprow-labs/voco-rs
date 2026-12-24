@@ -20,7 +20,8 @@ impl SaveFolder {
     /// # Errors
     ///
     /// Returns a text for the user when the folder is inside a git work tree, from where the
-    /// recordings could be published, when it holds something already, or when it cannot be made.
+    /// recordings could be published, when it holds something already, or when it cannot be
+    /// examined or made.
     pub fn create(folder: &Path) -> Result<Self, String> {
         let unusable = |error| format!("{} cannot be used: {error}", folder.display());
         let path = resolve(folder).map_err(unusable)?;
@@ -28,13 +29,20 @@ impl SaveFolder {
         if path.is_file() {
             return Err(format!("{name} is a file, not a folder."));
         }
-        let has_git = |folder: &&Path| folder.join(".git").try_exists().unwrap_or(true);
-        if let Some(repository) = path.ancestors().find(has_git) {
-            return Err(format!(
-                "{name} is not a safe place for recordings of your voice, because it belongs to the \
-                 git repository in {} and could be published with it. Name a folder outside of it.",
-                repository.display()
-            ));
+        for folder in path.ancestors() {
+            let git = folder.join(".git");
+            let has_git = git.try_exists().map_err(|error| {
+                let git = git.display();
+                format!("{name} cannot be used, because {git} cannot be examined: {error}")
+            })?;
+            if has_git {
+                return Err(format!(
+                    "{name} is not a safe place for recordings of your voice, because it belongs \
+                     to the git repository in {} and could be published with it. Name a folder \
+                     outside of it.",
+                    folder.display()
+                ));
+            }
         }
         if !path.exists() {
             fs::create_dir(&path).map_err(unusable)?;
