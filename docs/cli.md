@@ -86,6 +86,89 @@ their limits and licences.
 - **An `http://` address is not encrypted.** The key and the words can be read on
   the way, so use it only for a server on your own machine or network.
 
+## Measure how fast it answers
+
+`voco bench` plays the ten LibriSpeech test clips to the same engine and prints how
+long each step took between the end of your turn and the first sound of the reply.
+Get the clips once (65 MB with the other test clips), then run it with the models set
+up as above:
+
+```bash
+cargo run -p voco-testdata --features fetch --bin voco-fetch
+cargo run --release -p voco-cli -- bench --mid echo
+```
+
+The clips play in real time, so one round takes about three minutes. The report is
+Markdown. This one is from 2026-12-24, on a cloud machine that did other work at the same
+time, so take the times as rough:
+
+```text
+# voco bench
+
+- Program: voco 0.2.0, release build
+- Hardware: AMD EPYC 9R45, 8 logical CPUs, linux x86_64
+- Speech-to-text: WeNet on 1 thread
+- Middle: scripted, it repeats the words at once, so its row is not that of a language model
+- Text-to-speech: Phonon on 2 threads
+- Speculation: off
+- Sound card: none, so its own delay is not included
+- Clips: LibriSpeech ASR corpus by Vassil Panayotov, ...
+
+| Round | Clip | Turns | Not completed |
+|---|---|---|---|
+| 1 | ls-1089-134686-0000 | 1 | 0 |
+| 1 | ls-1284-1180-0000 | 1 | 0 |
+| 1 | ls-2094-142345-0000 | 3 | 0 |
+...
+
+13 turns, 0 not completed
+
+| Stage | n | incomplete | p50 ms | p90 ms |
+|---|---|---|---|---|
+| VAD and endpointing | 13 | 0 | 608.0 | 608.0 |
+| STT final after endpoint | 13 | 0 | 37.8 | 42.2 |
+| LLM time to first token | 13 | 0 | 0.0 | 0.0 |
+| TTS first audio | 13 | 0 | 11.0 | 45.9 |
+| Total | 13 | 0 | 658.3 | 698.2 |
+```
+
+- **The rows** are those of the latency table in [spec.md](spec.md), section 4. `n` is
+  the number of turns that a row is taken from. `incomplete` counts the turns that began
+  the step and did not finish it; they are in no percentile. p50 and p90 are the times of
+  real turns, not values in between: of 13 turns, p90 is the second slowest.
+- **A clip can become several turns,** because a pause of 600 ms ends a turn. The part of
+  the clip that is spoken during the reply is not heard, so with a shorter or longer
+  reply a clip can have another number of turns.
+- **"Not completed"** counts the turns without a whole reply, for example because no words
+  were heard or the reply was empty. The standard error output says why.
+- **Each clip is a conversation of its own.** The middle is not told what was said in
+  earlier clips, so a language model gets short prompts in every round.
+- **`--mid echo` has no language model.** Its row is then close to zero and the total is
+  too low by the time that a model needs. With a server, name what it runs on too, for
+  example `--hardware "Ryzen 7 5800X, model on an RTX 3090"`: `voco` knows only its own
+  machine.
+- **Instructions make every prompt longer,** and a longer prompt can take more time. So
+  with `--system` the line about the middle ends in "with instructions". The report does
+  not show their text.
+- **A server may remember a prompt.** `--repeat` sends the same words again, which some
+  servers then answer faster.
+- **Without a model** a stand-in takes its place, and the report says so. Its row tells
+  nothing about a model.
+
+What the times leave out:
+
+- **The sound card.** The audio goes to a simulated device that takes it every 10 ms. A
+  real one adds a delay of its own.
+- **The error of the voice detector.** The end of your speech is where the detector puts
+  it, not where the last sound ends.
+- **Speculation.** The engine asks the middle only when the turn is over.
+
+**With a language model the rows do not add up to the total.** The voice waits for the
+first whole phrase. So if the model sends its words one by one, the time from its first
+word to the end of that phrase is in the total, but in no other row. `--mid echo` sends
+everything at once and has no such wait. The p50 and p90 of each row can also come from
+different turns.
+
 ## voco talk
 
 | Flag | Meaning |
@@ -136,6 +219,22 @@ A variable that is empty counts as not set.
 `voco` downloads nothing, and uses the network only for the server of `--llm-url`.
 It writes no file but `--out`.
 
+## voco bench
+
+It takes the variables of `voco talk`, its flags but `--in` and `--out`, and:
+
+| Flag | Meaning |
+|---|---|
+| `--repeat COUNT` | Play all clips this many times: 1 to 10, default 1. |
+| `--hardware NAME` | The name of the machine in the report. Without it the report has the CPU, the number of logical CPUs and the system. |
+| `--time-limit SECONDS` | As for `voco talk`, but default 3600. The report then has the turns so far. |
+
+- **The clips** are read from the cache that `voco-fetch` fills and are checked against
+  their SHA-256. A clip that is missing or damaged stops the run before it starts.
+- **The rows of the clips** appear as each clip ends, and the times at the end. A run
+  that you stop with Ctrl-C has no times.
+- **Linux on ARM** gives no name for the CPU. Use `--hardware` there.
+
 ## voco credits
 
 Prints [NOTICE](../NOTICE): the licence notice of voco-rs, and the credits for
@@ -145,13 +244,13 @@ the models and the test data.
 
 | Code | Meaning |
 |---|---|
-| 0 | Every file got a whole reply. |
-| 1 | The run failed: a file cannot be read or got no reply, a model cannot be loaded, a turn failed, a reply was empty, audio was lost, the time limit was reached, or the output cannot be written. |
+| 0 | Every file or clip got a whole reply. |
+| 1 | The run failed: a file or clip cannot be read or got no reply, a model cannot be loaded, a turn failed, a reply was empty, audio was lost, the time limit was reached, or the output cannot be written. `voco bench` still prints its report if a turn or a clip is all that failed. |
 | 2 | The command line is wrong, the API key cannot be sent, or `--out` is one of the input files. |
 
-A reply without words is not a reply: the code is 1, also if the file got another
-reply that was whole. A sound in which no words were heard needs no reply, so it is
-reported but does not change the code if the file got a whole reply.
+A reply without words is not a reply: the code is 1, also if the file or clip got
+another reply that was whole. A sound in which no words were heard needs no reply, so
+it is reported but does not change the code if the file or clip got a whole reply.
 
 ## Check it with the real models
 
