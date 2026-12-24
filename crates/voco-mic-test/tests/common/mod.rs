@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -34,6 +35,8 @@ pub enum Delivers {
     Room,
     Zeros,
     Nothing,
+    /// The start itself fails.
+    Failure,
 }
 
 /// Microphones on a virtual clock. They hear what [`Studio::reader`] says and a quiet room.
@@ -47,6 +50,10 @@ struct Inner {
     air: Arc<Mutex<VecDeque<f32>>>,
     deliveries: VecDeque<Delivers>,
     opened: Vec<String>,
+    /// The prompt that is being answered, counted from 0.
+    prompt: usize,
+    unplugged: (&'static str, Range<usize>),
+    unlisted: Range<usize>,
 }
 
 impl Studio {
@@ -58,6 +65,9 @@ impl Studio {
             air: Arc::default(),
             deliveries: VecDeque::new(),
             opened: Vec::new(),
+            prompt: 0,
+            unplugged: ("", 0..0),
+            unlisted: 0..0,
         })))
     }
 
@@ -69,6 +79,19 @@ impl Studio {
     /// What the next starts deliver. Later ones deliver the room.
     pub fn delivering(self, deliveries: &[Delivers]) -> Self {
         self.0.lock().unwrap().deliveries = deliveries.iter().copied().collect();
+        self
+    }
+
+    /// Unplugs a microphone when the first of these prompts is answered, and connects it again
+    /// when the first after them is.
+    pub fn unplugged(self, name: &'static str, prompts: Range<usize>) -> Self {
+        self.0.lock().unwrap().unplugged = (name, prompts);
+        self
+    }
+
+    /// Makes the list of microphones fail from the first of these prompts until after the last.
+    pub fn unlisted(self, prompts: Range<usize>) -> Self {
+        self.0.lock().unwrap().unlisted = prompts;
         self
     }
 
@@ -87,11 +110,12 @@ impl Studio {
     /// After the last step the keyboard is closed.
     pub fn reader(&self, steps: Vec<Step>) -> impl FnMut() -> io::Result<Option<String>> {
         let studio = self.clone();
-        let mut steps = steps.into_iter();
+        let mut steps = steps.into_iter().enumerate();
         move || {
-            let Some((says, types)) = steps.next() else {
+            let Some((prompt, (says, types))) = steps.next() else {
                 return Ok(None);
             };
+            studio.0.lock().unwrap().at(prompt);
             let rate = studio.0.lock().unwrap().rate();
             let sound = says.map(|says| says(rate)).unwrap_or_default();
             let time = Duration::from_secs_f64(sound.len() as f64 / f64::from(rate));
@@ -109,18 +133,37 @@ impl Inner {
             .as_ref()
             .map_or(48_000, |d| d.config().sample_rate)
     }
+
+    fn at(&mut self, prompt: usize) {
+        self.prompt = prompt;
+        if self.opened.last().is_some_and(|name| !self.has(name)) {
+            self.device = None;
+        }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        let (unplugged, prompts) = &self.unplugged;
+        name != *unplugged || !prompts.contains(&self.prompt)
+    }
 }
 
 impl Microphones for Studio {
     fn names(&mut self) -> Result<Vec<String>, AudioError> {
         let inner = self.0.lock().unwrap();
-        Ok(inner.microphones.iter().map(|m| m.0.into()).collect())
+        if inner.unlisted.contains(&inner.prompt) {
+            return Err(AudioError::Device("the list is out of order".into()));
+        }
+        let names = inner.microphones.iter().map(|m| m.0);
+        Ok(names.filter(|m| inner.has(m)).map(String::from).collect())
     }
 
     fn open(&mut self, name: &str) -> Result<Format, AudioError> {
         let mut inner = self.0.lock().unwrap();
+        let found = inner.microphones.iter().find(|m| m.0 == name);
+        let (_, rate) = *found
+            .filter(|m| inner.has(m.0))
+            .ok_or_else(|| AudioError::Device(format!("no microphone named {name}")))?;
         inner.opened.push(name.into());
-        let (_, rate) = *inner.microphones.iter().find(|m| m.0 == name).unwrap();
         inner.device = Some(FakeDevice::new(DeviceConfig::new(
             rate,
             rate as usize / 100,
@@ -141,6 +184,7 @@ impl Microphones for Studio {
                 }
                 Delivers::Zeros => Box::new(|_| 0.0),
                 Delivers::Nothing => return Ok(()),
+                Delivers::Failure => return Err(AudioError::Device("in use".into())),
             };
         let mut device = inner.device.take().unwrap().with_input_fn(sample);
         device.start(Box::new(|_| {}), sink)?;

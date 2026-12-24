@@ -7,6 +7,7 @@ use voco_core::Error;
 use voco_mic_test::{LINES, words};
 
 const BUILT_IN: (&str, u32) = ("Built-in Microphone", 48_000);
+const USB: (&str, u32) = ("USB Microphone", 44_100);
 
 fn studio() -> Studio {
     Studio::new(&[BUILT_IN])
@@ -137,6 +138,63 @@ fn a_microphone_that_sends_nothing_is_opened_again() {
     assert_eq!(studio.opened().len(), 2);
 }
 
+/// The reader talks before going on from line 1, so there is old sound when line 2 begins.
+#[test]
+fn an_unplugged_microphone_can_be_connected_again_in_the_middle_of_a_round() {
+    let line_2 = BEGIN.len() + LINE.len();
+    let studio = studio().unplugged(BUILT_IN.0, line_2..line_2 + 3);
+    let too_early = [ENTER, READ, ENTER];
+    let steps = [
+        &BEGIN[..],
+        &[ENTER, READ, READ],
+        &too_early,
+        &[ENTER],
+        &LINE,
+    ]
+    .concat();
+    let (ended, printed) = run_test(&studio, &FakeStt::perfect(1), steps);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(printed.matches("The microphone sent nothing.").count(), 1);
+    assert_eq!(printed.matches("does not open").count(), 1);
+    assert_eq!(studio.opened(), [BUILT_IN.0; 2]);
+    let summary = summary(&printed);
+    assert!(summary.contains("quiet round: 0 of 14 words wrong"));
+    assert!(summary.contains("2 of 10 lines"));
+}
+
+#[test]
+fn another_microphone_can_take_over_at_the_sound_check() {
+    let microphones = Studio::new(&[USB, BUILT_IN]).unplugged(USB.0, 1..usize::MAX);
+    let other = [ENTER, ENTER, READ, ENTER, (None, "m")];
+    let steps = [&other[..], &BEGIN, &LINE].concat();
+    let (ended, printed) = run_test(&microphones, &FakeStt::perfect(1), steps);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(microphones.opened(), [USB.0, BUILT_IN.0]);
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
+#[test]
+fn the_summary_has_the_format_of_each_microphone_that_was_used() {
+    let line_2 = BEGIN.len() + LINE.len();
+    let microphones = Studio::new(&[USB, BUILT_IN]).unplugged(USB.0, line_2..usize::MAX);
+    let other = [ENTER, READ, (None, "m"), ENTER];
+    let steps = [&BEGIN[..], &LINE, &other, &LINE, &LINE].concat();
+    let (_, printed) = run_test(&microphones, &FakeStt::perfect(1), steps);
+    let formats = "44100 Hz, channels: 1, then 48000 Hz, channels: 1\n";
+    assert!(summary(&printed).contains(formats), "{printed}");
+    assert!(summary(&printed).contains("3 of 10 lines"));
+}
+
+#[test]
+fn a_microphone_that_does_not_start_brings_back_the_choice() {
+    let microphones = Studio::new(&[USB, BUILT_IN]).delivering(&[Delivers::Failure]);
+    let steps = [&[ENTER, (None, "2")][..], &BEGIN[1..], &LINE].concat();
+    let (ended, printed) = run_test(&microphones, &FakeStt::perfect(1), steps);
+    assert_eq!(ended, Ok(()));
+    assert!(printed.contains("USB Microphone does not open: in use"));
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
 #[test]
 fn enter_pressed_twice_is_not_a_reading() {
     let steps = [&BEGIN[..], &[ENTER, ENTER], &LINE].concat();
@@ -149,30 +207,39 @@ fn enter_pressed_twice_is_not_a_reading() {
 
 #[test]
 fn the_microphone_can_be_chosen_by_number() {
-    let microphones = Studio::new(&[BUILT_IN, ("USB Microphone", 44_100)]);
+    let microphones = Studio::new(&[BUILT_IN, USB]);
     let steps = vec![(None, "3"), (None, "0"), (None, "x"), (None, "2")];
     let (_, printed) = run_test(&microphones, &FakeStt::perfect(0), steps);
     assert!(printed.contains("1  Built-in Microphone (the system's own choice)"));
     assert!(printed.contains("2  USB Microphone"));
     assert_eq!(printed.matches("There is no number").count(), 3);
-    assert_eq!(microphones.opened(), ["USB Microphone"]);
+    assert_eq!(microphones.opened(), [USB.0]);
 }
 
 #[test]
 fn the_sound_check_can_be_repeated_or_send_back_to_the_choice() {
-    let microphones = Studio::new(&[BUILT_IN, ("USB Microphone", 44_100)]);
+    let microphones = Studio::new(&[BUILT_IN, USB]);
     let again = [ENTER, READ, (None, "r")];
     let other = [ENTER, READ, (None, "m"), (None, "2")];
     let steps = [&[ENTER][..], &again, &other, &[ENTER, READ, ENTER]].concat();
     let (ended, _) = run_test(&microphones, &FakeStt::perfect(0), steps);
     assert_eq!(ended, Ok(()));
-    assert_eq!(microphones.opened(), [BUILT_IN.0, "USB Microphone"]);
+    assert_eq!(microphones.opened(), [BUILT_IN.0, USB.0]);
 }
 
 #[test]
-fn no_microphone_is_an_error_that_says_so() {
-    let (ended, _) = run_test(&Studio::new(&[]), &FakeStt::perfect(0), vec![]);
-    assert!(ended.unwrap_err().contains("No microphone was found"));
+fn it_looks_again_when_there_is_no_microphone() {
+    for (studio, reason) in [
+        (studio().unplugged(BUILT_IN.0, 0..1), None),
+        (studio().unlisted(0..1), Some("the list is out of order")),
+    ] {
+        let steps = [&[ENTER, ENTER][..], &BEGIN, &LINE].concat();
+        let (ended, printed) = run_test(&studio, &FakeStt::perfect(1), steps);
+        assert_eq!(ended, Ok(()));
+        assert_eq!(printed.matches("No microphone was found.").count(), 2);
+        assert!(reason.is_none_or(|reason| printed.contains(reason)));
+        assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+    }
 }
 
 #[test]
