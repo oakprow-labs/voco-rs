@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use voco_audio::{AudioError, CpalInput, InputCallback};
-use voco_mic_test::{Format, Microphones, Model, Options, SaveFolder, run, run_saved};
+use voco_mic_test::{
+    Format, Microphones, Model, Options, SaveFolder, SavedRecordings, run, run_saved,
+};
 use voco_stt_wenet::{WenetOptions, WenetStt};
 
 const USAGE: &str = "\
@@ -40,9 +42,11 @@ fn test() -> Result<(), String> {
     let options = Options::parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
     let in_home = || std::env::home_dir().map(|home| home.join("voco-wenet"));
     let directory = options.model.or_else(in_home).ok_or(USAGE)?;
-    // Before the model, which takes a moment to load.
+    // Both before the model, which takes a moment to load.
     let save_to = options.save.as_deref().map(SaveFolder::create);
     let save_to = save_to.transpose()?;
+    let recordings = options.from.as_deref().map(SavedRecordings::find);
+    let recordings = recordings.transpose()?;
     if cfg!(debug_assertions) {
         println!("This is a slow build. Stop it with Ctrl-C and add --release to the command.");
     }
@@ -50,8 +54,8 @@ fn test() -> Result<(), String> {
     let stt = WenetStt::load(&directory, WenetOptions::default())
         .map_err(|e| format!("{e}\n\ndocs/mic-test.md says how to get the model."))?;
     let model = Model::new(&stt, "WeNet U2++ (32-bit)", KNOWN_ERRORS);
-    if let Some(folder) = options.from {
-        return run_saved(&folder, &model, &mut io::stdout());
+    if let Some(recordings) = recordings {
+        return run_saved(&recordings, &model, &mut io::stdout());
     }
     let mut lines = io::stdin().lines();
     run(

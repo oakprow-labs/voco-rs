@@ -11,7 +11,7 @@ mod words;
 
 pub use lines::LINES;
 pub use options::Options;
-pub use recordings::SaveFolder;
+pub use recordings::{SaveFolder, SavedRecordings};
 pub use session::{Format, Keyboard, Microphones, Model, run, run_saved};
 pub use sound::{Problem, above_background_db, check};
 pub use words::{Change, Comparison, compare, words};

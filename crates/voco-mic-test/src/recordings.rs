@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf, absolute};
 
 use voco_testdata::{Audio, read_wav, write_wav};
 
+use crate::LINES;
+use crate::session::ROUNDS;
+
 /// Finder leaves it behind in a folder that looks empty.
 const LEFT_BY_FINDER: &str = ".DS_Store";
 
@@ -23,7 +26,7 @@ impl SaveFolder {
     /// recordings could be published, when it holds something already, or when it cannot be
     /// examined or made.
     pub fn create(folder: &Path) -> Result<Self, String> {
-        let unusable = |error| format!("{} cannot be used: {error}", folder.display());
+        let unusable = |error| unusable(folder, error);
         let path = resolve(folder).map_err(unusable)?;
         let name = path.display();
         if path.is_file() {
@@ -77,17 +80,45 @@ impl fmt::Display for SaveFolder {
     }
 }
 
-/// The recording of a line that a [`SaveFolder`] once saved. `None` if it has none.
-pub(crate) fn load(folder: &Path, round: &str, line: usize) -> Result<Option<Audio>, String> {
-    let file = file(folder, round, line);
-    let audio = match fs::read(&file) {
-        Ok(bytes) => read_wav(&bytes).map_err(|e| e.to_string()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => Err(error.to_string()),
-    };
-    audio
-        .map(Some)
-        .map_err(|e| format!("{} cannot be used: {e}", file.display()))
+/// The recordings that an earlier test saved in a folder.
+#[derive(Debug)]
+pub struct SavedRecordings(pub(crate) PathBuf);
+
+impl SavedRecordings {
+    /// Looks for them, without reading them yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns a text for the user when the folder has none or cannot be examined.
+    pub fn find(folder: &Path) -> Result<Self, String> {
+        for (round, _) in ROUNDS {
+            for line in 1..=LINES.len() {
+                let file = file(folder, round, line);
+                if file.try_exists().map_err(|e| unusable(&file, e))? {
+                    return Ok(Self(folder.into()));
+                }
+            }
+        }
+        Err(format!(
+            "There are no recordings of this test in {}. Their names are quiet-01.wav, \
+             quiet-02.wav and so on.",
+            folder.display()
+        ))
+    }
+
+    /// The recording of a line. `None` if it has none.
+    pub(crate) fn load(&self, round: &str, line: usize) -> Result<Option<Audio>, String> {
+        let file = file(&self.0, round, line);
+        match fs::read(&file) {
+            Ok(bytes) => read_wav(&bytes).map(Some).map_err(|e| unusable(&file, e)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(unusable(&file, error)),
+        }
+    }
+}
+
+fn unusable(path: &Path, error: impl fmt::Display) -> String {
+    format!("{} cannot be used: {error}", path.display())
 }
 
 fn file(folder: &Path, round: &str, line: usize) -> PathBuf {

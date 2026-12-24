@@ -1,6 +1,5 @@
 use std::fmt;
 use std::io::{self, Write};
-use std::path::Path;
 use std::time::Duration;
 
 use futures::executor::block_on_stream;
@@ -9,7 +8,7 @@ use voco_audio::{AudioError, InputCallback, Resampler};
 use voco_core::{AudioFrame, CancelToken, Stt, SttEvent};
 use voco_testdata::Audio;
 
-use crate::recordings::{SaveFolder, load};
+use crate::recordings::{SaveFolder, SavedRecordings};
 use crate::tape::Tape;
 use crate::{Change, Comparison, LINES, Problem, above_background_db, check, compare};
 
@@ -38,7 +37,7 @@ Where a letter is offered, type it and press Enter. Ctrl-C ends the test at once
 ";
 
 /// The name of each round, which is also in the names of its recordings, and what to do before it.
-const ROUNDS: [(&str, &str); 2] = [
+pub(crate) const ROUNDS: [(&str, &str); 2] = [
     (
         "quiet",
         "\
@@ -139,30 +138,34 @@ pub fn run(
     finish(&rounds, ended, model, save_to, out)
 }
 
-/// Runs the comparison and the summary on the recordings that an earlier test saved in `folder`,
-/// without a microphone. A line without a recording is left out.
+/// Runs the comparison and the summary on the recordings of an earlier test, without a microphone.
+/// A line without a recording is left out.
 ///
 /// # Errors
 ///
-/// Returns a text for the user when the folder has no recordings, or when one of them, the model or
-/// the terminal fails. What was heard until then is summed up first.
-pub fn run_saved(folder: &Path, model: &Model, out: &mut dyn Write) -> Result<(), String> {
+/// Returns a text for the user when a recording, the model or the terminal fails. What was heard
+/// until then is summed up first.
+pub fn run_saved(
+    recordings: &SavedRecordings,
+    model: &Model,
+    out: &mut dyn Write,
+) -> Result<(), String> {
     let mut rounds = ROUNDS.map(Round::new);
-    let ended = hear_saved(folder, model, &mut rounds, out);
+    let ended = hear_saved(recordings, model, &mut rounds, out);
     finish(&rounds, ended, model, None, out)
 }
 
 fn hear_saved(
-    folder: &Path,
+    recordings: &SavedRecordings,
     model: &Model,
     rounds: &mut [Round],
     out: &mut dyn Write,
 ) -> Result<(), End> {
-    let place = folder.display();
+    let place = recordings.0.display();
     writeln!(out, "Trying the recordings in {place} again.")?;
-    for round in &mut *rounds {
+    for round in rounds {
         for (number, line) in (1..).zip(LINES) {
-            let recorded = load(folder, round.name, number).map_err(End::Failed)?;
+            let recorded = recordings.load(round.name, number).map_err(End::Failed)?;
             if let Some(recorded) = recorded {
                 show_line(round.name, number, line, out)?;
                 let format = format!("saved recordings, {} Hz", recorded.sample_rate);
@@ -170,12 +173,6 @@ fn hear_saved(
                 round.readings.push(reading);
             }
         }
-    }
-    if rounds.iter().all(|round| round.readings.is_empty()) {
-        return Err(End::Failed(format!(
-            "There are no recordings of this test in {place}. Their names are quiet-01.wav, \
-             quiet-02.wav and so on."
-        )));
     }
     Ok(())
 }
