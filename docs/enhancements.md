@@ -1468,3 +1468,20 @@ by hand the inputs that `action.yaml` fills in.
 
 **Source.** The PR that added the Scorecard workflow, 2026-12-23;
 [action.yaml at v2.6.0](https://github.com/ossf/scorecard-action/blob/23f22cd43608bae7a1f1fa2603d7314dee9538a5/action.yaml).
+
+### Projects that use our text-to-speech crate need two profile lines on Arm Linux
+
+**Limit.** `voco-tts-phonon` does not compile in a debug build for Linux on Arm
+unless `xn-gemm-f16` is built with light optimisation. The root `Cargo.toml`
+sets that, but Cargo reads profiles only from the workspace being built. A
+project that depends on the crate does not get them.
+
+**When it matters.** When somebody builds such a project on Arm Linux without
+`--release`. The build stops with "instruction requires: fullfp16".
+
+**Options.** Wait for a release of `xn-gemm-common` with the missing attribute
+([a draft fix is open](https://github.com/sarah-quinones/gemm/pull/47)) and
+then drop our lines too (recommended); or name the two lines in the
+crate's README before it is first released.
+
+**Source.** The PR that added the Arm Linux job, 2026-12-24.
