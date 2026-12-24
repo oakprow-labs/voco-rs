@@ -1,8 +1,7 @@
 //! The `voco` command: a half-duplex spoken conversation from the command line.
 //!
 //! So far it plays recorded files to the [`HalfDuplexEngine`](voco_engine::HalfDuplexEngine) in
-//! place of a microphone, one file per turn, over stand-ins for the models. `docs/cli.md`
-//! describes the program.
+//! place of a microphone, one file per turn. `docs/cli.md` describes the program.
 
 mod args;
 mod backends;
@@ -16,6 +15,8 @@ use std::io::Write;
 use voco_audio::CAPTURE_SAMPLE_RATE;
 use voco_vad::EarshotVad;
 
+use backends::Variables;
+
 pub use args::{Command, Middle, TalkOptions, parse};
 pub use error::CliError;
 pub use run::{Stages, talk};
@@ -25,14 +26,16 @@ const NOTICE: &str = include_str!("../../../NOTICE");
 /// Runs the program with `args`, which start after its name, and returns its exit code: 0 if all
 /// went well, 1 if the run failed and 2 for a bad command line.
 ///
-/// `out` gets what was said, the help or the credits, and `err` what went wrong. It must run on a
-/// tokio runtime with time enabled.
+/// `variables` looks up an environment variable, as [`std::env::var_os`] does. `out` gets what was
+/// said, the help or the credits, and `err` what went wrong. It must run on a tokio runtime with
+/// time and I/O enabled.
 pub async fn run(
     args: impl IntoIterator<Item = impl Into<OsString>>,
+    variables: impl Fn(&str) -> Option<OsString>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    match execute(args, out, err).await {
+    match execute(args, &variables, out, err).await {
         Ok(()) => 0,
         Err(error) => {
             // There is nowhere left to report that this could not be written.
@@ -47,12 +50,13 @@ pub async fn run(
 
 async fn execute(
     args: impl IntoIterator<Item = impl Into<OsString>>,
+    variables: Variables<'_>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
     let text = match parse(args)? {
         Command::Talk(options) => {
-            let stages = backends::build(&options, err)?;
+            let stages = backends::build(&options, variables, err)?;
             let vad = EarshotVad::new(CAPTURE_SAMPLE_RATE)
                 .map_err(|e| CliError::Failed(e.to_string()))?;
             return talk(&options, stages, vad, out, err).await;

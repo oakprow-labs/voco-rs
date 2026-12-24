@@ -13,6 +13,8 @@ pub(crate) const HELP: &str = "\
 voco: a spoken conversation from the command line
 
   voco talk --in FILE --mid echo    play recorded speech and answer it
+  voco talk --in FILE --llm-url URL --llm-model NAME
+                                    let a language model answer
   voco credits                      print the licence notices
   voco --help                       print this text
 
@@ -20,16 +22,23 @@ Flags of voco talk:
   --in FILE            a recording of one user turn, mono 16-bit WAV (PCM) or
                        FLAC; repeat the flag for more turns
   --out FILE           write everything that was played to this WAV file
+  --stt-dir DIR        the files of the WeNet speech-to-text model
+  --tts-dir DIR        the files of the Phonon text-to-speech model
   --mid echo           answer with what was heard, without a language model
+  --llm-url URL        the server that answers, up to its /chat/completions;
+                       OpenAI-compatible, such as http://localhost:8080/v1
+  --llm-model NAME     the model it should use
+  --system TEXT        instructions for that model
   --time-limit SECONDS stop the whole talk after this long, 1 to 3600
                        (default 600)
 
-Not in this version yet:
-  --stt-dir DIR        the speech-to-text model
-  --tts-dir DIR        the text-to-speech model
-  --llm-url URL        an OpenAI-compatible server that answers
-  --llm-model NAME     the model it should use
-  --system TEXT        instructions for that model
+Variables of voco talk:
+  VOCO_STT_WENET_DIR   used where there is no --stt-dir
+  VOCO_PHONON_DIR      used where there is no --tts-dir
+  VOCO_LLM_API_KEY     the key for the server of --llm-url, if it wants one
+
+Nothing is downloaded. Without the files of a model a simple stand-in takes its
+place.
 
 Exit codes: 0 every file got a reply, 1 the run failed, 2 bad command line.
 ";
@@ -68,9 +77,11 @@ pub struct TalkOptions {
     pub output: Option<PathBuf>,
     /// What answers the user.
     pub middle: Middle,
-    /// The directory of the speech-to-text model.
+    /// The directory of the speech-to-text model. If it is `None`, [`run`](crate::run) looks at
+    /// the variable `VOCO_STT_WENET_DIR`.
     pub stt_dir: Option<PathBuf>,
-    /// The directory of the text-to-speech model.
+    /// The directory of the text-to-speech model. If it is `None`, [`run`](crate::run) looks at
+    /// the variable `VOCO_PHONON_DIR`.
     pub tts_dir: Option<PathBuf>,
     /// The talk is stopped once it has lasted this long. Default 600 s.
     pub time_limit: Duration,
@@ -85,7 +96,7 @@ pub enum Middle {
     /// A server with the OpenAI-compatible chat completions API.
     #[non_exhaustive]
     OpenAiCompat {
-        /// Its address.
+        /// Its address without the `/chat/completions` path.
         url: String,
         /// The name of the model it should use.
         model: String,
@@ -206,13 +217,19 @@ fn middle(
             Ok(Middle::Echo)
         } else {
             Err(usage(
-                "nothing answers the user: give --mid echo, or a server with --llm-url (not in \
-                 this version yet)",
+                "nothing answers the user: give --mid echo, or a server with --llm-url",
             ))
         };
     };
     if mid.is_some() {
         return Err(usage("--mid echo and --llm-url exclude each other"));
+    }
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://"].iter().any(|s| lower.starts_with(s)) {
+        // Not repeated, because an address may hold a password.
+        return Err(usage(
+            "--llm-url takes an address that starts with http:// or https://",
+        ));
     }
     let model = model.ok_or_else(|| usage("--llm-url needs --llm-model"))?;
     Ok(Middle::OpenAiCompat { url, model, system })
