@@ -96,6 +96,43 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --all-features
 
+  # Linux on Arm. It runs when windows runs. No gate needs it yet, so a failure
+  # here does not stop a merge.
+  linux-arm:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: |
+          # apt-get update exits 0 when some index files fail to download, so
+          # its W: and E: lines count as a failed attempt too (on the last
+          # attempt only E: does; what matters then is that the install works).
+          set -o pipefail
+          { sudo grep -rlsZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
+          log=$RUNNER_TEMP/apt-update.log
+          for attempt in 1 2 3; do
+            if sudo apt-get update 2>&1 | tee "$log"; then
+              if [ "$attempt" -lt 3 ]; then pat='^(W|E):'; else pat='^E:'; fi
+              if ! grep -qE "$pat" "$log" && sudo apt-get install -y libasound2-dev; then
+                exit 0
+              fi
+            fi
+            echo "::warning::apt attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::libasound2-dev could not be installed after 3 attempts"
+          exit 1
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace --all-features
+      - run: sh crates/voco-capi/tests/c/run.sh
+
   test-release:
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
