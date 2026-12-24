@@ -179,31 +179,22 @@ pub fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Comm
         (Some("bench"), _) => parse_bench(rest).map(Command::Bench),
         (Some("credits"), None) => Ok(Command::Credits),
         (Some("help"), None) => Ok(Command::Help),
-        (Some(name @ ("credits" | "help")), Some(extra)) => Err(usage(format!(
-            "{name} takes no more: {}",
-            repeated(extra, |_| false)
-        ))),
-        _ => Err(usage(format!(
-            "unknown command {}",
-            repeated(command, |_| false)
-        ))),
+        (Some(name @ ("credits" | "help")), Some(extra)) => {
+            Err(usage(format!("{name} takes no more: {}", repeated(extra))))
+        }
+        _ => Err(usage(format!("unknown command {}", repeated(command)))),
     }
 }
 
-/// `arg` as a refusal repeats it. It hides what may be a secret in an address, and the value in
-/// `--name=value` if it does not know the name, because that may be a key.
-fn repeated(arg: &OsStr, knows: impl Fn(&str) -> bool) -> String {
-    let arg = arg.to_string_lossy();
+/// `arg` as a refusal repeats it: without what may be a secret in an address, and without what
+/// follows an `=`, which may be a key.
+fn repeated(arg: impl AsRef<OsStr>) -> String {
+    let arg = arg.as_ref().to_string_lossy();
     match arg.split_once('=') {
-        Some((name, value)) if name.starts_with('-') => {
-            let value = if knows(name) {
-                &hidden::address(value)
-            } else {
-                HIDDEN
-            };
-            format!("{name}={value}")
-        }
-        _ => hidden::address(&arg),
+        // The `@` may be the end of a password that has the `=` in it.
+        Some((name, value)) if value.contains('@') && !name.starts_with('-') => HIDDEN.into(),
+        Some((name, _)) => hidden::address(&format!("{name}={HIDDEN}")),
+        None => hidden::address(&arg),
     }
 }
 
@@ -264,11 +255,7 @@ impl Flags {
         while let Some(arg) = args.next() {
             let single = COMMON.iter().chain(more).find(|flag| arg == *flag);
             if single.is_none() && repeatable.is_none_or(|flag| arg != flag) {
-                let knows = |name: &str| {
-                    let mut names = COMMON.iter().chain(more).copied().chain(repeatable);
-                    names.any(|flag| flag == name)
-                };
-                return Err(usage(format!("unknown flag {}", repeated(arg, knows))));
+                return Err(usage(format!("unknown flag {}", repeated(arg))));
             }
             // A file whose name starts with two hyphens can be written as ./--name.
             let value = args
@@ -313,7 +300,7 @@ impl Flags {
                 "{flag} takes {} to {}{unit}, not {:?}",
                 range.start(),
                 range.end(),
-                hidden::address(&value)
+                repeated(value)
             ))),
         }
     }
@@ -340,7 +327,7 @@ fn middle(
     system: Option<String>,
 ) -> Result<Middle, CliError> {
     if let Some(name) = mid.as_ref().filter(|name| *name != "echo") {
-        let name = hidden::address(name);
+        let name = repeated(name);
         return Err(usage(format!("--mid takes echo, not {name:?}")));
     }
     let Some(url) = url else {

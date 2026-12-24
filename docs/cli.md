@@ -83,8 +83,10 @@ their limits and licences.
   ASCII, such as a line break or a curly quote, is refused at the start.
 - **`voco` hides the key.** If the server repeats it word for word in an error,
   `[VOCO_LLM_API_KEY]` is shown in its place. `voco` does not look for it in a reply.
-  An error about the command line leaves out a password in an address, and the value
-  of a flag that does not exist, which may be a key.
+  An error about the command line leaves out what stands before an `@` and after a
+  `?` in an address. Of an argument with an `=`, such as `VOCO_LLM_API_KEY=...` after
+  `voco talk`, it leaves out all that follows the `=`. An argument without these is
+  shown as it is, even if it is a key.
 - **An `http://` address is not encrypted.** The key and the words can be read on
   the way, so use it only for a server on your own machine or network.
 
