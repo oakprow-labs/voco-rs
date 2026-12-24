@@ -237,6 +237,7 @@ async fn the_turns_of_every_round_are_counted_together() {
         .flat_map(|round| (1..=5).map(move |clip| format!("| {round} | clip-{clip} | 1 | 0 |")))
         .collect();
     assert_eq!(plays(&run.out), expected);
+    assert_eq!(run.out.matches("\n- Clips: ").count(), 1);
     assert_eq!(figures(&run.out), TEN_TURNS);
 }
 
