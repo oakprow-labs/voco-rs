@@ -1494,13 +1494,13 @@ up); or run them on every PR again.
 ### A very large change does not fit in the nightly mutation run
 
 **Limit.** The nightly splits the mutants over three jobs of at most 120
-minutes. A job takes 3 to 10 seconds per mutant, so about 700 mutants fit in
-one, or 2,100 in all. The next run starts from the last complete one, so a run
-that is too large is at least as large the next night.
+minutes. A job takes up to about 10 seconds per mutant, so about 650 mutants fit
+in one, or 1,950 in all. The next run starts from the last complete one, so a
+run that is too large is at least as large the next night.
 
 **When it matters.** After far more new code than usual, or several nights
 without a complete run. On 2026-12-24 there were 1,464 mutants waiting, with an
-estimated 80 minutes for the longest job.
+estimated 80 to 90 minutes for the longest job.
 
 **Options.** More jobs in `.github/workflows/nightly.yml`, for example five
 (recommended; the file is protected); or `sharding = "round-robin"` in
