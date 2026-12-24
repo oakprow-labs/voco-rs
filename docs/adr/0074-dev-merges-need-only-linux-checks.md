@@ -14,3 +14,5 @@ Tags are new dated lightweight tags, never moved (moving a tag is a forced ref u
 Sources: https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-third-party-actions ; https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule ; https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue ; https://mutants.rs/in-diff.html ; /data/rcad/scratch/ci-gate/voco/notes.md
 
 Edit (2026-12-23): macOS now runs only for changes into `main`, not on every PR; Windows is unchanged. This reverses, for macOS, the rejection above of trimming it from PR runs. GP asked for it because macOS runners are in short supply. See the decisions file of the PR that changed [ci.yml](../../.github/workflows/ci.yml) on 2026-12-23.
+
+Edit (2026-12-23): "every `uses:`" above missed [nightly-real-data.yml](../../.github/workflows/nightly-real-data.yml), which kept version tags and a branch name. It is now pinned to the same commits as the other workflows.
