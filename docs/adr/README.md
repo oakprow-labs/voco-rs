@@ -21,7 +21,11 @@ A new file has these parts:
 it rests on. Where a choice could go the other way later, add `Revisit: <what
 would change it>; <where the change would be made>` under `## Consequences`.
 Files are append-only: correct an earlier one by adding an
-`Edit (YYYY-MM-DD):` paragraph, never by rewriting it.
+`Edit (YYYY-MM-DD):` paragraph, never by rewriting it. Only the `Status:` line
+may change.
+
+A merged file that still says `proposed` is in force, but the project owner has
+not confirmed it yet. Once the owner does, its status becomes `accepted`.
 
 GP in these files is the project owner, the GitHub user `gpullela`.
 
