@@ -268,14 +268,15 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         }
     }
 
-    /// Whether the user is being listened to as the one who speaks, in a turn or over a reply.
+    /// Whether the user is being listened to as the one who speaks, in a turn or over a reply. That
+    /// goes on while a sound is kept that may still turn out to be the beginning of a turn.
     fn is_hearing(&self) -> bool {
         let hearing = match &self.phase {
             Phase::Listening => None,
             Phase::Hearing(hearing) => Some(&**hearing),
             Phase::Replying(reply) => reply.overlap.as_ref().map(|overlap| &overlap.hearing),
         };
-        hearing.is_some_and(|hearing| hearing.closed_at.is_none())
+        hearing.is_some_and(|hearing| hearing.closed_at.is_none() || hearing.unheard)
     }
 
     /// Forgets all audio up to now.
