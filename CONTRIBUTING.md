@@ -26,6 +26,11 @@ cargo test --workspace --all-features
 cargo deny check licenses bans sources
 ```
 
+On Linux, `--all-features` needs the ALSA development package for the optional
+`cpal` feature: `libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on
+Fedora, `alsa-lib` on Arch. Without it, leave out `--all-features`; only the
+code for real microphones and speakers is then not checked.
+
 Dependencies must be under a licence that `deny.toml` allows (MIT, Apache-2.0,
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0), and should be few.
 
