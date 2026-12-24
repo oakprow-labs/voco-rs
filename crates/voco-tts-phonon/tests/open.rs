@@ -80,8 +80,9 @@ mod not_regular {
     fn check_refusal(directory: PathBuf) {
         let config = directory.join("config.json");
         let (sender, opened) = channel();
+        let model = directory.clone();
         std::thread::spawn(move || {
-            let result = PhononTts::open(directory, PhononOptions::default());
+            let result = PhononTts::open(model, PhononOptions::default());
             sender.send(result.err())
         });
         let error = opened.recv_timeout(Duration::from_secs(10));
@@ -90,6 +91,8 @@ mod not_regular {
         };
         let expected = format!("cannot read {}: not a regular file", config.display());
         assert!(text.contains(&expected), "{text}");
+        // Nothing else that reads the target directory should meet such a file.
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
