@@ -39,6 +39,8 @@ pub(crate) struct Overlap {
     /// Its audio is closed once the sound has stopped.
     pub(crate) hearing: Hearing,
     pub(crate) paused_at: Instant,
+    /// How long the reply went on after the sound had begun.
+    pub(crate) silent_after: Duration,
     /// Stream time of the pause.
     from: Duration,
     /// How long after the pause the sound was last heard.
@@ -48,10 +50,17 @@ pub(crate) struct Overlap {
 
 impl Overlap {
     /// Follows the sound that `hearing` gets, from stream time `from` on, which is now.
-    pub(crate) fn new(hearing: Hearing, pause: Pause, from: Duration, now: Instant) -> Self {
+    pub(crate) fn new(
+        hearing: Hearing,
+        pause: Pause,
+        silent_after: Duration,
+        from: Duration,
+        now: Instant,
+    ) -> Self {
         Self {
             hearing,
             paused_at: now,
+            silent_after,
             from,
             lasted: Duration::ZERO,
             _pause: pause,

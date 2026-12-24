@@ -59,6 +59,8 @@ pub(crate) struct Reply {
     mid_since: Instant,
     tts_since: Instant,
     playback_since: Instant,
+    /// When the reply began to be heard, or went on after its last pause.
+    pub(crate) playing_since: Option<Instant>,
     /// The sound that holds the reply up.
     pub(crate) overlap: Option<Overlap>,
 }
@@ -108,6 +110,7 @@ impl Reply {
             mid_since: now,
             tts_since: now,
             playback_since: now,
+            playing_since: None,
             overlap: None,
         }
     }
@@ -272,6 +275,7 @@ impl Reply {
     pub(crate) fn resume(&mut self, now: Instant) {
         if let Some(overlap) = self.overlap.take() {
             self.began += now - overlap.paused_at;
+            self.playing_since = self.playing_since.and(Some(now));
         }
     }
 
@@ -386,6 +390,7 @@ impl Reply {
         }
         self.played = played;
         self.playback_since = now;
+        self.playing_since.get_or_insert(now);
         talk.mark(self.turn, Mark::FirstSpeakerSample, now);
         if let Some((rate, _)) = &self.resampler {
             // The resampler keeps back the last samples, under a millisecond, until more audio or

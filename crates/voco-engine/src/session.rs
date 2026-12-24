@@ -514,13 +514,18 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             drop(pause);
             return self.start_next_turn(TurnOutcome::Completed, began, heard, now);
         }
+        let playing = reply.playing_since.map_or(Duration::ZERO, |at| now - at);
         self.talk
             .conversation
             .handle(TurnSignal::SpeechStarted)
             .map_err(stt_failed)?;
+        // What waits to be listened to came after the frame that is now at `heard`.
+        let waiting = self.microphone.waiting(self.engine.frame_len) as u64;
+        let since_began = heard.saturating_sub(began) + self.frame_time(waiting);
+        let silent_after = playing.min(since_began);
         let hearing = self.start_hearing(turn, began, heard)?;
         if let Phase::Replying(reply) = &mut self.phase {
-            reply.overlap = Some(Overlap::new(hearing, pause, heard, now));
+            reply.overlap = Some(Overlap::new(hearing, pause, silent_after, heard, now));
         }
         Ok(())
     }
@@ -537,9 +542,12 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         for (at, input) in overlap.report(&self.engine.options, now, last_call) {
             let step = self.talk.conversation.overlap(at, input);
             if let Some(class) = step.map_err(stt_failed)?.overlap {
-                let turn_id = reply.turn;
-                let event = EngineEvent::Overlap { turn_id, class };
-                self.talk.events.push(event);
+                self.talk.events.push(EngineEvent::Overlap {
+                    turn_id: reply.turn,
+                    class,
+                    counts: self.talk.conversation.overlap_counts(),
+                    silent_after: overlap.silent_after,
+                });
                 if class == OverlapClass::Interruption {
                     return Err(TurnOutcome::Interrupted);
                 }
