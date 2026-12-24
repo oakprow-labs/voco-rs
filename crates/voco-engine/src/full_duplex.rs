@@ -31,10 +31,12 @@ use crate::{EngineEvent, EngineOptions};
 ///
 /// A sound is listened to for as long as the minimum speech and the resume timeout of
 /// [`OverlapConfig`](voco_core::OverlapConfig) together, from the pause of the reply on: 2.5 s by
-/// default. If it still goes on then and has no words yet, it is noise at once. What is left of
-/// it is ignored until there is a pause in it.
+/// default. What is left of it is ignored until there is a pause in it. If it still goes on then
+/// and has no words yet, it is noise at once. If it has words, or if it has just gone silent and
+/// the endpointer has not reported its end yet, the speech-to-text stage has
+/// [`EngineOptions::overlap_stt_limit`] from then on to finish.
 ///
-/// Once the endpointer has reported the end of a sound, its words are waited for until the
+/// If the endpointer reports the end of a sound before that, its words are waited for until the
 /// speech-to-text stage has finished, but not for longer than this:
 ///
 /// - A short sound, which has lasted for less than the minimum speech from the pause on (500 ms
