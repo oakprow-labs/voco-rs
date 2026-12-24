@@ -235,10 +235,12 @@ knows only English and writes neither punctuation nor capitals.
 
 **When it matters.** In a room with a fan, traffic or other voices.
 
-**Options.** Try recordings from real microphones first, then change the model
-if they are poor (recommended); a streaming Zipformer got 4.5% and 12% wrong in
-the same noise, but music under share-alike terms was in its training data, so
-it needs the owner's decision; clean the audio before the model.
+**Options.** The owner tries it with a real microphone first, which a release
+waits for anyway ([stt-wenet.md](stt-wenet.md#temporary-and-held-back-from-releases)),
+then change the model if that is poor (recommended); a streaming Zipformer got
+4.5% and 12% wrong in the same noise, but music under share-alike terms was in
+its training data, so it needs the owner's decision; clean the audio before the
+model.
 
 **Source.** The WeNet speech-to-text pull requests.
 
