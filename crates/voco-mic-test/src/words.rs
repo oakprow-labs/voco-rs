@@ -2,6 +2,7 @@ use std::fmt;
 
 /// What happened to one word between the line and what was heard.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Change {
     Misheard { said: String, heard: String },
     Missing(String),
@@ -20,6 +21,7 @@ impl fmt::Display for Change {
 
 /// A line held against what was heard.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Comparison {
     /// How many words the line has.
     pub said: usize,

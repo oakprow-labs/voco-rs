@@ -41,11 +41,7 @@ fn test() -> Result<(), String> {
     println!("Loading the model from {} ...\n", directory.display());
     let stt = WenetStt::load(&directory, WenetOptions::default())
         .map_err(|e| format!("{e}\n\ndocs/mic-test.md says how to get the model."))?;
-    let model = Model {
-        stt: &stt,
-        name: "WeNet U2++ (32-bit)",
-        known_errors: KNOWN_ERRORS,
-    };
+    let model = Model::new(&stt, "WeNet U2++ (32-bit)", KNOWN_ERRORS);
     let mut lines = io::stdin().lines();
     run(
         &mut SystemMicrophones::default(),
@@ -77,10 +73,7 @@ impl Microphones for SystemMicrophones {
     fn open(&mut self, name: &str) -> Result<Format, AudioError> {
         self.0 = None;
         let microphone = CpalInput::open(name)?;
-        let format = Format {
-            sample_rate: microphone.sample_rate(),
-            channels: microphone.channels(),
-        };
+        let format = Format::new(microphone.sample_rate(), microphone.channels());
         self.0 = Some(microphone);
         Ok(format)
     }

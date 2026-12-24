@@ -46,9 +46,19 @@ you are; the lines are the same.",
 
 /// What a microphone delivers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Format {
     pub sample_rate: u32,
     pub channels: usize,
+}
+
+impl Format {
+    pub fn new(sample_rate: u32, channels: usize) -> Self {
+        Self {
+            sample_rate,
+            channels,
+        }
+    }
 }
 
 impl fmt::Display for Format {
@@ -70,11 +80,22 @@ pub trait Microphones {
 }
 
 /// The speech-to-text model to try.
+#[non_exhaustive]
 pub struct Model<'a> {
     pub stt: &'a dyn Stt,
     pub name: &'a str,
     /// What is known about its errors, to hold the result against.
     pub known_errors: &'a str,
+}
+
+impl<'a> Model<'a> {
+    pub fn new(stt: &'a dyn Stt, name: &'a str, known_errors: &'a str) -> Self {
+        Self {
+            stt,
+            name,
+            known_errors,
+        }
+    }
 }
 
 /// Reads one line from the keyboard. `None` when the keyboard is closed.

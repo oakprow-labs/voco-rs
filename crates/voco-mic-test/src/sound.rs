@@ -15,6 +15,7 @@ const FRAMES_AT_END: usize = 2;
 
 /// Something about a recording that makes its result doubtful. The text says what to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Problem {
     NothingArrived,
     PureSilence,
@@ -76,6 +77,7 @@ impl fmt::Display for Problem {
 
 /// What the samples of one recording say about it, before any speech-to-text.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Sound {
     pub problems: Vec<Problem>,
     /// How far the loud parts, taken as speech, lie above the quiet ones. Rough.
