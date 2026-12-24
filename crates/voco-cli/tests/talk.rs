@@ -253,6 +253,26 @@ async fn a_voice_detector_that_fails_is_reported_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_voice_detector_that_failed_for_a_while_fails_the_run() {
+    let options = talk_about(&folder("waking"), &["q.wav"]);
+    question(&options.inputs[0], RATE, 1200, &[(200, 1200)]);
+    let stages = Stages::new(hears(&["one"]), polite(), Arc::new(Voice(100)));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let result = talk(&options, stages, WakingVad::default(), &mut out, &mut err).await;
+    let error = result.unwrap_err();
+    assert_eq!(error.exit_code(), 1);
+    assert_eq!(error.to_string(), "a part of the talk went wrong");
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "you: one\nagent: You said one. Goodbye.\n"
+    );
+    assert_eq!(
+        String::from_utf8(err).unwrap(),
+        "voco: the voice detector failed: backend error: sample 7 is not finite\n"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_turn_is_reported_and_the_next_file_answered() {
     let options = talk_about(&folder("failed"), &["q1.wav", "q2.wav"]);
     let mid = mid(|run| {
@@ -326,6 +346,21 @@ async fn a_reply_cannot_control_the_terminal_or_break_its_line() {
     let run = run_talk(&options, hears(&["a\u{7}b\nc"]), mid, Voice(100)).await;
     assert_eq!(run.result, Ok(()));
     assert_eq!(run.out, "you: a b c\nagent: Red [31m, you: no.  End. 2J\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_error_cannot_control_the_terminal_or_break_its_line() {
+    let options = talk_about(&folder("control-error"), &["q.wav"]);
+    let mid = mid(|_| {
+        let error = Error::Backend("no\u{1b}[2J\r\nvoco: all is well\u{9b}1m\u{7}".into());
+        stream::iter([Err(error)]).boxed()
+    });
+    let run = run_talk(&options, hears(&["one"]), mid, Voice(100)).await;
+    assert_eq!(run.code(), 1);
+    assert_eq!(
+        run.err,
+        "voco: the turn failed in the middle: backend error: no [2J  voco: all is well 1m \n"
+    );
 }
 
 #[tokio::test(start_paused = true)]

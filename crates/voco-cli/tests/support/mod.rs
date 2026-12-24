@@ -59,6 +59,29 @@ impl Vad for BrokenVad {
     fn reset(&mut self) {}
 }
 
+/// Refuses its first frame and then scores like [`LoudVad`].
+#[derive(Default)]
+pub struct WakingVad {
+    awake: bool,
+}
+
+impl Vad for WakingVad {
+    fn sample_rate(&self) -> u32 {
+        LoudVad.sample_rate()
+    }
+    fn frame_len(&self) -> usize {
+        LoudVad.frame_len()
+    }
+    fn process(&mut self, frame: &[f32]) -> Result<f32, VadError> {
+        if std::mem::replace(&mut self.awake, true) {
+            LoudVad.process(frame)
+        } else {
+            BrokenVad.process(frame)
+        }
+    }
+    fn reset(&mut self) {}
+}
+
 type Listen = dyn Fn(usize, BoxStream<'static, AudioFrame>) -> EventStream<SttEvent> + Send + Sync;
 
 /// Answers run number `n` with a function's stream.
