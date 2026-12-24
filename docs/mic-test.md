@@ -128,7 +128,12 @@ cargo run --release -p voco-mic-test --features microphone -- --save ~/voco-reco
 This makes the folder `voco-recordings` in your home folder, with one WAV file for
 each line you read: `quiet-01.wav` for the first line of the quiet round,
 `noise-01.wav` for the first of the noise round. They can be played in Finder. The
-sound check and a line you read again are not kept. Twenty lines take about 10 MB.
+sound check is not kept. Twenty lines take about 10 MB.
+
+A line is saved as soon as its result is shown, before you press Enter or type `r`
+or `q`. If you read it again, the new recording replaces the one before, which stays
+until then. So `q` and Ctrl-C leave a recording of every line whose result you have
+seen, also of the last one.
 
 - **The program sends the files nowhere.** What happens to them after that is up to
   you. Do not put the folder in Desktop, Documents or iCloud Drive: macOS may copy
