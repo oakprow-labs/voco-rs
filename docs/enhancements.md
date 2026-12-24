@@ -698,10 +698,29 @@ model computes a chunk.
 waiting in another, and needs the stream to end within a few milliseconds.
 
 **Options.** Drop the stream or send `TtsInput::Cancel`, which both take effect
-at once (recommended, no change); give `CancelToken` a way to register a waker,
-which changes `voco-core` and would serve every backend.
+at once, the second [unless much text is
+waiting](#phonon-a-cancel-behind-64-kib-of-waiting-text-waits) (recommended, no
+change); give `CancelToken` a way to register a waker, which changes `voco-core`
+and would serve every backend.
 
 **Source.** The Phonon run-loop pull request.
+
+### Phonon: a `Cancel` behind 64 KiB of waiting text waits
+
+**Limit.** A run reads its input ahead only while less than 64 KiB of text waits to
+be spoken (`TEXT_AHEAD` in `run.rs`). A `TtsInput::Cancel` that comes after that is
+read once less is waiting, and until then the voice goes on. The `CancelToken` and
+dropping the stream still end the run at once.
+
+**When it matters.** For a caller that uses the stage directly, cancels through the
+input and has sent about an hour of text ahead. `voco` and the engines cancel with
+the token.
+
+**Options.** Cancel with the `CancelToken` (works today, recommended); read ahead
+without a limit, which would let an endless input use up the memory.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-tts-phonon/src/run.rs`.
 
 ### Phonon: fast only when the program is built for AVX2
 
@@ -1264,18 +1283,19 @@ a flag for the limit; a longer limit for the first turn only.
 
 ### `voco` cannot set the threads of the text-to-speech model
 
-**Limit.** Phonon computes on [rayon](https://docs.rs/rayon)'s pool, as wide as the
-machine unless `RAYON_NUM_THREADS` is set before the program starts. `voco` only
-prints a warning: setting a variable of the running program is unsafe code, which the
-workspace forbids.
+**Limit.** Phonon computes on the thread pool of `xn`, the tensor crate under `ptts`.
+It is as wide as the machine unless `RAYON_NUM_THREADS` is set before the program
+starts. `voco` only prints a warning: setting a variable of the running program is
+unsafe code, which the workspace forbids.
 
 **When it matters.** On a machine with many cores that does other work too.
 
-**Options.** The user sets the variable (the documented rule, recommended); `rayon` as
-a direct dependency, to set the width of its pool at the start; a pool of its own for
-the model in `voco-tts-phonon`, if `ptts` allows it; `voco` starts itself again with the
-variable set, which needs no unsafe code, but on Windows leaves two processes, with
-Ctrl-C and the exit code to pass on.
+**Options.** The user sets the variable (the documented rule, recommended); `xn` as a
+direct dependency, at the version that `ptts` uses, to start its pool with
+[`start_pool_with`](https://docs.rs/crate/xn/0.2.16/source/src/threadpool.rs) before the
+model is opened; `voco` starts itself again with the variable set, which needs no unsafe
+code, but on Windows leaves two processes, with Ctrl-C and the exit code to pass on.
+Setting the width of rayon's own pool would not change the threads of the model.
 
 **Source.** The pull request that gave `voco` its models.
 

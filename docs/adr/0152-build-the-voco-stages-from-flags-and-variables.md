@@ -53,3 +53,5 @@ Status: proposed, 2026-12-24.
 - [tokio: `Runtime::shutdown_background`](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html#method.shutdown_background)
 - [tokio: `time::pause`](https://docs.rs/tokio/latest/tokio/time/fn.pause.html)
 - [tts-phonon.md](../tts-phonon.md), [stt-wenet.md](../stt-wenet.md), [cli.md](../cli.md)
+
+Edit (2026-12-24): the rejected option "`rayon` as a direct dependency to set the width of its pool" would not have worked. The model does not compute on rayon's pool but on that of `xn`, the tensor crate under `ptts`, which only reads the same variable ([xn 0.2.16, threadpool.rs](https://docs.rs/crate/xn/0.2.16/source/src/threadpool.rs), [utils.rs](https://docs.rs/crate/xn/0.2.16/source/src/utils.rs)). [enhancements.md](../enhancements.md), "Command line", has an option that would.
