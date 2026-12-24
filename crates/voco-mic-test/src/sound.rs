@@ -42,7 +42,8 @@ impl fmt::Display for Problem {
         f.write_str(match self {
             Self::NothingArrived => {
                 "The microphone sent nothing. If it was unplugged or switched off, connect it \
-                 again first."
+                 again first.\nIt also stops when another program changes its settings. Then just \
+                 try again."
             }
             Self::PureSilence => {
                 "The microphone gave pure silence. On a Mac this nearly always means that your \

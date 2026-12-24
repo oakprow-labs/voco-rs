@@ -229,8 +229,8 @@ impl CpalInput {
         self.input.channels
     }
 
-    /// Calls `input` with mono samples until this value is dropped. If the microphone is
-    /// unplugged, the calls stop without an error.
+    /// Calls `input` with mono samples until this value is dropped. The calls stop without an
+    /// error if the microphone is unplugged, or on macOS if another program changes its rate.
     ///
     /// Fails with [`AudioError::Device`] when the microphone does not start or runs already.
     /// macOS does not count missing permission as a failure: it delivers zeros.

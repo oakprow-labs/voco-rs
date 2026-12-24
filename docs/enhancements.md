@@ -229,9 +229,10 @@ Not a milestone yet: it waits on the owner's decision.
 
 **Limit.** `CpalInput`, which the [microphone test](mic-test.md) uses, does not
 report errors of a running stream. A moment of sound that the system drops shows
-only as a wrong word, and an unplugged microphone only when a recording stays
-empty. The channels are averaged before the test looks at them, so a voice that is
-distorted on one of two channels looks like a clean one at half the level.
+only as a wrong word. A microphone that is unplugged, or stopped because another
+program changed its rate, shows only when a recording stays empty. The channels
+are averaged before the test looks at them, so a voice that is distorted on one of
+two channels looks like a clean one at half the level.
 
 **When it matters.** If the test finds many wrong words on a busy computer, or
 with an audio interface that has the voice on one channel only. The program and

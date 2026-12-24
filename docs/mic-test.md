@@ -121,7 +121,7 @@ once, without a result. Neither leaves anything behind.
 | "Very quiet" or "Too loud" | Change the input volume in System Settings > Sound > Input, or move |
 | "You may have begun before NOW" or "pressed Enter before the last word was over" | Type `r` and read the line again |
 | "The channels are mixed into one" | Nothing, for most microphones. If you use a mixer or an audio interface that has your voice on one channel only, choose the Mac's own microphone |
-| "sent nothing" or "does not open" | The microphone was unplugged or switched off, or its battery is empty. Connect it, wait a few seconds and press Enter, or type `m` for another one. The test goes on at the same line |
+| "sent nothing" or "does not open" | The microphone was unplugged or switched off, its battery is empty, or another program, such as a video call, changed its settings. Connect it or close that program, wait a few seconds and press Enter, or type `m` for another one. The test goes on at the same line |
 | "No microphone was found" | Connect one and press Enter |
 | An error that names `model-streaming.onnx` or `tokens.txt` | The file is missing or damaged. Repeat step 4 |
 
