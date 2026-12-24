@@ -41,7 +41,8 @@ LibriSpeech ASR corpus
 
 WeNet U2++ conformer for LibriSpeech
   The WeNet project and its contributors.
-  Licensed under CC BY 4.0, the licence of its training data, the LibriSpeech corpus credited above: https://creativecommons.org/licenses/by/4.0/legalcode
+  Licence: WeNet states that its pretrained LibriSpeech model follows CC BY 4.0, the licence of the LibriSpeech corpus credited above: https://creativecommons.org/licenses/by/4.0/legalcode
+  The converted files that crates/voco-stt-wenet uses state no licence of their own, so CC BY 4.0 is inferred for them and not confirmed.
   Source: https://github.com/wenet-e2e/wenet (licence statement: docs/pretrained_models.md)
   Changes: converted to ONNX, and in one file rounded to 8 bits, by the Hugging Face user csukuangfj: https://huggingface.co/csukuangfj/sherpa-onnx-en-wenet-librispeech
   The model files are listed in crates/voco-stt-wenet/src/files.rs. They are not included in this repository and are not redistributed; whoever uses the crate downloads them from the address above.

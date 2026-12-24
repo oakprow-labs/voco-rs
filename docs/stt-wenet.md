@@ -26,9 +26,9 @@ own. This crate is on `gpullela/dev`, so the next release contains it unless
 someone acts. Before `gpullela/dev` is frozen for a release, do one of these:
 
 1. Tick both boxes, in a pull request that says how each was settled. The same
-   pull request takes the words about the hold out of this page, the crate's
-   rustdoc, the README (feature list and crate table),
-   [enhancements.md](enhancements.md#speech-to-text) and
+   pull request takes the words about the hold and the unconfirmed licence out of
+   this page, the crate's rustdoc, `NOTICE`, the README (feature list and crate
+   table), [enhancements.md](enhancements.md#speech-to-text) and
    [known-limits.md](known-limits.md). The crate may then be released. It is
    still not the final pick.
 2. Take the crate out, in a pull request into `gpullela/dev`:

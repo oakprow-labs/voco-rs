@@ -9,13 +9,21 @@ Every contributor other than the project owner must agree to the
 [Contributor License Agreement](CLA.md) before a contribution can be merged.
 
 The design is in [docs/spec.md](docs/spec.md). Work is picked from the
-milestone checklist in [docs/plan.md](docs/plan.md), and progress is in
-[docs/STATUS.md](docs/STATUS.md). Tick a milestone's box in the PR that
+milestone checklist in [docs/plan.md](docs/plan.md). What works now is in the
+Status section of [README.md](README.md); [docs/STATUS.md](docs/STATUS.md)
+describes the last release only. Tick a milestone's box in the PR that
 finishes it. Design choices go in `docs/adr/<number>-<plain-name>.md`, one file
 per pull request (its number, four digits), with the alternative you rejected;
 a changed existing test is explained in
 [docs/test-changes.md](docs/test-changes.md); a known limit that no milestone
 covers goes in [docs/enhancements.md](docs/enhancements.md).
+
+Branch from `gpullela/dev`, not from `main`, and open the pull request into
+`gpullela/dev`; `main` changes only with a release.
+[Sign every commit](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits):
+both branches refuse a commit without a verified signature. Leave
+`docs/STATUS.md` and `CHANGELOG.md` alone, because only the release step changes
+them.
 
 Before you open a pull request, run the checks CI runs:
 
@@ -31,10 +39,13 @@ On Linux, `--all-features` needs the ALSA development package for the optional
 Fedora, `alsa-lib` on Arch. Without it, leave out `--all-features`; only the
 code for real microphones and speakers is then not checked.
 
+The tests also need Python 3 on `PATH` as `python3`. Without it some
+`voco-adapter` tests fail, and the tests that check against a Python program
+skip themselves but still count as passed. `cargo deny` is a separate tool:
+`cargo install --locked cargo-deny` installs it.
+
 Dependencies must be under a licence that `deny.toml` allows (MIT, Apache-2.0,
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0), and should be few.
-
-Outside contributions are not open yet: pull requests from anyone who is not a member of the organisation are closed automatically.
 
 ## Nightly checks
 

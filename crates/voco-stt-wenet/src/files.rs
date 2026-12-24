@@ -39,8 +39,9 @@ impl WenetModel {
 
 /// One file of a [`WenetModel`], pinned to exact contents.
 ///
-/// The model is WeNet's U2++ conformer for LibriSpeech, converted to ONNX. It is under
-/// [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the credits are in `NOTICE`.
+/// The model is WeNet's U2++ conformer for LibriSpeech, converted to ONNX. WeNet gives its
+/// licence as [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The converted files state
+/// none, see `docs/stt-wenet.md`. The credits are in `NOTICE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ModelFile {
