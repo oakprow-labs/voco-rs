@@ -106,20 +106,20 @@ impl Overlap {
             text.clear();
         }
         let elapsed = millis(now - self.paused_at);
-        let spoken = millis(self.lasted).min(elapsed.max(options.overlap.min_speech_ms()));
-        let at = if text.is_empty() {
-            spoken.min(elapsed)
+        let at_once = if text.is_empty() {
+            0
         } else {
-            spoken
+            options.overlap.min_speech_ms()
         };
+        let at = millis(self.lasted).min(elapsed.max(at_once));
         let mut report = vec![(at, OverlapInput::Transcript { text })];
         let no_more_words = complete || last_call;
         if let Some(closed_at) = self.hearing.closed_at
             && (no_more_words || now - closed_at >= options.overlap_stt_limit)
         {
-            let at = if no_more_words { u64::MAX } else { elapsed };
-            report.push((spoken, OverlapInput::SpeechStopped));
-            report.push((at, OverlapInput::Tick));
+            report.push((at, OverlapInput::SpeechStopped));
+            let waited = if no_more_words { u64::MAX } else { elapsed };
+            report.push((waited, OverlapInput::Tick));
         }
         report
     }
