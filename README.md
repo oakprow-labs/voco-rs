@@ -9,7 +9,7 @@
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
-[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md) · [Plan](docs/plan.md) · [Decisions](docs/adr/) · [Enhancements](docs/enhancements.md)
+[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/README.md#status) · [Plan](docs/plan.md) · [Decisions](docs/adr/) · [Enhancements](docs/enhancements.md)
 
 </div>
 
@@ -113,12 +113,13 @@ from 60%, Partial below that, Missing at 0.
 [docs/PROGRESS.md](docs/PROGRESS.md) gives the evidence for every tile and how
 the score is weighted.
 
-[docs/STATUS.md](docs/STATUS.md) has the details as of this branch. Work in
-progress lands on `gpullela/dev` first; its
-[STATUS.md](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md)
-is the live view, and [docs/plan.md](docs/plan.md) is the checklist this table
-follows. [docs/known-limits.md](docs/known-limits.md) lists the known limits of
-the next release.
+Work lands on `gpullela/dev` first, and the
+[Status section of its README](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/README.md#status)
+is the live view. [docs/STATUS.md](docs/STATUS.md) describes the last release,
+because only the release step updates it. [docs/plan.md](docs/plan.md) is the
+checklist this table follows. [docs/known-limits.md](docs/known-limits.md) lists
+the known limits of each release; those of newer work are in
+[docs/enhancements.md](docs/enhancements.md).
 
 ## How it fits together
 
@@ -217,8 +218,7 @@ any part of voco-rs, pass on the licence text or its URL and the
 licence does not cover can get in touch at <team@oakprow.com>. Earlier commits
 and releases keep the licence they were published under.
 
-[docs/STATUS.md](docs/STATUS.md) is the source of truth for progress, and the
-API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
+The API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
 [M3](docs/api-m3.md), [M3b wire format](docs/api-m3b-wire.md),
 [M3b session facade](docs/api-m3b-ffi.md), [M4](docs/api-m4.md),
 [M4a](docs/api-m4a.md), [M5](docs/api-m5.md), [M5a](docs/api-m5a.md),

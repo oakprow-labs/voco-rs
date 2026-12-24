@@ -9,8 +9,9 @@ Every contributor other than the project owner must agree to the
 [Contributor License Agreement](CLA.md) before a contribution can be merged.
 
 The design is in [docs/spec.md](docs/spec.md). Work is picked from the
-milestone checklist in [docs/plan.md](docs/plan.md), and progress is in
-[docs/STATUS.md](docs/STATUS.md). Tick a milestone's box in the PR that
+milestone checklist in [docs/plan.md](docs/plan.md). What works now is in the
+Status section of [README.md](README.md); [docs/STATUS.md](docs/STATUS.md)
+describes the last release only. Tick a milestone's box in the PR that
 finishes it. Design choices go in `docs/adr/<number>-<plain-name>.md`, one file
 per pull request (its number, four digits), with the alternative you rejected;
 a changed existing test is explained in

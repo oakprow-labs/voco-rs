@@ -9,7 +9,8 @@ coding agent.
 
 1. [docs/spec.md](docs/spec.md): the design, component choices and milestones.
 2. [docs/plan.md](docs/plan.md): the milestone checklist.
-3. [docs/STATUS.md](docs/STATUS.md): where the project stands.
+3. The Status section of [README.md](README.md): what works now.
+   [docs/STATUS.md](docs/STATUS.md) describes the last release only.
 4. The `docs/api-m*.md` notes: names and shapes already chosen.
 
 ## Working

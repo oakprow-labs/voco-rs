@@ -9,7 +9,8 @@ rcad-kernel's guide.
 The README is the front page. A reader should learn three things in under a
 minute: what voco-rs is, what works today, and how it is built. Detail belongs
 in docs/: [spec.md](spec.md) for the design and milestones,
-[STATUS.md](STATUS.md) for progress, [plan.md](plan.md) for the checklist.
+[PROGRESS.md](PROGRESS.md) for what works, [STATUS.md](STATUS.md) for the last
+release, [plan.md](plan.md) for the checklist.
 Link to them rather than copy them.
 
 ## Sections, in order
