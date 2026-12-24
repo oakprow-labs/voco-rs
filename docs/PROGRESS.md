@@ -54,7 +54,7 @@ Overall score: 55%.
 | Core and turns | Event bus numbering events by turn and sequence | M2 | verified | `crates/voco-core/tests/bus.rs:7` |
 | Core and turns | Turn manager state machine | M2 | verified | `crates/voco-core/tests/turns.rs:23` |
 | Core and turns | Cancelling a turn drops its late events | M2 | verified | `crates/voco-core/tests/cancellation.rs:43` |
-| Audio engine | Playback buffer with a played-frame counter, on the fake device | M3 | verified | `crates/voco-audio/tests/engine.rs:81` |
+| Audio engine | Playback buffer with a played-frame counter, on the fake device | M3 | verified | `crates/voco-audio/tests/engine.rs:91` |
 | Audio engine | Resampling to 16 kHz | M3 | verified | `crates/voco-audio/tests/resampler.rs:44` |
 | Audio engine | Ten-minute loopback on the fake device: no underruns, counter exact | M3 | verified | `crates/voco-audio/tests/loopback.rs:128` |
 | Audio engine | `cpal` backend on a real device (the test skips when there is none; the hardware run waits for the validation day) | M3 | partial | `crates/voco-audio/tests/cpal.rs:39` |
@@ -74,7 +74,7 @@ Overall score: 55%.
 | Middles | OpenAI-compatible streaming middle, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never a real provider | M5 | peer-checked | `crates/voco-mid-openai-compat/tests/stdlib_peer.rs:98` |
 | Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8`, `crates/voco-mid-openai-compat/tests/cancel_buffered.rs:8` |
 | Bindings | Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser | M3b | peer-checked | `crates/voco-wire/tests/variants.rs:166` |
-| Bindings | C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file | M3b | peer-checked | `crates/voco-capi/tests/ctypes_peer.rs:132` |
+| Bindings | C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file | M3b | peer-checked | `crates/voco-capi/tests/ctypes_peer.rs:133` |
 | Bindings | Python package | M3b | missing | none: not started |
 | Bindings | Node package | M3b | missing | none: not started |
 | Bindings | WASM build | M3b | missing | none: not started |
