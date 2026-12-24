@@ -57,6 +57,16 @@ Type each command into the Terminal app and press Enter.
 
    Once that branch has been merged, use `gpullela/dev` in its place.
 
+   If `git clone` says that `voco-rs` already exists, you have the code from
+   before. Bring it up to date instead:
+
+   ```bash
+   cd ~/voco-rs
+   git fetch
+   git switch aws/mic-test-1
+   git pull
+   ```
+
 4. **Get the model.** Two files, 145 MB, into the folder `voco-wenet` in your home
    folder.
 
