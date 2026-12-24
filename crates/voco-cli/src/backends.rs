@@ -116,8 +116,15 @@ fn about_middle(middle: &Middle) -> String {
         Middle::Echo => "Middle: scripted, it repeats the words at once, so its row is not that \
                          of a language model"
             .into(),
-        Middle::OpenAiCompat { model, .. } => {
-            format!("Middle: the language model {model} on an OpenAI-compatible server")
+        Middle::OpenAiCompat { model, system, .. } => {
+            let instructions = if system.is_some() {
+                ", with instructions"
+            } else {
+                ""
+            };
+            format!(
+                "Middle: the language model {model} on an OpenAI-compatible server{instructions}"
+            )
         }
     }
 }

@@ -147,6 +147,9 @@ time, so take the times as rough:
   too low by the time that a model needs. With a server, name what it runs on too, for
   example `--hardware "Ryzen 7 5800X, model on an RTX 3090"`: `voco` knows only its own
   machine.
+- **Instructions make every prompt longer,** and a longer prompt can take more time. So
+  with `--system` the line about the middle ends in "with instructions". The report does
+  not show their text.
 - **A server may remember a prompt.** `--repeat` sends the same words again, which some
   servers then answer faster.
 - **Without a model** a stand-in takes its place, and the report says so. Its row tells
