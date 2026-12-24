@@ -364,21 +364,22 @@ impl Session<'_> {
             format.sample_rate,
             format.channels
         )?;
-        let mut all = Tally::default();
         for round in rounds.iter().filter(|round| !round.readings.is_empty()) {
-            let tally = Tally::of(&round.readings);
+            let (wrong, said) = wrong_of_said(&round.readings);
+            let count = |kind: fn(&Change) -> bool| {
+                let changes = round.readings.iter().flat_map(|r| &r.comparison.changes);
+                changes.filter(|change| kind(change)).count()
+            };
             let lines = round.readings.len();
             let above = round.readings.iter().map(|r| r.above_background_db);
             writeln!(
                 self.out,
-                "{}: {} of {} words wrong ({} misheard, {} missing, {} added), {} read again, \
-                 {lines} of {} lines, voice about {:.0} dB above the background",
+                "{}: {wrong} of {said} words wrong ({} misheard, {} missing, {} added), {} read \
+                 again, {lines} of {} lines, voice about {:.0} dB above the background",
                 round.name,
-                tally.wrong(),
-                tally.said,
-                tally.misheard,
-                tally.missing,
-                tally.added,
+                count(|change| matches!(change, Change::Misheard { .. })),
+                count(|change| matches!(change, Change::Missing(_))),
+                count(|change| matches!(change, Change::Added(_))),
                 round.read_again,
                 LINES.len(),
                 above.sum::<f32>() / lines as f32,
@@ -386,10 +387,9 @@ impl Session<'_> {
             for (number, reading) in (1..).zip(&round.readings) {
                 writeln!(self.out, "  {number}. {}", or_nothing(&reading.heard))?;
             }
-            all = all.plus(&tally);
         }
         if rounds.iter().all(|round| !round.readings.is_empty()) {
-            let (wrong, said) = (all.wrong(), all.said);
+            let (wrong, said) = wrong_of_said(rounds.iter().flat_map(|round| &round.readings));
             writeln!(self.out, "both rounds: {wrong} of {said} words wrong")?;
         }
         writeln!(
@@ -401,43 +401,14 @@ impl Session<'_> {
     }
 }
 
-/// Word counts of one round or of both.
-#[derive(Default)]
-struct Tally {
-    said: usize,
-    misheard: usize,
-    missing: usize,
-    added: usize,
-}
-
-impl Tally {
-    fn of(readings: &[Reading]) -> Self {
-        let mut tally = Self::default();
-        for Reading { comparison, .. } in readings {
-            tally.said += comparison.said;
-            for change in &comparison.changes {
-                match change {
-                    Change::Misheard { .. } => tally.misheard += 1,
-                    Change::Missing(_) => tally.missing += 1,
-                    Change::Added(_) => tally.added += 1,
-                }
-            }
-        }
-        tally
-    }
-
-    fn plus(self, other: &Self) -> Self {
-        Self {
-            said: self.said + other.said,
-            misheard: self.misheard + other.misheard,
-            missing: self.missing + other.missing,
-            added: self.added + other.added,
-        }
-    }
-
-    fn wrong(&self) -> usize {
-        self.misheard + self.missing + self.added
-    }
+fn wrong_of_said<'a>(readings: impl IntoIterator<Item = &'a Reading>) -> (usize, usize) {
+    readings.into_iter().fold((0, 0), |(wrong, said), reading| {
+        let Comparison {
+            changes,
+            said: words,
+        } = &reading.comparison;
+        (wrong + changes.len(), said + words)
+    })
 }
 
 fn or_nothing(heard: &str) -> &str {
