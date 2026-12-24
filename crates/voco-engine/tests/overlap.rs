@@ -388,8 +388,16 @@ async fn a_sound_after_one_that_lasted_too_long_gets_none_of_its_audio() {
 
 #[tokio::test(start_paused = true)]
 async fn a_pause_does_not_count_towards_the_limits_of_the_reply() {
-    // The reply starts at 2650 ms, is over at 4880 ms and stands still for 380 ms.
-    for (max_reply, ok) in [(2240, true), (2230, true), (2220, false)] {
+    // The reply starts at 2650 ms, is over at 4880 ms and stands still from 3300 to 3680 ms. The
+    // last limit would run out in the pause, at 3450 ms, if the pause counted.
+    let completed = (5260, TurnOutcome::Completed);
+    let cut_off = |ended, limit| (ended, timed_out(EngineStage::Playback, limit));
+    for (max_reply, expected) in [
+        (2240, completed.clone()),
+        (2230, completed),
+        (2220, cut_off(5250, 2220)),
+        (800, cut_off(3830, 800)),
+    ] {
         let out = Setup {
             options: options()
                 .with_max_reply(ms(max_reply))
@@ -399,11 +407,6 @@ async fn a_pause_does_not_count_towards_the_limits_of_the_reply() {
         .run(9000)
         .await;
         let (ended, _, outcome, _) = out.turns().remove(0);
-        let expected = if ok {
-            (5260, TurnOutcome::Completed)
-        } else {
-            (5250, timed_out(EngineStage::Playback, max_reply))
-        };
         assert_eq!((ended, outcome), expected, "{max_reply}");
     }
 }
