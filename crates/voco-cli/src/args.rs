@@ -190,9 +190,11 @@ pub fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Comm
 /// follows an `=`, which may be a key.
 fn repeated(arg: impl AsRef<OsStr>) -> String {
     let arg = arg.as_ref().to_string_lossy();
+    // An address may come right after a flag, if the space is missing. No flag has a `:`.
+    let is_flag = |name: &str| name.starts_with('-') && !name.contains(':');
     match arg.split_once('=') {
         // The `@` may be the end of a password that has the `=` in it.
-        Some((name, value)) if value.contains('@') && !name.starts_with('-') => HIDDEN.into(),
+        Some((name, value)) if value.contains('@') && !is_flag(name) => HIDDEN.into(),
         Some((name, _)) => hidden::address(&format!("{name}={HIDDEN}")),
         None => hidden::address(&arg),
     }

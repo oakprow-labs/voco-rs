@@ -261,6 +261,14 @@ fn a_refusal_hides_every_value_after_an_equals_sign() {
         ("k=secret@secret", "[hidden]"),
         ("http://me:secret=secret@a", "[hidden]"),
         ("secret==@a", "[hidden]"),
+        // This may be one too, after a flag without its space.
+        ("--llm-urlhttp://me:secret=secret@a", "[hidden]"),
+        ("--llm-urlme:secret=secret@a", "[hidden]"),
+        ("-http://me:secret=secret@a", "[hidden]"),
+        (
+            "--llm-urlhttp://me:secret@a/k=secret",
+            "[hidden]@a/k=[hidden]",
+        ),
     ] {
         let flag = format!("unknown flag {shown}");
         assert_eq!(refused(&["talk", arg]), flag);
