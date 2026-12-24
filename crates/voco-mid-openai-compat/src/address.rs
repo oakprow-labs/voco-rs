@@ -26,9 +26,8 @@ pub(crate) fn check(address: &str) -> Result<(), Error> {
         return Err(refuse("it has brackets without an IPv6 address in them"));
     }
     let server = authority.as_str().rsplit('@').next().unwrap_or_default();
-    let port = server.strip_prefix(host).unwrap_or_default();
-    // The client would use port 80 or 443 instead.
-    if !matches!(port, "" | ":") && authority.port().is_none() {
+    // The client would use port 80 or 443 instead, or leave out text in front of the port.
+    if !is_port(server.strip_prefix(host).unwrap_or_default()) {
         return Err(refuse("its port is not a number up to 65535"));
     }
     // The client would not send them, but write them to its debug log.
@@ -38,6 +37,15 @@ pub(crate) fn check(address: &str) -> Result<(), Error> {
         ));
     }
     Ok(())
+}
+
+/// Whether `rest`, all that follows the host, is empty, `:`, or `:` and the digits of a port.
+fn is_port(rest: &str) -> bool {
+    let Some(port) = rest.strip_prefix(':') else {
+        return rest.is_empty();
+    };
+    // `parse` alone would take a `+` too.
+    port.is_empty() || port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
 }
 
 /// Whether `host` is an IPv6 address in brackets. The name of an interface may follow it after a `%`, as in `[fe80::1%eth0]`.
