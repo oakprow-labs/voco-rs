@@ -174,7 +174,13 @@ them all.
 
 ## Building and testing
 
-Use the stable Rust toolchain. CI runs:
+Use the stable Rust toolchain. On Linux, `--all-features` also needs the ALSA
+development package for the optional `cpal` feature: `libasound2-dev` on Debian
+and Ubuntu, `alsa-lib-devel` on Fedora, `alsa-lib` on Arch. Without it, leave
+out `--all-features`; only the code for real microphones and speakers is then
+not checked.
+
+CI runs:
 
 ```bash
 cargo fmt --all --check
