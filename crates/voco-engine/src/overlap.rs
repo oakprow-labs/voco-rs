@@ -79,6 +79,12 @@ impl Overlap {
         }
     }
 
+    /// Whether audio up to stream time `until` may be listened to at `now`. What follows this
+    /// sound may be the next one, which ends the wait for the transcript of this one.
+    pub(crate) fn admits(&self, until: Duration, now: Instant) -> bool {
+        self.hearing.closed_at.is_none() || until.saturating_sub(self.from) <= now - self.paused_at
+    }
+
     /// What the conversation has to know at `now`, with the time since the pause.
     ///
     /// The stop is held back until the transcript is complete or its limit has passed, and time

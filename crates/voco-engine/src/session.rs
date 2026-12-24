@@ -244,7 +244,11 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
                         .is_none_or(|at| now - at >= self.engine.options.listen_delay)
             }
             Phase::Hearing(hearing) => hearing.closed_at.is_none(),
-            Phase::Replying(_) => self.full_duplex,
+            Phase::Replying(reply) => {
+                let next = self.frame_time(self.frames + 1);
+                let admits = |overlap: &Overlap| overlap.admits(next, now);
+                self.full_duplex && reply.overlap.as_ref().is_none_or(admits)
+            }
         }
     }
 
