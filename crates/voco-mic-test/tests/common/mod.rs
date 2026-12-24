@@ -280,3 +280,15 @@ pub fn run_test(studio: &Studio, stt: &FakeStt, steps: Vec<Step>) -> (Result<(),
     );
     (ended, String::from_utf8(out).unwrap())
 }
+
+/// The part of the output that is meant to be pasted.
+pub fn summary(printed: &str) -> &str {
+    let (_, rest) = printed.split_once("--- copy from here ---").unwrap();
+    rest.split_once("--- to here ---").unwrap().0
+}
+
+/// The steps of a full test that goes well.
+pub fn all() -> Vec<Step> {
+    let round = LINE.repeat(LINES.len());
+    [&BEGIN[..], &round, &[ENTER], &round].concat()
+}
