@@ -106,7 +106,7 @@ async fn a_word_that_interrupts_is_answered_once_its_hold_is_over() {
 #[tokio::test(start_paused = true)]
 async fn what_the_user_adds_before_the_hold_is_over_is_part_of_the_turn() {
     // The hold is over at 4000 ms. What the user adds takes 100 ms to confirm.
-    for pre_roll in [300, 1000] {
+    for pre_roll in [0, 300, 1000] {
         for (pause, joined) in [
             (330, true),
             (400, true),
@@ -161,7 +161,11 @@ async fn what_the_user_adds_before_the_hold_is_over_is_part_of_the_turn() {
             // Either way it is heard whole, and with nothing of the word before it.
             let lengths = audio.try_iter().map(|(n, samples)| {
                 let loud = samples.iter().filter(|sample| **sample > 0.1).count();
-                (n, samples.len() / 16 >= 600 + 300, loud / 16)
+                (
+                    n,
+                    samples.len() as u64 / 16 >= 600 + pre_roll.min(300),
+                    loud / 16,
+                )
             });
             assert_eq!(lengths.last(), Some((2, true, 600)), "{pause}, {pre_roll}");
         }
