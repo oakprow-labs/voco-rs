@@ -11,7 +11,8 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("voco-fetch: {message}");
+            // If nobody can read this, the exit code still tells.
+            _ = writeln!(io::stderr(), "voco-fetch: {message}");
             ExitCode::FAILURE
         }
     }
@@ -37,8 +38,8 @@ fn fetch_all(
     manifest: Manifest,
     cache: Cache,
     fetcher: impl Fetcher,
-    _out: &mut impl Write,
-    _err: &mut impl Write,
+    out: &mut impl Write,
+    err: &mut impl Write,
 ) -> Result<(), String> {
     let allowed = LicenseAllowList::default();
     manifest
@@ -53,11 +54,11 @@ fn fetch_all(
             Ok(entry) => report.entries.push(entry),
             Err(error) => {
                 failures += 1;
-                eprintln!("voco-fetch: {clip}: {error}");
+                _ = writeln!(err, "voco-fetch: {clip}: {error}");
             }
         }
     }
-    print!("{report}");
+    write!(out, "{report}").map_err(|e| format!("cannot print what was fetched: {e}"))?;
     if failures == 0 {
         return Ok(());
     }
