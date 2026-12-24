@@ -134,7 +134,7 @@ async fn only_cleaned_audio_is_listened_to() {
 async fn a_far_end_that_is_ahead_goes_in_as_early_as_it_can() {
     let periods = [(1, 1), (3, 1), (0, 2), (2, 0), (1, 3), (1, 1)];
     let (aec, log) = copying();
-    let events = run_by_hand(aec, EngineConfig::default(), &periods).await;
+    let events = run_by_hand(&mut cleaning(aec), EngineConfig::default(), &periods).await;
     let calls = ["r", "fc", "fffc", "cc", "ff", "fccc", "fc"];
     assert_eq!(log.calls(), calls.concat());
     assert_eq!(events, []);
@@ -144,7 +144,7 @@ async fn a_far_end_that_is_ahead_goes_in_as_early_as_it_can() {
 async fn a_gap_in_the_far_end_while_nothing_is_captured_loses_no_speech() {
     let queues = EngineConfig::default().with_far_end_capacity_frames(1600);
     let (aec, log) = copying();
-    let events = run_by_hand(aec, queues, &[(1, 1), (11, 0), (1, 1)]).await;
+    let events = run_by_hand(&mut cleaning(aec), queues, &[(1, 1), (11, 0), (1, 1)]).await;
     assert_eq!(log.calls(), "rfcrfc");
     assert_eq!(events, []);
 }
@@ -204,15 +204,7 @@ async fn audio_from_before_the_run_does_not_reach_the_canceller() {
 #[tokio::test]
 async fn each_run_starts_the_canceller_afresh() {
     let (aec, log) = copying();
-    let mut engine = FullDuplexEngine::new(
-        answering_stt("hi"),
-        quiet_mid(),
-        speaking_tts(),
-        LoudVad,
-        aec,
-        options(),
-    )
-    .unwrap();
+    let mut engine = cleaning(aec);
     let mut device = FakeDevice::new(DeviceConfig::default());
     let mut audio = AudioEngine::start(&mut device, EngineConfig::default()).unwrap();
     let stop = CancelToken::new();
@@ -405,6 +397,19 @@ async fn a_refusal_once_the_user_is_done_harms_no_turn() {
     assert_eq!(out.outcomes(), vec![TurnOutcome::NoSpeech; 2]);
     let report = |at| (at, EngineEvent::AecFailed { error: refused() });
     assert_eq!(reports(&out), [report(2630), report(6647)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_run_reports_a_broken_canceller_anew() {
+    // The fake refuses what is captured while nothing is played. It does so twice in a row, then
+    // it cleans one frame and refuses the next.
+    let periods = [(0, 1), (0, 1), (1, 2)];
+    let mut engine = cleaning(copying().0);
+    for _ in 0..3 {
+        let events = run_by_hand(&mut engine, EngineConfig::default(), &periods).await;
+        let error = backend("backend error: captured before its far end");
+        assert_eq!(events, vec![EngineEvent::AecFailed { error }; 2]);
+    }
 }
 
 #[test]

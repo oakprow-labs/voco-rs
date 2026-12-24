@@ -74,14 +74,18 @@ impl AudioDevice for ByHand {
     }
 }
 
-/// Runs an engine on a silent device that every 10 ms plays and captures so many periods.
+/// A full-duplex engine that has nothing to say.
+pub fn cleaning(aec: FakeAec) -> FullDuplexEngine<LoudVad, FakeAec> {
+    let (stt, mid, tts) = (answering_stt("hi"), quiet_mid(), speaking_tts());
+    FullDuplexEngine::new(stt, mid, tts, LoudVad, aec, options()).unwrap()
+}
+
+/// One run of `engine` on a silent device that every 10 ms plays and captures so many periods.
 pub async fn run_by_hand(
-    aec: FakeAec,
+    engine: &mut FullDuplexEngine<LoudVad, FakeAec>,
     queues: EngineConfig,
     periods: &[(usize, usize)],
 ) -> Vec<EngineEvent> {
-    let (stt, mid, tts) = (answering_stt("hi"), quiet_mid(), speaking_tts());
-    let mut engine = FullDuplexEngine::new(stt, mid, tts, LoudVad, aec, options()).unwrap();
     let mut device = ByHand::default();
     let mut audio = AudioEngine::start(&mut device, queues).unwrap();
     let stop = CancelToken::new();
