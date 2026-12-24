@@ -15,9 +15,10 @@
 //!   begins and closes the audio stream when the user's turn is over, which is when the silence
 //!   has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks. A sound over
 //!   the reply is a run of its own, whose audio closes as soon as the endpointer reports the end
-//!   of the sound. The reply stands still until that run ends. If its words interrupt the reply
-//!   while the user is still speaking, the run goes on as that of the next turn, and its audio
-//!   closes when that turn is over.
+//!   of the sound. The reply stands still until that run ends. If its words interrupt the reply,
+//!   the run is the first of the next turn. If its audio is still open, it goes on until that turn
+//!   is over. If it is closed and the user goes on, a second run gets the rest, and the texts of
+//!   both are joined. The first may still be computing then.
 //! - **End the stream promptly after the last `Final`.** The transcript is every `Final` of the
 //!   run, joined, and it is complete only when the backend ends its stream: until then the user
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its

@@ -26,19 +26,22 @@ use crate::{EngineEvent, EngineOptions};
 ///
 /// - After noise, and after a backchannel such as "mm-hm", the reply goes on where it stopped.
 /// - An interruption ends the turn with [`TurnOutcome::Interrupted`](crate::TurnOutcome). The
-///   history keeps the phrases of the reply that were heard to their end. If the user is still
-///   speaking, what they have said and what follows is the next turn, which begins at once.
+///   history keeps the phrases of the reply that were heard to their end. What the user has said
+///   and what follows is the next turn, which begins at once.
 ///
-/// **An interruption that is over before it is known to be one is not answered yet.** A single
-/// "stop" is one: its words mostly come only once the endpointer has reported the end of it. So is
-/// speech that was not listened to any longer by then, as the next paragraph says. Such an
-/// interruption ends the reply, what is left of it is ignored, and what the user says after a
-/// pause is the next turn.
+/// The end of a sound closes the audio of its run, and the words of a short one such as "stop"
+/// mostly come only then. It is a turn like any other all the same: it is over once the silence,
+/// from the end of the word on, has lasted as long as the
+/// [`TurnEndDetector`](voco_vad::TurnEndDetector) asks. That may be so by the time the words are
+/// there. If the user goes on before the turn is over, a second run hears that, and the turn has
+/// the words of both. What they add before it is known that they have interrupted is part of the
+/// turn too, however long the silence was.
 ///
 /// A sound is listened to for as long as the minimum speech and the resume timeout of
 /// [`OverlapConfig`](voco_core::OverlapConfig) together, from the pause of the reply on: 2.5 s by
 /// default. If it still goes on then and has no words yet, it is noise at once. What is left of
-/// it is ignored until there is a pause in it.
+/// it is ignored until there is a pause in it. If it turns out to be an interruption, a second run
+/// hears what is left of it.
 ///
 /// Once the endpointer has reported the end of a sound, its words are waited for until the
 /// speech-to-text stage has finished, but not for longer than this:
