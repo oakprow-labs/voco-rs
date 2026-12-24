@@ -18,6 +18,10 @@ use crate::{EngineEvent, EngineOptions};
 /// speech-to-text stage. With headphones there is no echo, and
 /// [`PassthroughAec`](voco_aec::PassthroughAec) leaves the capture as it is.
 ///
+/// Without headphones, the speaker and the microphone should be one device, or share a clock.
+/// Nothing here corrects for two clocks that drift apart: the canceller then leaves some of the
+/// agent's voice in, and the agent may pause or cut off its own reply.
+///
 /// # A sound over the reply
 ///
 /// The reply pauses as soon as the endpointer has confirmed a sound, and the speech-to-text

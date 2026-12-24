@@ -357,6 +357,58 @@ version and turn optimising on once it fails (recommended); report the case to
 
 **Source.** M7 part 2 PR; `crates/voco-aec/tests/sonora.rs`; [api-m7.md](api-m7.md), "Part 2".
 
+### The agent can hear itself if speaker and microphone have two clocks
+
+**Limit.** Two devices never count time equally fast, so the echo keeps moving
+against what was played. Nothing corrects for that. With three kinds of noise, the
+echo that `SonoraAec` left was 43 to 51 dB down on one clock, 19 to 39 dB at a
+difference of 50 ppm (50 millionths), 15 to 35 dB at 100 ppm and 0.5 to 12 dB at
+500 ppm. In 40 minutes of simulated talk through `FullDuplexEngine`, with four
+voices, about 144 replies and nobody speaking over them, the agent cut off this
+many of its own replies:
+
+| Difference | Replies cut off |
+|---|---|
+| none | 2, both in the first seconds, while the canceller adapts |
+| 20 ppm | 3 |
+| 50 ppm | 13 one way, 17 the other |
+| 100 ppm | 66 |
+
+The simulated microphone had noise at -60 dBFS. With more noise it was fewer.
+
+**When it matters.** With the speakers of a computer and a USB microphone, or any
+other two devices. `CpalDevice` opens the system's default output and input, which
+can be two. How far apart real pairs are has not been measured here;
+[a paper on the problem](https://arxiv.org/html/2507.05399v1) simulates up to
+150 ppm.
+
+**Options.** Work out the difference from how much audio each side delivers over
+time, and resample one side before the canceller (recommended, not tried yet); until
+then use one device for both, or headphones with `PassthroughAec`, as the docs of
+`SonoraAec` say. The `has_clock_drift` setting of `sonora` is not enough: it changed
+nothing at 50 and 100 ppm.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-engine/src/microphone.rs`.
+
+### `SonoraAec` does not find a delay over 500 ms
+
+**Limit.** The canceller removes an echo that comes about 3 to 508 ms after the
+sound was played. An earlier or later one stays in, and no error says so. In a
+simulated talk with a delay of 510 ms, the agent cut itself off about every 3 s.
+
+**When it matters.** With speakers that add much delay of their own, as some
+wireless ones may. Real devices add at least their buffers, so the lower end should
+not matter.
+
+**Options.** Raise `delay.num_filters` in `sonora`'s `EchoCanceller3Config` from 5
+(recommended, once someone has such speakers): with 10, delays up to 987 ms were
+found, at a cost in CPU time that was not measured; headphones with
+`PassthroughAec`.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-aec/src/sonora.rs`.
+
 ## Test data
 
 ### No VCTK clip
