@@ -18,6 +18,7 @@ fn cargo_config() -> String {
 }
 
 /// The file itself goes to cargo too, which refuses it when it is no longer valid TOML.
+/// Cargo also refuses a float, although cargo-mutants allows one in this file.
 #[test]
 fn cargo_accepts_the_config() {
     let cargo = Command::new(env!("CARGO"))
