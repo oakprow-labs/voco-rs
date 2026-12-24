@@ -180,7 +180,8 @@ fn hear_saved(
     Ok(())
 }
 
-/// Shows the summary, however the test ended, and turns its end into the result of the program.
+/// Shows the summary and how to delete what was saved, however the test ended, and turns its end
+/// into the result of the program.
 fn finish(
     rounds: &[Round],
     ended: Result<(), End>,
@@ -188,7 +189,10 @@ fn finish(
     save_to: Option<&SaveFolder>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let written = summary(rounds, model, save_to, out);
+    let mut written = summary(rounds, model, out);
+    if let (Ok(()), Some(folder)) = (&written, save_to) {
+        written = writeln!(out, "\n{folder}");
+    }
     match ended {
         Err(End::Failed(why)) => Err(why),
         _ => written.map_err(|e| e.to_string()),
@@ -520,12 +524,7 @@ fn show_level(sound: &AudioFrame, out: &mut dyn Write) -> io::Result<f32> {
     Ok(above)
 }
 
-fn summary(
-    rounds: &[Round],
-    model: &Model,
-    save_to: Option<&SaveFolder>,
-    out: &mut dyn Write,
-) -> io::Result<()> {
+fn summary(rounds: &[Round], model: &Model, out: &mut dyn Write) -> io::Result<()> {
     let readings = rounds.iter().flat_map(|round| &round.readings);
     let mut formats: Vec<_> = readings.map(|r| r.format.as_str()).collect();
     formats.dedup();
@@ -578,11 +577,7 @@ fn summary(
         "--- to here ---\n\n{}\nTen lines are a rough check and not a benchmark: one word more \
          or less is already more than\n1% of a round.",
         model.known_errors
-    )?;
-    match save_to {
-        Some(folder) => writeln!(out, "\n{folder}"),
-        None => Ok(()),
-    }
+    )
 }
 
 fn wrong_of_said<'a>(readings: impl IntoIterator<Item = &'a Reading>) -> (usize, usize) {
