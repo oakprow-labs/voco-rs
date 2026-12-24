@@ -312,6 +312,40 @@ async fn a_sound_without_words_gets_no_reply() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_reply_without_words_is_no_reply() {
+    let options = talk_about(&folder("empty-reply"), &["q1.wav", "q2.wav"]);
+    for nothing in [vec![done()], vec![text(""), text(" \n"), done()]] {
+        let mid = mid(move |run| {
+            let events = [nothing.clone(), vec![text("Fine."), done()]];
+            stream::iter(events[run].clone()).boxed()
+        });
+        let run = run_talk(&options, hears(&["one", "two"]), mid, Voice(100)).await;
+        assert_eq!(run.code(), 1);
+        assert_eq!(
+            run.message(),
+            format!("no reply to {}", options.inputs[0].display())
+        );
+        assert_eq!(run.out, "you: one\nyou: two\nagent: Fine.\n");
+        assert_eq!(run.err, "voco: the reply was empty\n");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_reply_counts_even_if_the_file_got_another_one() {
+    let options = talk_about(&folder("partly-empty"), &["q.wav"]);
+    question(&options.inputs[0], RATE, 3000, &[(0, 500), (2000, 3000)]);
+    let mid = mid(|run| {
+        let events = [vec![text("Fine."), done()], vec![done()]];
+        stream::iter(events[run].clone()).boxed()
+    });
+    let run = run_talk(&options, hears(&["one", "two"]), mid, Voice(100)).await;
+    assert_eq!(run.code(), 1);
+    assert_eq!(run.message(), "a part of the talk went wrong");
+    assert_eq!(run.out, "you: one\nagent: Fine.\nyou: two\n");
+    assert_eq!(run.err, "voco: the reply was empty\n");
+}
+
+#[tokio::test(start_paused = true)]
 async fn one_file_may_become_several_turns() {
     let options = talk_about(&folder("pause"), &["q.wav"]);
     // The pause is longer than the hold, and the second part comes when the reply is over.
@@ -433,6 +467,31 @@ async fn the_replies_never_overwrite_a_question() {
             )
         );
         assert_eq!(std::fs::read(&options.inputs[0]).unwrap(), question);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn another_name_of_a_question_is_not_overwritten_either() {
+    let folder = folder("links");
+    let mut options = talk_about(&folder, &["q1.wav", "q2.wav"]);
+    let input = options.inputs[1].clone();
+    let question = std::fs::read(&input).unwrap();
+    let (hard, soft) = (folder.join("hard.wav"), folder.join("soft.wav"));
+    std::fs::hard_link(&input, &hard).unwrap();
+    std::os::unix::fs::symlink(&input, &soft).unwrap();
+    for output in [hard, soft] {
+        options.output = Some(output.clone());
+        let run = run_talk(&options, hears(&[]), polite(), Voice(100)).await;
+        assert_eq!((run.code(), run.took), (2, 0));
+        assert_eq!(
+            run.message(),
+            format!(
+                "--out would overwrite {}, which --in reads",
+                output.display()
+            )
+        );
+        assert_eq!(std::fs::read(&input).unwrap(), question);
     }
 }
 
