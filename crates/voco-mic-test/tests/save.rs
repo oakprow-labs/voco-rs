@@ -68,8 +68,9 @@ fn a_line_read_again_leaves_only_the_last_reading() {
     let steps = [&BEGIN[..], &again, &LINE, &again].concat();
     let stt = FakeStt::new(["stop", LINES[0], "stop"].map(|text| Ok(text.into())));
     let (_, printed) = run_and_save(&studio(), &stt, Some(&folder), steps);
-    assert!(summary(&printed).contains("2 read again, 1 of 10 lines"));
-    assert_eq!(scratch.files(""), ["quiet-01.wav"]);
+    // The second line was given up with no new reading, so the one that counts is its first.
+    assert!(summary(&printed).contains("1 read again, 2 of 10 lines"));
+    assert_eq!(scratch.files(""), ["quiet-01.wav", "quiet-02.wav"]);
     assert!(saved(&scratch.0.join("quiet-01.wav")).samples.len() > 48_000);
 }
 

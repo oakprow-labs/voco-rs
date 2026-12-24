@@ -1136,3 +1136,23 @@ platform code such as `voco-audio` or `voco-capi` (recommended if breaks turn
 up); or run them on every PR again.
 
 **Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.
+
+### The Scorecard container is named by tag
+
+**Limit.** `.github/workflows/scorecard.yml` pins `ossf/scorecard-action` to a
+commit SHA, but that commit's `action.yaml` runs the image
+`ghcr.io/ossf/scorecard-action:v2.6.0`, by tag and not by digest. Whoever can
+push that image can change what runs without a change here.
+
+**When it matters.** If the upstream registry account is taken over. The one
+permission of the job's `GITHUB_TOKEN` is to write code scanning results, and
+`cache-mode: none` keeps the job out of the Actions caches that other workflows
+restore.
+
+**Options.** Keep the action as it is and update the SHA with each release
+(recommended); or call the image by digest with
+`uses: docker://ghcr.io/ossf/scorecard-action@sha256:...`, which means setting
+by hand the inputs that `action.yaml` fills in.
+
+**Source.** The PR that added the Scorecard workflow, 2026-12-23;
+[action.yaml at v2.6.0](https://github.com/ossf/scorecard-action/blob/23f22cd43608bae7a1f1fa2603d7314dee9538a5/action.yaml).

@@ -63,7 +63,15 @@ fn a_contraction_and_its_long_form_are_the_same() {
         ("you've", "you have"),
         ("they'll", "they will"),
         ("it's", "it is"),
+        ("that's", "that is"),
+        ("what's", "what is"),
+        ("there's", "there is"),
+        ("here's", "here is"),
+        ("where's", "where is"),
+        ("who's", "who is"),
         ("how's", "how is"),
+        ("he's", "he is"),
+        ("she's", "she is"),
         ("let's", "let us"),
     ] {
         same(short, long);

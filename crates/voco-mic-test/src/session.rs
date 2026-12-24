@@ -448,24 +448,25 @@ impl Session<'_> {
         microphone: &mut Open,
         round: &mut Round,
     ) -> Result<(), End> {
+        let lines_before = round.readings.len();
         loop {
             let Some(recorded) = self.record(microphone)? else {
                 continue;
             };
             let format = microphone.format.to_string();
             let reading = hear(self.model, line, &recorded, format, self.out)?;
+            // Only a new reading replaces the one before, so `r` and then `q` loses nothing.
+            round.read_again += round.readings.drain(lines_before..).count();
             round.readings.push(reading);
-            let answer = self.ask("Enter: go on.  r: read it again.  q: stop.");
-            if matches!(&answer, Ok(answer) if answer.starts_with('r')) {
-                round.readings.pop();
-                round.read_again += 1;
-                continue;
-            }
+            // Saved before the answer, so that the folder always holds the readings that count.
             if let Some(folder) = self.save_to {
                 let saved = folder.save(round.name, line.0, &recorded);
                 saved.map_err(End::Failed)?;
             }
-            return answer.map(drop);
+            let answer = self.ask("Enter: go on.  r: read it again.  q: stop.")?;
+            if !answer.starts_with('r') {
+                return Ok(());
+            }
         }
     }
 

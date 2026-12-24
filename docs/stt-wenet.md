@@ -22,18 +22,23 @@ done:
 
 **For the next release.** A release is one pull request that takes all of
 `gpullela/dev` into `main`, which is then tagged; no crate is published on its
-own. So once this crate is on `gpullela/dev`, the next release contains it unless
+own. This crate is on `gpullela/dev`, so the next release contains it unless
 someone acts. Before `gpullela/dev` is frozen for a release, do one of these:
 
-1. Tick both boxes, in a pull request that says how each was settled. The crate
-   may then be released. It is still not the final pick.
+1. Tick both boxes, in a pull request that says how each was settled. The same
+   pull request takes the words about the hold out of this page, the crate's
+   rustdoc, the README (feature list and crate table),
+   [enhancements.md](enhancements.md#speech-to-text) and
+   [known-limits.md](known-limits.md). The crate may then be released. It is
+   still not the final pick.
 2. Take the crate out, in a pull request into `gpullela/dev`:
    `crates/voco-stt-wenet`, everything that uses it by then (so far
    `crates/voco-mic-test` and [mic-test.md](mic-test.md)), the packages in
    `Cargo.lock` that only it needs, its lines in `NOTICE`, the README,
    [enhancements.md](enhancements.md#speech-to-text) and
    [known-limits.md](known-limits.md), and this page. The decision records stay.
-   After the release another pull request can bring it back.
+   Leave the crate out of the changelog too, which is written from the merged
+   pull requests. After the release another pull request can bring it back.
 
 A release pull request with neither done is not ready to merge.
 

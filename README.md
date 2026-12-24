@@ -104,7 +104,7 @@ from 60%, Partial below that, Missing at 0.
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
-| Speech backends | Missing | Not the spec's sherpa-onnx speech-to-text and Kokoro text-to-speech backends (M6). The provisional [WeNet](docs/stt-wenet.md) and [Phonon](docs/tts-phonon.md) backends are not in the score yet |
+| Speech backends | Missing | Not the spec's sherpa-onnx speech-to-text and Kokoro text-to-speech backends (M6). The temporary [WeNet](docs/stt-wenet.md) and the provisional [Phonon](docs/tts-phonon.md) backend are not in the score yet |
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
@@ -165,8 +165,8 @@ flowchart LR
 M1, M2, M3, M4, M4a, M4b, M5 and M8 are done (✅); M3's hardware run is deferred. The bindings
 (M3b), full duplex (M7) and latency (M9) are in progress (🚧), with their first
 parts merged on the fake backends. The first STT and TTS backends of the spec
-(M6) are planned (🔜); the WeNet STT and Phonon TTS backends are provisional
-ones beside them.
+(M6) are planned (🔜); beside them stand the temporary WeNet STT backend and the
+provisional Phonon TTS backend.
 The arrows are a simplified reading of the order, not a checked dependency list; every milestone's acceptance check is in
 section 8 of the [spec](docs/spec.md), and [docs/plan.md](docs/plan.md) lists
 them all.
@@ -190,6 +190,10 @@ cargo test --workspace --all-features
 ```bash
 cargo deny check licenses bans sources
 ```
+
+Once a week, [scorecard.yml](.github/workflows/scorecard.yml) also runs the
+[OpenSSF Scorecard](https://github.com/ossf/scorecard) supply-chain checks on
+`main`.
 
 ## Contributing and licence
 
