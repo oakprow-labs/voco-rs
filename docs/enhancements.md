@@ -1232,6 +1232,95 @@ audio plays, which needs a WAV writer that fills in the length at the end and a
 
 **Source.** The pull request that added `voco-cli`.
 
+### The API key is hidden only where a server repeats it word for word
+
+**Limit.** `voco` replaces the key of `VOCO_LLM_API_KEY` in the errors of the
+language model server. It does not find a part of the key, or a key that the server
+has written in another way, such as with `\/` for `/`. It does not look for the key
+in a reply either, which is printed and spoken as it comes. A key of one or two
+characters garbles the errors: with the key `e`, every `e` is replaced.
+
+**When it matters.** With a server or proxy that repeats what it was sent, when the
+output of `voco` is kept or shown to others.
+
+**Options.** Leave it until such a server is found (recommended); show only the
+status code of a refused request, which hides the reason too; hold a reply back while
+it may be the start of the key.
+
+**Source.** The pull request that gave `voco` its models.
+
+### The language model server has 15 s for its first text
+
+**Limit.** `voco` ends a turn when the server of `--llm-url` sends no text for 15 s, the
+default of the engine's `mid_limit`. No flag changes it.
+
+**When it matters.** With a server on the user's own machine that loads its model at the
+first request, or a model that thinks for long before it answers.
+
+**Options.** Ask the server something before the talk (the documented way, recommended);
+a flag for the limit; a longer limit for the first turn only.
+
+**Source.** The pull request that gave `voco` its models.
+
+### `voco` cannot set the threads of the text-to-speech model
+
+**Limit.** Phonon computes on [rayon](https://docs.rs/rayon)'s pool, as wide as the
+machine unless `RAYON_NUM_THREADS` is set before the program starts. `voco` only
+prints a warning: setting a variable of the running program is unsafe code, which the
+workspace forbids.
+
+**When it matters.** On a machine with many cores that does other work too.
+
+**Options.** The user sets the variable (the documented rule, recommended); `rayon` as
+a direct dependency, to set the width of its pool at the start; a pool of its own for
+the model in `voco-tts-phonon`, if `ptts` allows it; `voco` starts itself again with the
+variable set, which needs no unsafe code, but on Windows leaves two processes, with
+Ctrl-C and the exit code to pass on.
+
+**Source.** The pull request that gave `voco` its models.
+
+### The times of `voco bench` begin and end inside the program
+
+**Limit.** The end of the speech is where the voice detector puts it, counted back
+from the end of the turn by the length of the audio since then. So neither an error of
+the detector nor a hold-up of the whole program before the turn ends shows. The first
+sound counts when the simulated device takes it, which it does every 10 ms. The delay of
+a sound card is not included.
+
+**When it matters.** To compare the total with what a person hears, or with the figures
+of another program.
+
+**Options.** Leave it and say so in the report (recommended until `voco` works with a
+microphone); record both sides of a live talk and measure the gap between the two
+voices; mark the true end of the speech in each clip and report the detector's error.
+
+**Source.** The pull request that added `voco bench`.
+
+### `voco bench` cannot compare with and without speculation
+
+**Limit.** The report says "Speculation: off", because `HalfDuplexEngine` asks the
+middle only when the turn is over. Milestone M9 asks for both.
+
+**When it matters.** For the M9 acceptance check.
+
+**Options.** A flag of `voco bench`, once the engine can speculate (recommended); the
+replay benchmark of `voco-core`, which has speculation but no real models.
+
+**Source.** The pull request that added `voco bench`.
+
+### `voco bench` hears only sentences that are read aloud
+
+**Limit.** The ten clips are read from books, 3 to 23 s long, in English. The questions
+people put to an assistant are shorter, and they hesitate more.
+
+**When it matters.** To judge the row "VAD and endpointing" and the number of turns per
+clip. The other rows depend less on what is said.
+
+**Options.** Add clips of short spoken questions under a licence that allows it
+(recommended); let the user name files, whose results nobody else can then repeat.
+
+**Source.** The pull request that added `voco bench`.
+
 ## Engine
 
 `HalfDuplexEngine` and `FullDuplexEngine` share their handling of a turn, so an

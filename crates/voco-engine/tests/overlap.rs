@@ -323,6 +323,8 @@ async fn a_sound_that_never_ends_holds_the_reply_for_the_timeout() {
         // A stage without partials is too late, whatever it hears.
         (hears("please stop talking now"), (5800, Noise)),
         (yeah(), (5860, Backchannel)),
+        // Its words are waited for until the limit after that.
+        (second(unfinished("yeah")), (6300, Backchannel)),
     ] {
         let out = over(60_000, stt.clone()).run(12_000).await;
         assert_eq!(overlaps(&out, 0), [decided]);
@@ -331,6 +333,29 @@ async fn a_sound_that_never_ends_holds_the_reply_for_the_timeout() {
         // It is not a new turn either.
         assert_eq!(out.starts(), [1100]);
         assert_eq!(stt.runs.live(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stage_that_is_done_early_decides_nothing_while_the_sound_goes_on() {
+    // The stage ends its stream at 3400 ms, 100 ms after the pause. The end of the sound is
+    // reported 320 ms after it, and the engine listens until 5800 ms at the most.
+    for (text, class) in [("", Noise), ("yeah", Backchannel)] {
+        for (until, decided) in [
+            (3300, 3620),
+            (3790, 4110),
+            (3800, 4120),
+            (5470, 5790),
+            (5480, 5800),
+            (5490, 5800),
+            (60_000, 5800),
+        ] {
+            let stt = second(move |_| timed(async { TurnId(0) }, vec![(100, Ok(heard(text)))]));
+            let out = over(until, stt).run(12_000).await;
+            assert_eq!(overlaps(&out, 0), [(decided, class)], "{text}, {until}");
+            assert_eq!(pauses(&out), [(3300, decided as usize)]);
+            assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+        }
     }
 }
 

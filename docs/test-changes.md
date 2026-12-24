@@ -161,6 +161,19 @@ the burst that loses audio before the engine looks again comes at 3055 ms (it wa
 microphone would still be ignored and nothing would be lost. What the test checks
 is unchanged: one `CaptureLost`, and the speech goes on in a new turn.
 
+## The `voco` command: real models are no longer refused
+
+`crates/voco-cli/tests/program.rs` lost
+`real_models_are_refused_until_they_are_built_in`, which checked that `--stt-dir`,
+`--tts-dir` and `--llm-url` ended the program. They work now; what they do is in
+`tests/backends.rs` and `tests/real_models.rs`.
+
+`voco_cli::run` takes a function that looks up environment variables, so the calls in
+that file pass one. The help must also name the three variables. No other
+expected value changed. The helpers `voco`, `binary` and `write_speech` moved to
+`tests/support/mod.rs`; the first two now take the variables to set, so that those of
+the person who runs the tests change nothing.
+
 ## The microphone test's guide deletes a third folder
 
 `only_the_folders_of_the_test_are_deleted_and_without_a_question` in
@@ -198,8 +211,9 @@ the new `tests/half_duplex.rs`. They still run on the half-duplex engine:
 Seven of them are unchanged. `audio_lost_while_the_microphone_is_ignored_does_not_matter`
 differs in one line: it calls `out.capture_lost()` instead of `capture_lost(&out)`. The two
 helpers `fails_late` and `capture_lost` moved to `tests/support/mod.rs`, as more than one
-file uses them now. Four tests that stayed in `listening.rs` have the same change of call.
-None of these tests has a new expected value.
+file uses them now. `fails_late` has shorter paths there and `capture_lost` is now a method.
+Both do the same as before. Four tests that stayed in `listening.rs` have the same change of
+call. None of these tests has a new expected value.
 
 What the full-duplex engine does instead is in `tests/overlap.rs`.
 

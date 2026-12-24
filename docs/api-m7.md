@@ -136,7 +136,7 @@ If the user is still speaking when their words turn out to be an interruption, t
 | Longest utterance | Counts from the beginning of the sound | From the interruption: the run would get more than `max_utterance` |
 | Report | `EngineEvent::Overlap` also has `counts: OverlapCounts`, of this run and with this sound, and `silent_after: Duration`, how long the reply was still playing after the sound had begun. The variant is `#[non_exhaustive]` | A method on the engine: `run` borrows the engine for as long as it lasts. Marks in `LatencyTracer`: they keep only the first time, so a cough would hide the interruption after it. The time from the cancel to silence (spec 3.8): the reply pauses before it is cancelled, so it would always be zero |
 
-Limits of spec section 4, on the virtual clock of the tests and with the default `EndpointerConfig`: the reply is silent within 150 ms of the first sample of speech (100 to 110 ms, for a detector that scores every 10 ms and a device that takes 10 ms at a time), and both stages are cancelled in the step in which the words arrive, where 100 ms are allowed. A real detector and a real device come on top.
+Limits of spec section 4, on the virtual clock of the tests and with the default `EndpointerConfig`: the reply is silent within 150 ms of the first sample of speech (100 to 110 ms, for a detector that scores every 10 ms and a device that takes 10 ms at a time), and both stages are cancelled in the step in which the words arrive, where 100 ms are allowed. A real detector and a real device come on top. Longer detector frames delay the silence: up to 120 ms with frames of 16 or 20 ms, and up to 150 ms with frames of 30 ms, which leaves no room for a real device.
 
 Tests: `crates/voco-engine/tests/interruption.rs`.
 

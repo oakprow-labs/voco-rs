@@ -160,6 +160,22 @@ fn a_middle_has_to_be_chosen() {
 }
 
 #[test]
+fn an_address_starts_with_http_or_https() {
+    let line = ["--in", "q.wav", "--llm-model", "small", "--llm-url"];
+    for url in ["http://localhost", "https://example.com/v1", "HTTPS://x"] {
+        let middle = talk(&[&line[..], &[url]].concat()).unwrap().middle;
+        assert!(matches!(middle, Middle::OpenAiCompat { url: kept, .. } if kept == url));
+    }
+    // Not repeated, because an address may hold a password.
+    for url in ["localhost:8080/v1", "http:/x", "ftp://x", " http://x", ""] {
+        assert_eq!(
+            refused(&[&["talk"], &line[..], &[url]].concat()),
+            "--llm-url takes an address that starts with http:// or https://"
+        );
+    }
+}
+
+#[test]
 fn flags_that_contradict_each_other_are_refused() {
     let url = ["talk", "--in", "q.wav", "--llm-url", "http://localhost"];
     assert_eq!(refused(&url), "--llm-url needs --llm-model");

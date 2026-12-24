@@ -9,7 +9,9 @@ use futures::{StreamExt, stream};
 use support::interrupting::*;
 use support::*;
 use tokio::time::{Instant, sleep};
-use voco_core::{HistoryEntry, LatencyRow, Mark, OverlapClass, OverlapConfig, TextKind, TurnId};
+use voco_core::{
+    HistoryEntry, LatencyRow, Mark, OverlapClass, OverlapConfig, SttEvent, TextKind, TurnId,
+};
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
 use TurnOutcome::{Completed, Interrupted, NoSpeech};
@@ -459,6 +461,50 @@ async fn a_stage_that_ended_its_run_early_is_answered_with_what_it_heard() {
         (5100, TextKind::Final, "wait a second"),
     ];
     assert_eq!(out.transcripts(1), transcripts);
+}
+
+#[tokio::test(start_paused = true)]
+async fn words_from_a_run_that_ended_before_they_interrupt_are_answered() {
+    // The run ends at 3350 ms. Two words interrupt once they have lasted 500 ms after the pause.
+    let stt = stt(|n, audio| match n {
+        0 => timed(drained(audio), vec![(50, Ok(heard("hi")))]),
+        _ => timed(async { TurnId(0) }, vec![(50, Ok(heard("stop it")))]),
+    });
+    let out = over(4500, stt).run(9000).await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    let transcripts = [
+        (3800, TextKind::Partial, "stop it"),
+        (5100, TextKind::Final, "stop it"),
+    ];
+    assert_eq!(out.transcripts(1), transcripts);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hint_from_before_the_interruption_counts_for_the_new_turn() {
+    // The hint comes at 3400 ms and the words at 3500 ms. The user is done at 4500 ms, which is
+    // believed after 320 ms or 3 s.
+    for (p, last) in [(0.9, 4870), (0.1, 7550)] {
+        let good = hearing(&[HI, (&[], "Wait a second.")]).0;
+        let stt = stt(move |n, audio| {
+            let last = voco_core::Stt::run(&*good, audio, Default::default());
+            if n != 1 {
+                return last;
+            }
+            let early = vec![
+                (100, Ok(SttEvent::EndOfTurnHint { p })),
+                (100, Ok(partial("wait a second"))),
+            ];
+            timed(async { TurnId(0) }, early).chain(last).boxed()
+        });
+        let out = over(4500, stt).run(12_000).await;
+        assert_eq!(out.outcomes(), [Interrupted, Completed]);
+        let transcripts = [
+            (3500, TextKind::Partial, "wait a second"),
+            (last, TextKind::Partial, "Wait a second."),
+            (last, TextKind::Final, "Wait a second."),
+        ];
+        assert_eq!(out.transcripts(1), transcripts, "{p}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

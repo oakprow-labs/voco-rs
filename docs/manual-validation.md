@@ -138,7 +138,8 @@ lands; until then each line only says what the day will need.
   plays an answer.
 - **M7, full duplex.** Barge-in with speakers rather than headphones, to hear
   the echo canceller at work.
-- **M9, latency.** p50 and p90 of the section 4 stages on named hardware.
+- **M9, latency.** p50 and p90 of the section 4 stages on named hardware, from
+  [`voco bench`](cli.md#measure-how-fast-it-answers).
 - **M10, WebSocket.** A browser or script client holds a conversation.
 
 ## Reporting the results

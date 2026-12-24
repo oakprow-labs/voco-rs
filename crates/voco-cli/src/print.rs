@@ -9,7 +9,7 @@ pub(crate) struct Printer<'a> {
     out: &'a mut dyn Write,
     err: &'a mut dyn Write,
     /// The agent's line has begun and may go on.
-    pub(crate) replying: bool,
+    replying: bool,
 }
 
 impl<'a> Printer<'a> {
@@ -23,6 +23,7 @@ impl<'a> Printer<'a> {
 
     /// Fails if what was said cannot be written.
     pub(crate) fn print(&mut self, event: &EngineEvent) -> io::Result<()> {
+        let mut replied = false;
         match event {
             EngineEvent::Transcript {
                 kind: TextKind::Final,
@@ -37,34 +38,41 @@ impl<'a> Printer<'a> {
                     write!(self.out, "agent: {}", text.trim_start())?;
                 }
             }
-            EngineEvent::TurnEnded { outcome, .. } => {
-                let replied = std::mem::take(&mut self.replying);
+            EngineEvent::TurnEnded { .. } => {
+                replied = std::mem::take(&mut self.replying);
                 if replied {
                     writeln!(self.out)?;
                 }
-                self.note(problem(outcome, replied));
-            }
-            EngineEvent::CaptureLost { samples } => {
-                self.note(Some(format!("{samples} samples of audio were lost")));
-            }
-            EngineEvent::VadFailed { error } => {
-                self.note(Some(format!("the voice detector failed: {error}")));
             }
             _ => {}
         }
+        if let Some(text) = trouble(event, replied) {
+            note(self.err, &text);
+        }
         self.out.flush()
     }
+}
 
-    fn note(&mut self, text: Option<String>) {
-        if let Some(text) = text {
-            // The exit code tells of the problem too.
-            _ = writeln!(self.err, "voco: {}", plain(&text));
+/// Tells of a problem, which the exit code tells of too.
+pub(crate) fn note(err: &mut dyn Write, text: &str) {
+    _ = writeln!(err, "voco: {}", plain(text));
+}
+
+/// What went wrong, if that is what `event` reports. `replied` says whether the turn that it
+/// ends had a reply.
+pub(crate) fn trouble(event: &EngineEvent, replied: bool) -> Option<String> {
+    match event {
+        EngineEvent::TurnEnded { outcome, .. } => problem(outcome, replied),
+        EngineEvent::CaptureLost { samples } => {
+            Some(format!("{samples} samples of audio were lost"))
         }
+        EngineEvent::VadFailed { error } => Some(format!("the voice detector failed: {error}")),
+        _ => None,
     }
 }
 
 /// Text from a model or a server on one line and without codes that control the terminal.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.replace(char::is_control, " ")
 }
 
