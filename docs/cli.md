@@ -148,8 +148,9 @@ time, so take the times as rough:
 - **A clip can become several turns,** because a pause of 600 ms ends a turn. The part of
   the clip that is spoken during the reply is not heard, so with a shorter or longer
   reply a clip can have another number of turns.
-- **"Not completed"** counts the turns without a whole reply, for example because no words
-  were heard or the reply was empty. The standard error output says why.
+- **"Not completed"** counts the turns without a reply that was played to its end, for
+  example because no words were heard or the reply was empty. The standard error output
+  says why.
 - **Each clip is a conversation of its own.** The middle is not told what was said in
   earlier clips, so a language model gets short prompts in every round.
 - **`--mid echo` has no language model.** Its row is then close to zero and the total is
@@ -258,8 +259,9 @@ the models and the test data.
 | 2 | The command line is wrong, the API key cannot be sent, or `--out` is one of the input files. |
 
 A reply without words is not a reply: the code is 1, also if the file or clip got
-another reply that was whole. A sound in which no words were heard needs no reply, so
-it is reported but does not change the code if the file or clip got a whole reply.
+another reply that was played to its end. A sound in which no words were heard needs no
+reply, so it is reported but does not change the code if the file or clip got a reply
+that was played to its end.
 
 A reply can end too early without an error. If the model stopped at its length limit,
 `voco` does not know that and takes the reply for whole
