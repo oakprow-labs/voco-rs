@@ -10,8 +10,8 @@ use support::*;
 use tokio::time::{sleep, timeout};
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
 use voco_core::{
-    AudioFrame, CancelToken, Error, EventStream, MidOutput, OverlapClass, OverlapConfig, SttEvent,
-    TtsOutput, TurnId,
+    AudioFrame, CancelToken, Error, EventStream, MidOutput, OverlapClass, OverlapConfig, Stt,
+    SttEvent, TtsOutput, TurnId,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
@@ -186,6 +186,41 @@ async fn three_words_interrupt_at_once_and_two_when_they_have_lasted() {
         assert_eq!(out.history(), [&[("hi", false)], &WHOLE[..]].concat());
         // 420 ms of the first reply until the pause, and none of it later.
         assert_eq!(out.loud(), 420 * 16 + 2 * PHRASE);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_user_says_after_an_interruption_and_a_pause_is_the_next_turn() {
+    // The audio of "stop" closes at 3820 ms. The next sound is confirmed at 3940 ms, when the
+    // transcript of the first is there or still on the way.
+    for (delay, decided) in [(110, 3930), (120, 3940), (130, 3940), (480, 3940)] {
+        let (others, lengths) = measuring_stt(50, "what time is it");
+        let stt = stt(move |n, audio| match n {
+            1 => {
+                let early = timed(async { TurnId(0) }, vec![(50, Ok(partial("stop")))]);
+                let late = timed(drained(audio), vec![(delay, Ok(heard("stop")))]);
+                early.chain(late).boxed()
+            }
+            _ => Stt::run(&*others, audio, CancelToken::new()),
+        });
+        let out = Setup {
+            speech: vec![(1000, 2000), (3200, 3500), (3840, 4600)],
+            ..over(0, stt.clone())
+        }
+        .run(9000)
+        .await;
+        assert_eq!(overlaps(&out, 0), [(decided, Interruption)], "{delay}");
+        assert_eq!(out.starts(), [1100, 3940], "{delay}");
+        let turns = out.turns();
+        assert_eq!((turns[0].0, turns[1].1), (decided, 2));
+        let outcomes = [TurnOutcome::Interrupted, TurnOutcome::Completed];
+        assert_eq!(out.outcomes(), outcomes);
+        let next = [("hi", false), ("what time is it", false), WHOLE[1]];
+        assert_eq!(out.history(), next);
+        // It is heard whole: 300 ms from before it, all of it and the silence that ends the turn.
+        assert_eq!(lengths.lock().unwrap()[1], (1660, 760));
+        assert_eq!(out.loud(), 420 * 16 + 2 * PHRASE);
+        assert_eq!((stt.runs.started(), stt.runs.live()), (3, 0));
     }
 }
 
