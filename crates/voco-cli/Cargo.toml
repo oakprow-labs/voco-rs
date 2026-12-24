@@ -13,6 +13,10 @@ categories = ["command-line-utilities", "multimedia::audio"]
 [lints]
 workspace = true
 
+[[bin]]
+name = "voco"
+path = "src/main.rs"
+
 [dependencies]
 voco-audio = { version = "0.2.0", path = "../voco-audio" }
 voco-core = { version = "0.2.0", path = "../voco-core" }
