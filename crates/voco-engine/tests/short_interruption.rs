@@ -314,21 +314,25 @@ async fn lost_audio_does_not_move_the_end_of_the_turn() {
 
 #[tokio::test(start_paused = true)]
 async fn the_longest_utterance_counts_both_parts() {
-    let runs = vec![
-        after(50, "hi"),
-        after(60, "stop"),
-        after(60, "what time is it"),
-        after(60, "mm-hm"),
-    ];
-    let (stt, _audio) = hearing(runs);
-    let out = Setup {
-        options: options().with_max_utterance(ms(2000)),
-        ..over(&[(3200, 3400), (3800, 5500)], stt)
+    // The user goes on at 3900 ms, after the word is known or while it is still on its way.
+    for (word, known) in [(after(60, "stop"), 3780), (early(450, "stop"), 3900)] {
+        let runs = vec![
+            after(50, "hi"),
+            word,
+            after(60, "what time is it"),
+            after(60, "mm-hm"),
+        ];
+        let (stt, _audio) = hearing(runs);
+        let out = Setup {
+            options: options().with_max_utterance(ms(2000)),
+            ..over(&[(3200, 3400), (3800, 5500)], stt)
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.starts()[1], known);
+        let last = (5260, Final, "stop what time is it");
+        assert_eq!(out.transcripts(1).last(), Some(&last), "{known}");
     }
-    .run(9000)
-    .await;
-    let last = (5260, Final, "stop what time is it");
-    assert_eq!(out.transcripts(1).last(), Some(&last));
 }
 
 /// How loud the microphone is at sample `index` while someone speaks. Neighbours differ.
