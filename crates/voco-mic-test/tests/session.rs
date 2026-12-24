@@ -255,26 +255,26 @@ fn a_rate_below_44_100_hz_brings_a_word_about_bluetooth() {
 }
 
 #[test]
-fn more_than_two_channels_bring_a_word_about_mixing() {
+fn more_than_one_channel_brings_a_word_about_mixing() {
     let warned = |channels| {
         let studio = studio().with_channels(channels);
         let (_, printed) = run_test(&studio, &FakeStt::perfect(0), vec![ENTER]);
         assert!(printed.contains(&format!("channels: {channels}")));
-        printed.contains("mixed into one")
+        printed.contains("mixed into one") && printed.contains("distortion")
     };
-    assert!(warned(3));
-    assert!(!warned(2));
+    assert!(warned(2));
+    assert!(!warned(1));
 }
 
 #[test]
-fn a_line_read_again_replaces_the_first_try_and_is_reported() {
+fn a_line_read_again_replaces_the_tries_before_and_is_reported() {
     let first = [ENTER, READ, (None, "R")];
-    let steps = [&BEGIN[..], &first, &LINE].concat();
-    let stt = FakeStt::new([Ok("stop".into()), Ok(LINES[0].into())]);
+    let steps = [&BEGIN[..], &first, &first, &LINE].concat();
+    let stt = FakeStt::new(["stop", "stop", LINES[0]].map(|text| Ok(text.into())));
     let (_, printed) = run_test(&studio(), &stt, steps);
     let summary = summary(&printed);
     assert!(summary.contains(
-        "quiet round: 0 of 7 words wrong (0 misheard, 0 missing, 0 added), 1 read again"
+        "quiet round: 0 of 7 words wrong (0 misheard, 0 missing, 0 added), 2 read again"
     ));
     assert!(!summary.contains("stop"));
 }
@@ -288,6 +288,7 @@ fn q_ends_the_test_and_keeps_what_was_read() {
     assert!(summary.contains("quiet round: 0 of 14 words wrong"));
     assert!(summary.contains("2 of 10 lines"));
     assert!(!summary.contains("noise round"));
+    assert!(!summary.contains("both rounds"));
 }
 
 #[test]
@@ -330,6 +331,26 @@ fn a_problem_that_leaves_words_to_hear_is_shown_and_scored() {
     let (_, printed) = run_test(&studio(), &FakeStt::perfect(1), steps);
     assert!(printed.contains("Very quiet."));
     assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
+/// 46 dB for the first line and 26 dB for the second.
+#[test]
+fn a_round_gives_the_average_level_of_its_lines() {
+    fn soft(rate: u32) -> Vec<f32> {
+        let room = tone(rate, 0.5, 0.001);
+        [&room[..], &tone(rate, 1.0, 0.02), &room].concat()
+    }
+    let steps = [&BEGIN[..], &LINE, &[ENTER, (Some(soft), ""), ENTER]].concat();
+    let (_, printed) = run_test(&studio(), &FakeStt::perfect(1), steps);
+    assert!(summary(&printed).contains("voice about 36 dB above"));
+}
+
+#[test]
+fn a_line_that_the_model_ends_in_several_parts_is_heard_whole() {
+    let steps = [&BEGIN[..], &LINE].concat();
+    let stt = FakeStt::new([Ok("Turn off the light|in the kitchen.".into())]);
+    let (_, printed) = run_test(&studio(), &stt, steps);
+    assert!(printed.contains("Heard: Turn off the light in the kitchen.\nAll 7 words right."));
 }
 
 #[test]

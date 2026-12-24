@@ -209,7 +209,8 @@ pub const LINE: [Step; 3] = [ENTER, READ, ENTER];
 /// Everything up to the first line: the microphone, the sound check, a quiet room.
 pub const BEGIN: [Step; 5] = [ENTER, ENTER, READ, ENTER, ENTER];
 
-/// A stage that gives the next of its texts whatever it hears, and notes the audio.
+/// A stage that gives the next of its texts whatever it hears, and notes the audio. A `|` splits
+/// a text into several finals.
 pub struct FakeStt {
     texts: Mutex<VecDeque<Result<String, Error>>>,
     rates: Vec<u32>,
@@ -253,19 +254,20 @@ impl Stt for FakeStt {
             .unwrap()
             .push((frames[0].sample_rate, samples));
         let text = self.texts.lock().unwrap().pop_front().expect("a text");
-        let event = text.map(|text| {
+        let finals = match text {
+            Ok(text) => text.split('|').map(|text| Ok(text.into())).collect(),
+            Err(error) => vec![Err(error)],
+        };
+        let events = (0..).zip(finals).map(|(seq, text)| {
             let (start_ms, end_ms) = (0, 0);
-            Event::new(
-                TurnId(0),
-                0,
-                SttEvent::Final {
-                    text,
-                    start_ms,
-                    end_ms,
-                },
-            )
+            let to_final = |text| SttEvent::Final {
+                text,
+                start_ms,
+                end_ms,
+            };
+            text.map(|text| Event::new(TurnId(0), seq, to_final(text)))
         });
-        stream::iter([event]).boxed()
+        stream::iter(events.collect::<Vec<_>>()).boxed()
     }
 }
 

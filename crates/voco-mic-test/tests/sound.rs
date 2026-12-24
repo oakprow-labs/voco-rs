@@ -104,6 +104,20 @@ fn the_distance_between_speech_and_background_is_measured() {
     assert!((above - 35.0).abs() < 0.2, "{above}");
 }
 
+/// 100 frames from -100 to -50.5 dB, half a dB apart. The background is the 10th
+/// from below and the speech the 95th.
+#[test]
+fn one_frame_in_ten_is_background_and_one_in_twenty_is_louder_than_speech() {
+    let levels = (0..100_u8).map(|n| f32::from(n).mul_add(0.5, -100.0));
+    let mut frames: Vec<_> = levels
+        .map(|db| [10_f32.powf(db / 20.0); RATE as usize / 20])
+        .collect();
+    frames.rotate_left(30);
+    let samples = frames.concat();
+    let above = check(&samples, RATE).above_background_db;
+    assert!((above - 42.5).abs() < 0.1, "{above}");
+}
+
 #[test]
 fn only_a_recording_without_speech_is_unusable() {
     use Problem::{Full, NothingArrived};

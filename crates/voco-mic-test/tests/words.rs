@@ -57,11 +57,13 @@ fn a_contraction_and_its_long_form_are_the_same() {
         ("can't", "cannot"),
         ("can't", "can not"),
         ("won't", "will not"),
+        ("shan't", "shall not"),
         ("I'm", "I am"),
         ("we're", "we are"),
         ("you've", "you have"),
         ("they'll", "they will"),
         ("it's", "it is"),
+        ("how's", "how is"),
         ("let's", "let us"),
     ] {
         same(short, long);
