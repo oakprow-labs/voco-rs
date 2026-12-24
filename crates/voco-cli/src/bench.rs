@@ -16,25 +16,29 @@ const DATASET: &str = "librispeech";
 /// Reads the clips that the program plays from the test-data cache.
 pub(crate) fn clips() -> Result<Vec<LoadedClip>, CliError> {
     let manifest = Manifest::bundled().map_err(failed)?;
-    let ids: Vec<_> = manifest
-        .datasets()
-        .iter()
-        .filter(|dataset| dataset.id == DATASET)
-        .flat_map(|dataset| dataset.clips.iter().map(|clip| clip.id.clone()))
-        .collect();
     let cache = Cache::user_default().ok_or_else(|| {
         failed("no directory for the test clips: set XDG_CACHE_HOME to an absolute path")
     })?;
+    let mut clips = Vec::new();
+    for dataset in manifest.datasets().iter().filter(|set| set.id == DATASET) {
+        for clip in &dataset.clips {
+            clips.push((clip.id.clone(), cache.clip_path(dataset, clip)));
+        }
+    }
     let root = cache.root().display().to_string();
     let store = Store::new(manifest, cache, LicenseAllowList::default(), NoFetcher);
-    ids.iter()
-        .map(|id| {
+    clips
+        .iter()
+        .map(|(id, path)| {
             store.load(id).map_err(|error| match error {
                 Error::Fetch(_) => failed(format!(
                     "the clip {id} is missing or damaged in {root}. Fetch the test clips, about \
                      65 MB, with: cargo run -p voco-testdata --features fetch --bin voco-fetch"
                 )),
-                other => failed(format!("cannot use the clip {id}: {other}")),
+                other => failed(format!(
+                    "cannot use the clip {id}, {}: {other}",
+                    path.display()
+                )),
             })
         })
         .collect()
