@@ -18,6 +18,13 @@ a changed existing test is explained in
 [docs/test-changes.md](docs/test-changes.md); a known limit that no milestone
 covers goes in [docs/enhancements.md](docs/enhancements.md).
 
+Branch from `gpullela/dev`, not from `main`, and open the pull request into
+`gpullela/dev`; `main` changes only with a release.
+[Sign every commit](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits):
+both branches refuse a commit without a verified signature. Leave
+`docs/STATUS.md` and `CHANGELOG.md` alone, because only the release step changes
+them.
+
 Before you open a pull request, run the checks CI runs:
 
 ```bash
@@ -34,5 +41,3 @@ code for real microphones and speakers is then not checked.
 
 Dependencies must be under a licence that `deny.toml` allows (MIT, Apache-2.0,
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0), and should be few.
-
-Outside contributions are not open yet: pull requests from anyone who is not a member of the organisation are closed automatically.

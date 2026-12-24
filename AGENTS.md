@@ -15,6 +15,13 @@ coding agent.
 
 ## Working
 
+- Branch from `gpullela/dev`, not from `main`, and open the pull request into
+  `gpullela/dev`. `main` is GitHub's default branch, but it changes only with a
+  release.
+- [Sign every commit](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
+  Both branches refuse a commit without a verified signature.
+- Leave `docs/STATUS.md` and `CHANGELOG.md` alone: only the release step changes
+  them.
 - One milestone per pull request, and keep pull requests small enough to
   review properly. If a milestone grows, split it.
 - Tick the milestone's box in `docs/plan.md` in the PR that finishes it.
