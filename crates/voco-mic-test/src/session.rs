@@ -8,7 +8,7 @@ use voco_audio::{AudioError, InputCallback, Resampler};
 use voco_core::{AudioFrame, CancelToken, Stt, SttEvent};
 
 use crate::tape::Tape;
-use crate::{Change, Comparison, LINES, Problem, Sound, check, compare};
+use crate::{Change, Comparison, LINES, Problem, above_background_db, check, compare};
 
 const LONGEST_SECONDS: usize = 30;
 /// Between the Enter that starts a recording and NOW, so that the key is not heard.
@@ -213,7 +213,7 @@ impl Session<'_> {
                 "\nSound check. If macOS asks whether your terminal may use the microphone, allow \
                  it.\n\n    One, two, three, four, five.\n"
             )?;
-            let Some((_, sound)) = self.record(&mut microphone)? else {
+            let Some(sound) = self.record(&mut microphone)? else {
                 continue;
             };
             self.show_level(&sound)?;
@@ -322,9 +322,9 @@ impl Session<'_> {
         Ok(Some(Open { name, format, tape }))
     }
 
-    /// Records from one Enter to the next. `None` if there is nothing in it to transcribe. Any
-    /// problem has then been shown.
-    fn record(&mut self, microphone: &mut Open) -> Result<Option<(Vec<f32>, Sound)>, End> {
+    /// Records from one Enter to the next, and gives the sound as the model gets it. `None` if
+    /// there is nothing in it to transcribe. Any problem has then been shown.
+    fn record(&mut self, microphone: &mut Open) -> Result<Option<AudioFrame>, End> {
         self.ask("Press Enter, wait for NOW, then read it aloud.")?;
         microphone.tape.take();
         self.microphones.wait(BEFORE_NOW);
@@ -339,21 +339,23 @@ impl Session<'_> {
             let key_press = rate as usize * KEY_PRESS_MS / 1_000;
             samples.truncate(samples.len().saturating_sub(key_press));
         }
-        let mut sound = check(&samples, rate);
+        let mut problems = check(&samples, rate);
         if nothing {
-            sound.problems = vec![Problem::NothingArrived];
+            problems = vec![Problem::NothingArrived];
         } else if full {
-            sound.problems.retain(|problem| *problem != Problem::EndCut);
-            sound.problems.push(Problem::Full);
+            problems.retain(|problem| *problem != Problem::EndCut);
+            problems.push(Problem::Full);
         }
-        for problem in &sound.problems {
+        for problem in &problems {
             writeln!(self.out, "{problem}")?;
         }
-        if nothing || sound.problems.contains(&Problem::PureSilence) {
+        if nothing || problems.contains(&Problem::PureSilence) {
             self.reopen(microphone)?;
         }
-        let usable = !sound.problems.iter().any(|problem| problem.is_unusable());
-        Ok(usable.then_some((samples, sound)))
+        if problems.iter().any(|problem| problem.is_unusable()) {
+            return Ok(None);
+        }
+        Ok(Some(as_accepted(self.model.stt, samples, rate)?))
     }
 
     /// Has one line read until the reader is content with it, and adds it to the round.
@@ -364,20 +366,19 @@ impl Session<'_> {
         round: &mut Round,
     ) -> Result<(), End> {
         loop {
-            let Some((samples, sound)) = self.record(microphone)? else {
+            let Some(sound) = self.record(microphone)? else {
                 continue;
             };
-            let format = microphone.format;
-            let heard = transcribe(self.model.stt, samples, format.sample_rate)?;
+            let heard = transcribe(self.model.stt, &sound)?;
             let comparison = compare(line, &heard);
             writeln!(self.out, "Heard: {}", or_nothing(&heard))?;
             writeln!(self.out, "{}", in_words(&comparison))?;
-            self.show_level(&sound)?;
+            let above_background_db = self.show_level(&sound)?;
             round.readings.push(Reading {
-                format,
+                format: microphone.format,
                 heard,
                 comparison,
-                above_background_db: sound.above_background_db,
+                above_background_db,
             });
             let answer = self.ask("Enter: go on.  r: read it again.  q: stop.")?;
             if !answer.starts_with('r') {
@@ -388,12 +389,13 @@ impl Session<'_> {
         }
     }
 
-    fn show_level(&mut self, sound: &Sound) -> io::Result<()> {
-        let above = sound.above_background_db;
+    fn show_level(&mut self, sound: &AudioFrame) -> io::Result<f32> {
+        let above = above_background_db(&sound.samples, sound.sample_rate);
         writeln!(
             self.out,
             "Your voice is about {above:.0} dB above the background."
-        )
+        )?;
+        Ok(above)
     }
 
     /// Shows a prompt and returns the answer in lower case.
@@ -483,16 +485,23 @@ fn in_words(comparison: &Comparison) -> String {
     format!("{wrong} of {said} words wrong: {}", changes.join(", "))
 }
 
-/// Everything the stage hears in one recording, given to it at a rate it accepts.
-fn transcribe(stt: &dyn Stt, mut samples: Vec<f32>, mut rate: u32) -> Result<String, End> {
+/// A recording at a rate that the stage accepts.
+fn as_accepted(stt: &dyn Stt, samples: Vec<f32>, rate: u32) -> Result<AudioFrame, AudioError> {
     let accepted = stt.capabilities().sample_rates;
-    if let Some(&wanted) = accepted.first().filter(|_| !accepted.contains(&rate)) {
-        let mut resampler = Resampler::new(rate, wanted)?;
-        samples = resampler.process(&samples)?;
-        samples.extend(resampler.finish()?);
-        rate = wanted;
-    }
-    let frames: Vec<_> = samples
+    let Some(&wanted) = accepted.first().filter(|_| !accepted.contains(&rate)) else {
+        return Ok(AudioFrame::new(samples, rate));
+    };
+    let mut resampler = Resampler::new(rate, wanted)?;
+    let mut samples = resampler.process(&samples)?;
+    samples.extend(resampler.finish()?);
+    Ok(AudioFrame::new(samples, wanted))
+}
+
+/// Everything the stage hears in one recording.
+fn transcribe(stt: &dyn Stt, sound: &AudioFrame) -> Result<String, End> {
+    let rate = sound.sample_rate;
+    let frames: Vec<_> = sound
+        .samples
         .chunks((rate as usize / 10).max(1))
         .map(|frame| AudioFrame::new(frame.to_vec(), rate))
         .collect();

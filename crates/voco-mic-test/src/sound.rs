@@ -75,41 +75,19 @@ impl fmt::Display for Problem {
     }
 }
 
-/// What the samples of one recording say about it, before any speech-to-text.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct Sound {
-    pub problems: Vec<Problem>,
-    /// How far the loud parts, taken as speech, lie above the quiet ones. Rough.
-    pub above_background_db: f32,
-}
-
 /// Looks for problems in mono samples at `rate`, by simple measures of level.
-pub fn check(samples: &[f32], rate: u32) -> Sound {
-    let rate = rate as usize;
-    let unusable = |problem| Sound {
-        problems: vec![problem],
-        above_background_db: 0.0,
-    };
-    if samples.len() * 1_000 < rate * SHORTEST_MS {
-        return unusable(Problem::TooShort);
+pub fn check(samples: &[f32], rate: u32) -> Vec<Problem> {
+    if samples.len() * 1_000 < rate as usize * SHORTEST_MS {
+        return vec![Problem::TooShort];
     }
     if samples.iter().all(|s| s.abs() < SILENCE) {
-        return unusable(Problem::PureSilence);
+        return vec![Problem::PureSilence];
     }
 
-    let frames: Vec<f32> = samples
-        .chunks_exact((rate * FRAME_MS / 1_000).max(1))
-        .map(level_db)
-        .collect();
-    let mut sorted = frames.clone();
-    sorted.sort_by(f32::total_cmp);
-    let at = |percent| sorted[(sorted.len() - 1) * percent / 100];
-    let (background, speech) = (at(10), at(95));
-    let above_background_db = speech - background;
-
+    let frames = levels_db(samples, rate);
+    let (background, speech) = background_and_speech(&frames);
     let clipped = samples.iter().filter(|s| s.abs() >= FULL_SCALE).count();
-    let judge_ends = above_background_db >= STANDS_OUT_DB;
+    let judge_ends = speech - background >= STANDS_OUT_DB;
     let is_speech = |db: &f32| *db > (speech + background) / 2.0;
     let mut first = frames.iter().take(FRAMES_AT_END);
     let mut last = frames.iter().rev().take(FRAMES_AT_END);
@@ -119,13 +97,33 @@ pub fn check(samples: &[f32], rate: u32) -> Sound {
         (judge_ends && first.all(is_speech), Problem::StartCut),
         (judge_ends && last.all(is_speech), Problem::EndCut),
     ];
-    Sound {
-        problems: problems
-            .into_iter()
-            .filter_map(|(found, problem)| found.then_some(problem))
-            .collect(),
-        above_background_db,
-    }
+    problems
+        .into_iter()
+        .filter_map(|(found, problem)| found.then_some(problem))
+        .collect()
+}
+
+/// How far the loud parts of mono samples at `rate`, taken as speech, lie above the quiet ones.
+///
+/// In steady noise this is about 5 dB more than the ratio of the average powers of voice and
+/// noise, because it compares the loudest parts of the voice.
+pub fn above_background_db(samples: &[f32], rate: u32) -> f32 {
+    let (background, speech) = background_and_speech(&levels_db(samples, rate));
+    speech - background
+}
+
+fn background_and_speech(levels: &[f32]) -> (f32, f32) {
+    let mut sorted = levels.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let Some(last) = sorted.len().checked_sub(1) else {
+        return (0.0, 0.0);
+    };
+    (sorted[last * 10 / 100], sorted[last * 95 / 100])
+}
+
+fn levels_db(samples: &[f32], rate: u32) -> Vec<f32> {
+    let frame = (rate as usize * FRAME_MS / 1_000).max(1);
+    samples.chunks_exact(frame).map(level_db).collect()
 }
 
 /// The level of a frame in dB below full scale, at least -120.
