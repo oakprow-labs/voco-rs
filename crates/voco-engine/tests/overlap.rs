@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
+use support::interrupting::*;
 use support::*;
 use tokio::time::{sleep, timeout};
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
@@ -40,24 +41,6 @@ fn counted_tts(last_phrase: usize) -> Arc<FakeTts> {
             })
             .boxed()
     })
-}
-
-type Words = Vec<(u64, Result<SttEvent, Error>)>;
-
-/// Gives `early` from now on and `late` once the audio has closed.
-fn words(
-    audio: BoxStream<'static, AudioFrame>,
-    early: Words,
-    late: Words,
-) -> EventStream<SttEvent> {
-    let early = timed(async { TurnId(0) }, early);
-    let late = timed(drained(audio), late).map(|event| {
-        event.map(|mut event| {
-            event.seq += 100;
-            event
-        })
-    });
-    early.chain(late).boxed()
 }
 
 /// Hears "hi" in every utterance but the second, which gets `early` and `late` as [`words`] does.

@@ -3,6 +3,7 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 mod echo;
+pub mod interrupting;
 
 use std::future::{Future, pending};
 use std::sync::atomic::{AtomicUsize, Ordering};
