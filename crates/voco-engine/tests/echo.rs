@@ -8,6 +8,7 @@ use voco_aec::Reframer;
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
 use voco_core::{CancelToken, Error, TtsOutput};
 use voco_engine::{EngineEvent, EngineStage, FullDuplexEngine, TurnOutcome};
+use voco_vad::EndpointerConfig;
 
 /// `count` far-end frames, each followed by a captured one.
 fn pairs(count: usize) -> String {
@@ -83,12 +84,18 @@ async fn the_agents_own_voice_is_taken_out() {
     // later. The burst falls into the reply.
     for device_rate in [RATE, 44_100, 48_000] {
         for burst in [None, Some((2950, 70))] {
-            for ((aec, log), own_voice) in [(copying(), 3200), (subtracting(), 0)] {
+            // The engine stops for its own voice if it hears more of it than the minimum.
+            for ((aec, log), own_voice, min_speech) in
+                [(copying(), 3200, 300), (subtracting(), 0, 100)]
+            {
                 let out = Setup {
                     aec: Some(aec),
                     echo: 1.0,
                     device_rate,
                     burst,
+                    options: options().with_endpointer(
+                        EndpointerConfig::default().with_min_speech(ms(min_speech)),
+                    ),
                     ..talking()
                 }
                 .run(5000)
@@ -236,7 +243,7 @@ async fn a_gap_on_either_side_empties_both_and_starts_the_canceller_afresh() {
             // Between turns, while the user speaks, and while the agent does.
             (500, vec![report(510)], TurnOutcome::Completed),
             (1500, vec![], lost.clone()),
-            (2950, vec![], TurnOutcome::Completed),
+            (2950, vec![report(2960)], TurnOutcome::Completed),
         ] {
             for (length, fits) in [(100, true), (110, false)] {
                 let (aec, log) = subtracting();
@@ -404,7 +411,7 @@ async fn a_refused_far_end_does_not_end_the_reply() {
 #[tokio::test(start_paused = true)]
 async fn a_refusal_once_the_user_is_done_harms_no_turn() {
     // The user is done 600 ms after the last word and the transcript comes 47 ms later. The
-    // device delivers the broken frame at 2625 ms, and only just in time at 6645 ms.
+    // device delivers the broken frame at 2625 ms, and at 6645 ms, right before the turn ends.
     let (aec, _) = copying();
     let out = Setup {
         aec: Some(aec),
@@ -420,7 +427,7 @@ async fn a_refusal_once_the_user_is_done_harms_no_turn() {
     .await;
     assert_eq!(out.outcomes(), vec![TurnOutcome::NoSpeech; 2]);
     let report = |at| (at, EngineEvent::AecFailed { error: refused() });
-    assert_eq!(reports(&out), [report(2630), report(6647)]);
+    assert_eq!(reports(&out), [report(2630), report(6650)]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -139,58 +139,6 @@ async fn a_reply_with_nothing_to_say_completes_without_a_voice() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_microphone_is_ignored_until_the_listen_delay_after_the_reply() {
-    for delay in [0, 200, 400] {
-        let out = Setup {
-            options: options().with_listen_delay(ms(delay)),
-            speech: vec![(1000, 2000), (2700, 5000)],
-            ..talking()
-        }
-        .run(8000)
-        .await;
-        let ended = out.turns()[0].0;
-        // Speech takes 100 ms to confirm, counted from the first tick that listens again.
-        let again = ended + delay.max(10) + 90;
-        assert_eq!(out.starts(), [1100, again], "{delay}");
-    }
-    let during = Setup {
-        speech: vec![(1000, 2000), (2700, 3250)],
-        ..talking()
-    };
-    assert_eq!(during.run(7000).await.starts(), [1100]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn talk_during_a_reply_is_not_part_of_the_next_utterance() {
-    let lengths = Arc::new(Mutex::new(Vec::new()));
-    let log = Arc::clone(&lengths);
-    let counting = stt(move |_, audio| {
-        let log = Arc::clone(&log);
-        let count = async move {
-            let samples = audio
-                .fold(0, |n, f| async move { n + f.samples.len() })
-                .await;
-            log.lock().unwrap().push(samples / 16);
-            T0
-        };
-        timed(count, vec![(50, Ok(heard("hi")))])
-    });
-    // More audio arrives during the reply than the capture queue holds.
-    let out = Setup {
-        stt: counting,
-        speech: vec![(1000, 2000), (2900, 4000), (6000, 6500)],
-        burst: Some((2900, 2010)),
-        ..talking()
-    }
-    .run(9000)
-    .await;
-    assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 2]);
-    assert_eq!(*lengths.lock().unwrap(), [1900, 1400]);
-    let lost = |e: &EngineEvent| matches!(e, EngineEvent::CaptureLost { .. });
-    assert!(!out.events.iter().any(|(_, e)| lost(e)));
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_slow_voice_does_not_make_the_reply_choppy() {
     // The voice takes 700 ms a phrase and the text stalls after 500 ms, but only the voice stalls.
     let words = "One two three. ".repeat(20);
@@ -344,18 +292,6 @@ async fn a_voice_that_waits_for_the_end_of_its_input_is_heard() {
     .await;
     assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
     assert_eq!(out.loud(), 3200);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_endless_listen_delay_hears_one_turn() {
-    let out = Setup {
-        options: options().with_listen_delay(std::time::Duration::MAX),
-        speech: vec![(1000, 2000), (5000, 6000)],
-        ..talking()
-    }
-    .run(9000)
-    .await;
-    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
 }
 
 #[tokio::test(start_paused = true)]

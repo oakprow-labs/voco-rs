@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use voco_core::{Error, TextKind, TurnId, TurnTrace};
+use voco_core::{Error, OverlapClass, TextKind, TurnId, TurnTrace};
 
 /// Something the engine reports while it runs.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +29,13 @@ pub enum EngineEvent {
         /// The phrase, to be appended to the turn's earlier ones.
         text: String,
     },
+    /// It was decided what a sound over the reply is, in a [`FullDuplexEngine`](crate::FullDuplexEngine). The reply has stood still since the sound was confirmed. It now goes on, or ends with [`TurnOutcome::Interrupted`]. No [`EngineEvent::Transcript`] tells what was said.
+    Overlap {
+        /// The turn whose reply the user spoke over.
+        turn_id: TurnId,
+        /// What the sound was taken for.
+        class: OverlapClass,
+    },
     /// The turn is over and the engine is listening again, or has stopped. If it failed while the user was speaking, the rest of what they say is ignored until they pause. If the microphone timed out instead, what it delivers when it comes back can start a new turn.
     TurnEnded {
         /// The turn that ended.
@@ -38,7 +45,7 @@ pub enum EngineEvent {
         /// When each step of the turn happened, measured from the start of the run. `None` if nothing was recorded.
         trace: Option<TurnTrace>,
     },
-    /// The voice activity detector refused audio while nobody was speaking. Reported once until it accepts audio again.
+    /// The voice activity detector refused audio while the user was not speaking. Reported once until it accepts audio again.
     VadFailed {
         /// The detector's error.
         error: Error,
@@ -48,7 +55,7 @@ pub enum EngineEvent {
         /// The canceller's error.
         error: Error,
     },
-    /// Audio was lost between turns, because the engine was held up for longer than the capture queue lasts, or the far-end queue in a [`FullDuplexEngine`](crate::FullDuplexEngine). Speech in it was not heard.
+    /// Audio was lost while the engine was listening and the user was not speaking, because the engine was held up for longer than the capture queue lasts, or the far-end queue in a [`FullDuplexEngine`](crate::FullDuplexEngine). Speech in it was not heard.
     CaptureLost {
         /// How many samples were not heard, at [`CAPTURE_SAMPLE_RATE`](voco_audio::CAPTURE_SAMPLE_RATE): those the full queue refused and those still in it, which are dropped too.
         samples: u64,
@@ -63,6 +70,8 @@ pub enum TurnOutcome {
     Completed,
     /// The transcript had no words, so there was nothing to answer.
     NoSpeech,
+    /// The user interrupted the reply. The history keeps what was heard of it.
+    Interrupted,
     /// The engine was stopped.
     Stopped,
     /// A stage failed.

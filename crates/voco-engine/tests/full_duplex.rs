@@ -1,5 +1,5 @@
-//! The tests of the half-duplex engine once more, on a full-duplex engine whose echo canceller
-//! cancels nothing. As long as both ignore the microphone during replies, they behave the same.
+//! The tests that hold for both engines once more, on a full-duplex engine whose echo canceller
+//! cancels nothing. While nobody makes a sound over a reply, the two behave the same.
 // Every file brings its own copy of `support`.
 #![allow(clippy::duplicate_mod)]
 

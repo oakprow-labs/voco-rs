@@ -194,6 +194,13 @@ impl<V: Vad> Endpointer<V> {
         self.speaking
     }
 
+    /// How long the silence has lasted that may still turn out to be the end of the speech, so
+    /// the speech has gone on at least until that long ago. Zero right after a voiced frame, and
+    /// while no speech is open.
+    pub fn pending_silence(&self) -> Duration {
+        self.time_of(self.silent_run)
+    }
+
     /// Clears the backend and all counters, and restarts stream time at zero.
     pub fn reset(&mut self) {
         self.vad.reset();

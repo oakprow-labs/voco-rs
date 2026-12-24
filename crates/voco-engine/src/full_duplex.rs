@@ -10,17 +10,49 @@ use crate::parts::Parts;
 use crate::session::Session;
 use crate::{EngineEvent, EngineOptions};
 
-/// Holds a spoken conversation and takes the agent's own voice out of what the microphone hears.
+/// Holds a spoken conversation and listens to the user while the agent speaks.
 ///
-/// The echo canceller gets everything the speaker plays, silence included, and everything the
-/// microphone captures, for as long as the engine runs. Only what it returns goes to the voice
-/// activity detector and to the speech-to-text stage. With headphones there is no echo, and
+/// An echo canceller takes the agent's own voice out of what the microphone hears. It gets
+/// everything the speaker plays, silence included, and everything the microphone captures, for as
+/// long as the engine runs. Only what it returns goes to the voice activity detector and to the
+/// speech-to-text stage. With headphones there is no echo, and
 /// [`PassthroughAec`](voco_aec::PassthroughAec) leaves the capture as it is.
 ///
-/// **The user cannot interrupt yet.** What the canceller returns is ignored from the end of the
-/// user's turn until [`EngineOptions::listen_delay`] after the reply, so apart from the
-/// canceller this engine behaves like [`HalfDuplexEngine`](crate::HalfDuplexEngine). It
-/// returns whole frames, so up to one frame from before the end of the delay may still be heard.
+/// # A sound over the reply
+///
+/// The reply pauses as soon as the endpointer has confirmed a sound, and the speech-to-text
+/// stage gets the sound in a run of its own. [`EngineOptions::overlap`] says what counts as what,
+/// and [`EngineEvent::Overlap`] tells the result:
+///
+/// - After noise, and after a backchannel such as "mm-hm", the reply goes on where it stopped.
+/// - An interruption ends the turn with [`TurnOutcome::Interrupted`](crate::TurnOutcome). **What
+///   the user said is not answered yet**, and the rest of it is ignored until they pause. What
+///   they say after the pause is the next turn.
+///
+/// A sound is listened to for as long as the minimum speech and the resume timeout of
+/// [`OverlapConfig`](voco_core::OverlapConfig) together, from the pause of the reply on: 2.5 s by
+/// default. What is left of it is ignored until there is a pause in it. If it still goes on then
+/// and has no words yet, it is noise at once. If it has words, or if it has just gone silent and
+/// the endpointer has not reported its end yet, the speech-to-text stage has
+/// [`EngineOptions::overlap_stt_limit`] from then on to finish.
+///
+/// If the endpointer reports the end of a sound before that, its words are waited for until the
+/// speech-to-text stage has finished, but not for longer than this:
+///
+/// - A short sound, which has lasted for less than the minimum speech from the pause on (500 ms
+///   by default), and any sound that has words: [`EngineOptions::overlap_stt_limit`].
+/// - A longer sound with no words yet: until 2.5 s after the pause, as above, or until that limit
+///   has passed if this is later.
+///
+/// With the default settings, a sound holds the reply for 3 s at most.
+///
+/// Speech that starts before the reply is over but is confirmed only once all of it has played
+/// is the next turn. There is no [`EngineOptions::listen_delay`].
+///
+/// Speech that comes while the transcript of the user's turn is still on the way waits for it. It
+/// is then a sound over the reply, or the next turn if there is no reply. Its words count as soon
+/// as they are there, and the speech-to-text stage has as much time to find them as if the user
+/// spoke from the pause of the reply on.
 pub struct FullDuplexEngine<V: Vad, A: Aec> {
     parts: Parts<V>,
     echo: Echo<A>,
