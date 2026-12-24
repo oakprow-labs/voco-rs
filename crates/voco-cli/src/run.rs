@@ -19,6 +19,9 @@ use crate::{CliError, TalkOptions};
 
 /// How often the device is moved on.
 const TICK: Duration = Duration::from_millis(10);
+/// The lowest rate of a recording. A much lower one, as in a damaged header, would turn a small
+/// file into gigabytes at the rate of the device.
+const LOWEST_RATE: u32 = 8_000;
 
 /// The stages that a talk runs over.
 #[non_exhaustive]
@@ -127,6 +130,12 @@ fn load(path: &Path) -> Result<Vec<f32>, CliError> {
 
 /// Converts a recording to the rate of the device.
 pub(crate) fn resample(audio: &Audio) -> Result<Vec<f32>, CliError> {
+    if audio.sample_rate < LOWEST_RATE {
+        return Err(failed(format!(
+            "the sample rate of {} Hz is below {LOWEST_RATE} Hz",
+            audio.sample_rate
+        )));
+    }
     let convert = || {
         let mut resampler = Resampler::new(audio.sample_rate, DeviceConfig::default().sample_rate)?;
         let mut samples = resampler.process(&audio.samples)?;
