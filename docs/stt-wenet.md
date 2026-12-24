@@ -17,7 +17,8 @@ done:
 - [ ] **The licence of the model files is confirmed.** The files state none;
       CC BY 4.0 is inferred, see [Licence and origin](#licence-and-origin).
 - [ ] **The owner's own test with a real microphone looks good.** So far only
-      recordings of read speech have been tried.
+      recordings of read speech have been tried. [mic-test.md](mic-test.md) has
+      the steps.
 
 **For the next release.** A release is one pull request that takes all of
 `gpullela/dev` into `main`, which is then tagged; no crate is published on its
@@ -31,7 +32,8 @@ someone acts. Before `gpullela/dev` is frozen for a release, do one of these:
    [known-limits.md](known-limits.md). The crate may then be released. It is
    still not the final pick.
 2. Take the crate out, in a pull request into `gpullela/dev`:
-   `crates/voco-stt-wenet`, everything that uses it by then, the packages in
+   `crates/voco-stt-wenet`, everything that uses it by then (so far
+   `crates/voco-mic-test` and [mic-test.md](mic-test.md)), the packages in
    `Cargo.lock` that only it needs, its lines in `NOTICE`, the README,
    [enhancements.md](enhancements.md#speech-to-text) and
    [known-limits.md](known-limits.md), and this page. The decision records stay.
