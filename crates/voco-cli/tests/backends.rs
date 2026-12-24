@@ -233,6 +233,25 @@ async fn a_server_that_repeats_the_key_in_an_error_does_not_get_it_shown() {
     assert!(err.contains("the turn failed in the middle: backend error: HTTP 401: "));
 }
 
+/// `voco` cannot tell a reply that reached its length limit from a whole one.
+#[tokio::test]
+async fn a_filtered_reply_fails_the_turn_but_not_one_that_reached_its_length_limit() {
+    let files = questions(&folder("finish-reasons"), 1);
+    let failure = "voco: the turn failed in the middle: backend error: the server's content filter \
+                   stopped the reply (finish_reason content_filter)";
+    for (reason, failures) in [("length", 0), ("content_filter", 1)] {
+        let mut script = reply(&["You should never"]);
+        let last = format!(r#"{{"choices":[{{"delta":{{}},"finish_reason":"{reason}"}}]}}"#);
+        script
+            .steps
+            .insert(1, Step::send(&format!("data: {last}\n\n")));
+        let server = FakeServer::start(script).await.unwrap();
+        let (code, _, err) = voco(&ask(&server.url(), &files), &[]).await;
+        assert_eq!(err.matches(failure).count(), failures, "{reason}: {err}");
+        assert_eq!(usize::from(code), failures, "{reason}: {err}");
+    }
+}
+
 #[tokio::test]
 async fn without_a_key_the_server_gets_none() {
     let files = questions(&folder("no-key"), 1);
