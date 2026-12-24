@@ -151,6 +151,8 @@ impl fmt::Debug for AnthropicConfig {
 /// A [`Mid`] that sends each user text to the Anthropic Messages API as a streaming request and yields the reply as text deltas and a final usage count.
 ///
 /// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it stay apart, as the API combines them itself.
+///
+/// A run has no time limit of its own, because a model may think for long: it waits for as long as the server keeps the connection open. The caller must set a limit, and end the run with its [`CancelToken`] or drop the stream. Only the body of an answer with an error status is read for no longer than 1 s.
 pub struct AnthropicMid {
     config: AnthropicConfig,
     client: Client,
