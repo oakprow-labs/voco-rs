@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::{BEGIN, Delivers, ENTER, FakeStt, LINE, READ, Step, Studio, run_test, spoken, tone};
+use common::{
+    BEGIN, Delivers, ENTER, FakeStt, LINE, READ, Studio, all, run_test, spoken, summary, tone,
+};
 use voco_core::Error;
 use voco_mic_test::{LINES, words};
 
@@ -15,18 +17,6 @@ fn studio() -> Studio {
 
 fn total_words() -> usize {
     LINES.iter().map(|line| words(line).len()).sum()
-}
-
-/// The steps of a full test that goes well.
-fn all() -> Vec<Step> {
-    let round = LINE.repeat(LINES.len());
-    [&BEGIN[..], &round, &[ENTER], &round].concat()
-}
-
-/// The part of the output that is meant to be pasted.
-fn summary(printed: &str) -> &str {
-    let (_, rest) = printed.split_once("--- copy from here ---").unwrap();
-    rest.split_once("--- to here ---").unwrap().0
 }
 
 #[test]
