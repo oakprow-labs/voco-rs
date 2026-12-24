@@ -538,27 +538,6 @@ an interruption, after which "stop" no longer stops the agent.
 **Source.** The pull request that made the engine listen during replies; "WeNet: an
 invented word at the end" above.
 
-### An interruption that is soon over is not answered
-
-**Limit.** What interrupts the reply is the next turn only if the speech-to-text run
-that heard it is still getting audio when that is decided. The run of a short word
-such as "stop" is closed by then: its words mostly come after the detector has
-reported its end. Such an interruption ends the reply, and that is all. What the user
-said is in no transcript event and not in the history, and they have to say it again.
-The same happens to speech that waited for the transcript of the turn before it and
-was already longer than 2.5 s when the reply began. Its run gets no more than that,
-and the rest is ignored until there is a pause.
-
-**When it matters.** With "stop", "no" and every other short answer, and with a sentence
-that is over before its words are in a partial. WeNet gives a partial for each 640 ms of
-audio that adds text.
-
-**Options.** The new turn starts with the text of the closed run, and a second run
-hears what the user adds before the hold is over; both texts are joined (recommended;
-it is the next part of this work); keep it.
-
-**Source.** The pull request that made an interruption the next turn.
-
 ### Words taken back after an interruption leave a silence
 
 **Limit.** An interruption cannot be undone. If the speech-to-text stage takes back
@@ -578,27 +557,45 @@ invented word at the end" above.
 ### Some words over a reply are not heard
 
 **Limit.** If the user speaks again before the transcript of their last sound over
-the reply is there, the first sound is judged by the words known by then, and its
-run is dropped. If those words are an interruption, the second sound is the next
-turn and is heard whole. If not, it is a new sound over the reply. The core can count
-two such sounds as one; the engine does not use that. Speech that goes on after its
-sound has been listened to for the longest time, 2.5 s, is not heard at all until
-there is a pause in it. And a sentence that goes on for that long is noise if the
-speech-to-text stage gives no words before its audio closes: the agent talks on.
+the reply is there, the first sound is judged by the words known by then. If those
+are an interruption, both sounds are the next turn. If there are none yet, or only a
+backchannel, its run is dropped and the second is a new sound over the reply. The core
+can count two such sounds as one; the engine does not use that. And if a sound still
+goes on when it has been listened to for the longest time, 2.5 s, and the
+speech-to-text stage has given no words by then or only backchannels, the agent talks
+on, and the rest is not heard until there is a pause in it.
 
 **When it matters.** The first with a speech-to-text stage that takes longer to
 finish than the detector takes to confirm a sound, 96 ms by default. WeNet took 55
-to 75 ms. The second when a voice in the background is followed by the user's own
-without a pause. The third with a stage without partials. WeNet gives one for each
-640 ms of audio that adds text.
+to 75 ms. The second with a stage without partials, and when a voice in the background
+is followed by the user's own without a pause. WeNet gives a partial for each 640 ms of
+audio that adds text.
 
-**Options.** Join the texts of both runs and judge them as one sound (recommended,
-together with an interruption by a short word, which needs the same); start a new
-run for a sound that goes on, once the reply has played for a while; give the stage
-`overlap_stt_limit` after the audio has closed also without words, which lets every
-endless noise hold the reply for 3 s instead of 2.5 s.
+**Options.** Join the texts of both runs and judge them as one sound (recommended if
+it is seen in practice; the wait for the first transcript then has to go on beside the
+second sound); start a new run for a sound that goes on, once the reply has played for
+a while; give the stage `overlap_stt_limit` after the audio has closed also without
+words, which lets every endless noise hold the reply for 3 s instead of 2.5 s.
 
-**Source.** The pull request that made the engine listen during replies.
+**Source.** The pull request that made the engine listen during replies, and the one
+that made a short interruption the next turn.
+
+### A long interruption may be cut within a word
+
+**Limit.** The audio of a sound over the reply closes 2.5 s after the pause, wherever
+the user is in their sentence. If it turns out to be an interruption only then, a second
+speech-to-text run hears the rest. The word at the cut is split between the two, and
+either may get it wrong.
+
+**When it matters.** When the partials of the first 2.5 s have only backchannels and the
+final has more, and when the user has spoken for longer than that while the transcript of
+their last turn was on the way.
+
+**Options.** Close the audio at the last pause between words before the cut
+(recommended if it is seen in practice); give the second run some of the audio before
+the cut as well and take out the words that both have; keep it.
+
+**Source.** The pull request that made a short interruption the next turn.
 
 ### A pause in speech that waited is judged without its words
 

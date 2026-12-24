@@ -224,3 +224,31 @@ because the stage of this test never gives a final. What it says about the inter
 history and the audio played is unchanged.
 
 `overlaps`, a helper in that file, ignores the new fields of `EngineEvent::Overlap`.
+
+## A short interruption is the next turn too
+
+Four tests in `crates/voco-engine/tests/overlap.rs` expected that nobody answers an
+interruption that is over by the time it is known to be one. It is now the next turn:
+
+- `an_interrupted_reply_is_kept_as_far_as_it_was_heard`: one more outcome, `Completed`,
+  and "stop" with its answer at the end of the history.
+- `speech_that_waited_for_the_transcript_of_the_turn_can_interrupt`: it checked that
+  `Interrupted` is the only outcome. It now checks that this is the first one, and when the
+  next turn starts and with which words. How that turn ends is left out: the stage of this
+  test never does.
+- `a_second_sound_that_waited_leaves_the_stage_the_time_between_the_two`: the next turn starts
+  with the interruption, 10 ms earlier than the second sound alone did, and has the words of
+  both sounds.
+- `what_the_user_says_after_an_interruption_and_a_pause_is_the_next_turn` has a pause of
+  340 ms, which is shorter than the hold. "stop" and what follows are now one turn, with the
+  id 1 and not 2, that starts with the interruption. The test is now called
+  `what_the_user_says_after_an_interruption_and_a_short_pause_is_part_of_the_next_turn`. Its
+  scripted stage gave the final the same number as the partial, so the engine refused it. That
+  did not matter while the run was dropped; the test now uses the helper `words`, which numbers
+  them right.
+
+What these tests say about when and how a sound is judged, and about the audio of the first
+reply, is unchanged.
+
+Some helpers of `interruption.rs` and `overlap.rs` moved to
+`crates/voco-engine/tests/support/interrupting.rs`, as `short_interruption.rs` uses them too.

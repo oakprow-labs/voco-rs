@@ -115,7 +115,7 @@ Tests: `crates/voco-engine/tests/echo.rs` (order, burst, uneven sides, frame len
 | Limits | `max_reply` and `playback_limit` stand still during a pause; the limits of the middle and of the voice run on | Counting the pause: `playback_limit` is as long as the timeout, so an unexplained sound would always fail the turn |
 | Errors | While the run gets audio, lost audio, a refused frame, a detector error or a microphone that stops fails the turn, as when the user speaks in their own turn. So does an error of the speech-to-text stage as long as its run lasts. Otherwise they are only reported | Going on with the reply: the user's words would be lost without a sign |
 | Nothing left to play | If all of the reply has played when the sound is confirmed, the turn is complete and the sound is the next turn | A pause with nothing to resume |
-| Second sound | A sound that starts before the first one's transcript is there gets its own run. The first is judged by what is known. If that is an interruption, the second sound is the next turn. If both have waited for the transcript of the turn, what follows the first is listened to no faster than it was spoken until the first is decided | Joining both texts: it needs the same change as an interruption by a short word, so it comes with that. Listening to all that waited at once: the first run would have no time at all. Letting the second sound wait for the first transcript: with many sounds and a slow stage, the audio would fall further and further behind |
+| Second sound | A sound that starts before the first one's transcript is there gets its own run. The first is judged by what is known. If that is an interruption, both sounds are the next turn (part 6). If both have waited for the transcript of the turn, what follows the first is listened to no faster than it was spoken until the first is decided | Joining both texts before it is known what the first sound is: see [enhancements.md](enhancements.md), "Some words over a reply are not heard". Listening to all that waited at once: the first run would have no time at all. Letting the second sound wait for the first transcript: with many sounds and a slow stage, the audio would fall further and further behind |
 | Speech while the transcript of the turn is on the way | Waits, and is heard as soon as the transcript is there: as a sound over the reply, or as the next turn if there is no reply. It can be as long as `stt_limit`. Its words count as soon as they are there. Every wait ends as if the user spoke from the pause on, so the run has as much time as for any other sound. A run may leave what waited when it began and 5 s more unread | Counting its length as time that has passed: from 2.6 s of speech on it would be noise before the stage has read any of it. Ignoring it, as in half duplex: the user would have to say it again. 5 s in all: a run would fail for audio that it had no chance to read |
 | `listen_delay` | Not used: the canceller takes the end of the reply out | Using it: the first words of a quick answer would be lost |
 
@@ -123,7 +123,7 @@ Tests: `crates/voco-engine/tests/overlap.rs`. Known limits are in [enhancements.
 
 ## Part 5: what interrupts is the next turn (provisional)
 
-If the user is still speaking when their words turn out to be an interruption, those words and what follows them are the next turn. Nobody has to repeat anything.
+If the user is still speaking when their words turn out to be an interruption, those words and what follows them are the next turn. Nobody has to repeat anything. Part 6 is about a user who is silent by then.
 
 | Item | Choice | Rejected alternative, and why |
 |---|---|---|
@@ -136,8 +136,23 @@ If the user is still speaking when their words turn out to be an interruption, t
 | Longest utterance | Counts from the beginning of the sound | From the interruption: the run would get more than `max_utterance` |
 | Report | `EngineEvent::Overlap` also has `counts: OverlapCounts`, of this run and with this sound, and `silent_after: Duration`, how long the reply was still playing after the sound had begun. The variant is `#[non_exhaustive]` | A method on the engine: `run` borrows the engine for as long as it lasts. Marks in `LatencyTracer`: they keep only the first time, so a cough would hide the interruption after it. The time from the cancel to silence (spec 3.8): the reply pauses before it is cancelled, so it would always be zero |
 
-**Not done yet:** an interruption whose run is closed when it is decided. That is a short one such as "stop", whose words mostly come after the detector has reported its end. It ends the reply, and what the user says after a pause is the next turn. The same goes for speech that waited for the transcript of the turn before it and was already longer than 2.5 s when the reply began. See [enhancements.md](enhancements.md), "An interruption that is soon over is not answered".
-
 Limits of spec section 4, on the virtual clock of the tests and with the default `EndpointerConfig`: the reply is silent within 150 ms of the first sample of speech (100 to 110 ms, for a detector that scores every 10 ms and a device that takes 10 ms at a time), and both stages are cancelled in the step in which the words arrive, where 100 ms are allowed. A real detector and a real device come on top.
 
 Tests: `crates/voco-engine/tests/interruption.rs`.
+
+## Part 6: a short interruption is the next turn too (provisional)
+
+The words of a sound such as "stop" mostly come after the endpointer has reported its end, when the audio of its run is closed. Such a sound is now the next turn as well. No public name is new.
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| The turn | Begins when it is known that the sound interrupts, with the text of the closed run, and is not over yet | Ending it at once: whoever says "stop", takes a breath and goes on would get two answers. Keeping the run open for the hold: rejected in part 4, as the reply would stand still for longer after every cough |
+| The hold | Counts from the end of the word that the endpointer has reported, with the text known at the time, as in any turn. If it is over by the time the word is there, the turn is over with the next audio. With the default settings that is so for a text that ends like a sentence ("Stop."), whose hold of 200 ms is shorter than the 320 ms the endpointer takes | Counting from when the word is known: every short answer would come later, by the time the stage took |
+| The user goes on | A second run gets the audio, with the pre-roll, and its text is joined to that of the first. As in any turn, what counts is that the endpointer has confirmed the speech by the end of the hold: at that very moment is still in time. The transcript is complete once both runs have ended, and an error of either fails the turn | A run that gets both parts: the audio of the first would have to be kept and computed again. Two turns: the middle would answer half a sentence |
+| Before it is known | If the user goes on while the words of the first sound are still on the way, and those known by then interrupt, both sounds are one turn, however long the pause was. `overlap_stt_limit` bounds it | Two turns if the hold was over: nobody has answered the first yet, so the answer would be cut off at once |
+| A sound that lasted too long | Its run is closed 2.5 s after the pause of the reply. If it then turns out to be an interruption, a second run gets everything from there on, so the user is heard to the end | Going on ignoring it until a pause, as before: the user would have to repeat it. An open run for as long as the sound lasts: a stage gives its last words only once the audio is closed |
+| Hint | Only the last run's `EndOfTurnHint` counts | That of any run: it would end the turn for a sentence that it knows nothing of |
+| Stream time | Goes on when the endpointer starts afresh after lost audio. Lost audio does not count | Starting at zero with it: a hold that had begun before the gap would last for seconds |
+| After the turn | The endpointer goes on, except after an utterance that was cut off at `max_utterance` | Starting it afresh after every turn: speech that began just before the end of the hold, too late to be confirmed, would lose up to 90 ms of its beginning without a pre-roll |
+
+Tests: `crates/voco-engine/tests/short_interruption.rs`. The speech after the pause is confirmed 170, 100 and 10 ms before the end of the hold, exactly at it and 10 ms after it.
