@@ -6,6 +6,7 @@ use voco_engine::{EngineEvent, TurnOutcome};
 use voco_testdata::{Cache, Error, LicenseAllowList, LoadedClip, Manifest, NoFetcher, Store};
 use voco_vad::Vad;
 
+use crate::backends::{self, Variables};
 use crate::print::{note, plain, trouble};
 use crate::run::{Rig, failed, resample};
 use crate::{BenchOptions, CliError, Stages, hardware};
@@ -42,6 +43,16 @@ pub(crate) fn clips() -> Result<Vec<LoadedClip>, CliError> {
             })
         })
         .collect()
+}
+
+/// Builds the stages that the options and `variables` ask for.
+pub(crate) fn stages(
+    options: &BenchOptions,
+    variables: Variables,
+    err: &mut dyn Write,
+) -> Result<Stages, CliError> {
+    let (stt, tts) = (&options.stt_dir, &options.tts_dir);
+    backends::build(&options.middle, stt, tts, variables, err)
 }
 
 /// Measures how fast the replies to `clips` begin, and writes a Markdown report to `out`.
@@ -179,7 +190,7 @@ fn header(options: &BenchOptions, stages: &Stages, clips: &[LoadedClip]) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, backends, parse};
+    use crate::{Command, parse};
 
     /// Only the program builds stages that describe themselves, and it reports on nothing but the
     /// real clips. So where those are missing, this is the only test of these lines.
@@ -189,9 +200,7 @@ mod tests {
         let Command::Bench(options) = parse(line).unwrap() else {
             panic!("not a bench")
         };
-        let unset = |_: &str| None;
-        let stages =
-            backends::build(&options.middle, &None, &None, &unset, &mut Vec::new()).unwrap();
+        let stages = stages(&options, &|_| None, &mut Vec::new()).unwrap();
         let header = header(&options, &stages, &[]);
         let expected = "\n- Hardware: my desk\n\
              - Speech-to-text: a stand-in, so its row is not that of a model\n\

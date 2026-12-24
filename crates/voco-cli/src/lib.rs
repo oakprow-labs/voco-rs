@@ -70,8 +70,7 @@ async fn execute(
         }
         Command::Bench(options) => {
             let clips = bench::clips()?;
-            let (stt, tts) = (&options.stt_dir, &options.tts_dir);
-            let stages = backends::build(&options.middle, stt, tts, variables, err)?;
+            let stages = bench::stages(&options, variables, err)?;
             return bench(&options, stages, detector()?, &clips, out, err).await;
         }
         Command::Credits => NOTICE,
