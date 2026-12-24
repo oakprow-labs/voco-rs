@@ -4,9 +4,9 @@ You read ten short lines aloud, first in a quiet room and then with noise. The
 program shows what the speech-to-text model heard, which words were wrong,
 missing or added, and how many words of how many were wrong in each round.
 
-Your voice stays on your Mac. It is kept in memory only, never saved and never
-sent. The program itself does not use the network, and it writes no files unless
-you ask it to [keep the recordings](#keep-the-recordings).
+Your voice stays on your Mac: the program itself does not use the network. It
+keeps your voice in memory only and writes no files, unless you ask it to
+[keep the recordings](#keep-the-recordings).
 
 **Not tried on a Mac yet.** It was written and tested on Linux, with a stand-in
 for the microphone. The part that talks to the real microphone has only been
@@ -56,7 +56,8 @@ Type each command into the Terminal app and press Enter.
    git switch aws/mic-test-2
    ```
 
-   Once that branch has been merged, use `gpullela/dev` in its place.
+   Once that branch has been merged, or if `git switch` says `invalid reference`,
+   use `gpullela/dev` in its place, here and below.
 
    If `git clone` says that `voco-rs` already exists, you have the code from
    before. Bring it up to date instead:
