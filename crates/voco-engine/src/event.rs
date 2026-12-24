@@ -6,7 +6,7 @@ use voco_core::{Error, OverlapClass, OverlapCounts, TextKind, TurnId, TurnTrace}
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum EngineEvent {
-    /// The user began to speak, which started a turn. If they interrupted a reply, it starts once that is known, also if they are silent again by then. It is then the first event after the [`EngineEvent::TurnEnded`] of the reply.
+    /// The user began to speak, which started a turn. If they interrupted a reply, it starts once that is known, also if they are silent again by then. If they spoke over a reply that failed, it starts when that fails. In both cases it is the first event after the [`EngineEvent::TurnEnded`] of the reply.
     TurnStarted {
         /// The new turn.
         turn_id: TurnId,
@@ -29,7 +29,7 @@ pub enum EngineEvent {
         /// The phrase, to be appended to the turn's earlier ones.
         text: String,
     },
-    /// It was decided what a sound over the reply is, in a [`FullDuplexEngine`](crate::FullDuplexEngine). The reply has stood still since the sound was confirmed. It now goes on, or ends with [`TurnOutcome::Interrupted`]. What was said is in an [`EngineEvent::Transcript`] only if it ends the reply, as the beginning of the next turn.
+    /// It was decided what a sound over the reply is, in a [`FullDuplexEngine`](crate::FullDuplexEngine). The reply has stood still since the sound was confirmed. It now goes on, or ends with [`TurnOutcome::Interrupted`]. A sound over a reply that fails before this is decided is the next turn without this event. What was said is in an [`EngineEvent::Transcript`] only if it ends the reply, as the beginning of the next turn.
     #[non_exhaustive]
     Overlap {
         /// The turn whose reply the user spoke over.
@@ -41,7 +41,7 @@ pub enum EngineEvent {
         /// How long the reply was still playing after the sound had begun, until it paused. Zero if it was silent all that time. What the device had taken by then comes on top. An interruption cancels the reply only when it is decided, so the reply is silent before it is cancelled.
         silent_after: Duration,
     },
-    /// The turn is over and the engine is listening again, or has stopped. After an interruption, the next turn starts at once. If it failed while the user was speaking, the rest of what they say is ignored until they pause. If the microphone timed out instead, what it delivers when it comes back can start a new turn.
+    /// The turn is over and the engine is listening again, or has stopped. After an interruption, the next turn starts at once. So it does if the middle or the voice fails or times out before it is known what a sound over the reply is: the sound is then the next turn, finished or not. If the turn failed for another reason while the user was speaking, the rest of what they say is ignored until they pause. The rest of a long sound that was already judged as noise is ignored until there is a pause in it. If the microphone timed out instead, what it delivers when it comes back can start a new turn.
     TurnEnded {
         /// The turn that ended.
         turn_id: TurnId,

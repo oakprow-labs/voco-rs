@@ -1,4 +1,6 @@
 use std::collections::VecDeque;
+use std::ops::Range;
+use std::time::Duration;
 
 use futures::channel::mpsc::{Sender, channel};
 use futures::{StreamExt, stream};
@@ -59,8 +61,11 @@ pub(crate) struct Reply {
     mid_since: Instant,
     tts_since: Instant,
     playback_since: Instant,
-    /// When the reply began to be heard, or went on after its last pause.
-    pub(crate) playing_since: Option<Instant>,
+    /// When the reply began to be heard, or went on after its last pause or after it had run out of
+    /// audio. `None` while there is nothing to play.
+    playing_since: Option<Instant>,
+    /// When the reply was heard before that, since its last pause.
+    heard: Vec<Range<Instant>>,
     /// The sound that holds the reply up.
     pub(crate) overlap: Option<Overlap>,
 }
@@ -111,6 +116,7 @@ impl Reply {
             tts_since: now,
             playback_since: now,
             playing_since: None,
+            heard: Vec::new(),
             overlap: None,
         }
     }
@@ -276,7 +282,19 @@ impl Reply {
         if let Some(overlap) = self.overlap.take() {
             self.began += now - overlap.paused_at;
             self.playing_since = self.playing_since.and(Some(now));
+            self.heard.clear();
         }
+    }
+
+    /// For how much of the last `length` the reply has been heard, without its last pause and what
+    /// was before it.
+    pub(crate) fn heard_in_last(&self, length: Duration, now: Instant) -> Duration {
+        let from = now.checked_sub(length).unwrap_or(self.began);
+        let latest = self.playing_since.map(|since| since..now);
+        let stretches = self.heard.iter().cloned().chain(latest);
+        stretches
+            .map(|Range { start, end }| end.saturating_duration_since(start.max(from)))
+            .sum()
     }
 
     /// Whether the stages are done and everything has played.
@@ -386,6 +404,12 @@ impl Reply {
     ) -> Result<(), TurnOutcome> {
         let played = self.playback.played_frames() - self.base;
         if played == self.played {
+            // More audio may have come in time for the device, so it is silent only from here on.
+            if self.is_drained()
+                && let Some(since) = self.playing_since.take()
+            {
+                self.heard.push(since..self.playback_since);
+            }
             return Ok(());
         }
         self.played = played;
