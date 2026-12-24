@@ -106,7 +106,10 @@ fn middle(middle: &Middle, variables: Variables) -> Result<Arc<dyn Mid>, CliErro
     if let Some(key) = &key {
         config = config.api_key(key);
     }
-    let mid = OpenAiCompatMid::new(config).map_err(|e| cannot_start("the middle", &e))?;
+    let mid = OpenAiCompatMid::new(config).map_err(|error| match error {
+        Error::Unsupported(why) => CliError::Usage(format!("--llm-url: {why}")),
+        error => cannot_start("the middle", &error),
+    })?;
     Ok(match key {
         None => Arc::new(mid),
         Some(key) => Arc::new(Discreet { mid, key }),
