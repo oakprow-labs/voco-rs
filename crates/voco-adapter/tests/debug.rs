@@ -1,6 +1,9 @@
 //! Neither `{:?}` nor an error shows a password in an address, or the environment of a child.
 #![allow(clippy::panic)]
 
+use std::fs;
+use std::path::Path;
+
 use voco_adapter::{AdapterOptions, AdapterStt, ChildCommand, WebSocketLaunch};
 use voco_core::Error;
 
@@ -59,4 +62,24 @@ fn the_values_of_the_environment_are_hidden_but_not_the_names() {
         "ChildCommand { program: \"backend\", args: [\"--fast\"], \
          envs: [(\"API_KEY\", \"[hidden]\"), (\"EMPTY\", \"[hidden]\")] }"
     );
+}
+
+/// `src/hidden.rs` is a private file in five crates, and its copies are changed together.
+#[test]
+fn the_copies_of_the_file_that_hides_are_the_same() {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Cargo adds this file to a packaged crate, which is without the others.
+    if own.join("Cargo.toml.orig").exists() {
+        return;
+    }
+    for other in [
+        "voco-cli",
+        "voco-mid-anthropic",
+        "voco-mid-openai-compat",
+        "voco-testdata",
+    ] {
+        let copy = fs::read_to_string(own.join("..").join(other).join("src/hidden.rs"));
+        let same = copy.is_ok_and(|copy| copy == include_str!("../src/hidden.rs"));
+        assert!(same, "the copy in {other} differs");
+    }
 }
