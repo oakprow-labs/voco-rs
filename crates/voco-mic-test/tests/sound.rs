@@ -80,6 +80,10 @@ fn speech_that_runs_into_an_end_of_the_recording_is_reported() {
     assert_eq!(problems(&samples[..from(1.56)]), []);
     let click = tone(RATE, 0.05, 0.2);
     assert_eq!(problems(&[&click, &samples[..], &click].concat()), []);
+    // Twice as long is no click any more.
+    let word = tone(RATE, 0.1, 0.2);
+    assert_eq!(problems(&[&word, &samples[..]].concat()), [StartCut]);
+    assert_eq!(problems(&[&samples[..], &word].concat()), [EndCut]);
 }
 
 /// In loud noise the check cannot tell speech from background, so it does not guess.

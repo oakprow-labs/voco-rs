@@ -162,6 +162,18 @@ fn an_unplugged_microphone_can_be_connected_again_in_the_middle_of_a_round() {
     assert!(summary.contains("2 of 10 lines"));
 }
 
+/// The one that failed is not the system's own choice.
+#[test]
+fn enter_tries_the_same_microphone_again_when_there_is_another() {
+    let microphones = Studio::new(&[BUILT_IN, USB]).delivering(&[Delivers::Zeros]);
+    let failed = [(None, "2"), ENTER, READ, ENTER];
+    let steps = [&failed[..], &BEGIN[1..], &LINE].concat();
+    let (ended, printed) = run_test(&microphones, &FakeStt::perfect(1), steps);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(microphones.opened(), [USB.0; 2]);
+    assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
+}
+
 #[test]
 fn another_microphone_can_take_over_at_the_sound_check() {
     let microphones = Studio::new(&[USB, BUILT_IN]).unplugged(USB.0, 1..usize::MAX);
@@ -225,6 +237,15 @@ fn the_microphone_can_be_chosen_by_number() {
     assert!(printed.contains("2  USB Microphone"));
     assert_eq!(printed.matches("There is no number").count(), 3);
     assert_eq!(microphones.opened(), [USB.0]);
+}
+
+#[test]
+fn spaces_around_an_answer_do_not_count() {
+    let microphones = Studio::new(&[BUILT_IN, USB]);
+    let steps = vec![(None, " 2 "), ENTER, READ, (None, " m"), (None, " ")];
+    let (ended, _) = run_test(&microphones, &FakeStt::perfect(0), steps);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(microphones.opened(), [USB.0, BUILT_IN.0]);
 }
 
 #[test]
