@@ -1282,10 +1282,9 @@ Ctrl-C and the exit code to pass on.
 ### The times of `voco bench` begin and end inside the program
 
 **Limit.** The end of the speech is where the voice detector puts it, counted back
-from the end of the turn by the length of the audio since then. So neither an error of
-the detector nor a hold-up of the whole program before the turn ends shows. The first
-sound counts when the simulated device takes it, which it does every 10 ms. The delay of
-a sound card is not included.
+from the end of the turn by the length of the audio since then. So an error of the
+detector does not show. The first sound counts when the simulated device takes it, which
+it does every 10 ms. The delay of a sound card is not included.
 
 **When it matters.** To compare the total with what a person hears, or with the figures
 of another program.

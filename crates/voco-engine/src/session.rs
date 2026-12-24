@@ -412,8 +412,9 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
     }
 
     /// Closes the audio of the user's turn if they have been silent for long enough at stream time
-    /// `heard`, which is now, or have spoken for too long.
+    /// `heard`, up to which it has been listened to, or have spoken for too long.
     fn close_if_over(&mut self, heard: Duration, now: Instant) -> Result<(), TurnOutcome> {
+        let waiting = self.waiting();
         let Phase::Hearing(hearing) = &mut self.phase else {
             return Ok(());
         };
@@ -431,7 +432,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         if !over && heard.saturating_sub(hearing.began) < longest {
             return Ok(());
         }
-        let speech_end = now.checked_sub(silence).unwrap_or(now);
+        let speech_end = now.checked_sub(silence + waiting).unwrap_or(now);
         self.talk.mark(hearing.turn, Mark::SpeechEnd, speech_end);
         self.talk.mark(hearing.turn, Mark::EndpointDecision, now);
         hearing.close(now);
@@ -467,6 +468,11 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         let rate = u64::from(CAPTURE_SAMPLE_RATE);
         Duration::from_secs(samples / rate)
             + Duration::from_nanos(samples % rate * 1_000_000_000 / rate)
+    }
+
+    /// How long ago the frame that was last listened to was captured: the length of what waits.
+    fn waiting(&self) -> Duration {
+        self.frame_time(self.microphone.waiting(self.engine.frame_len) as u64)
     }
 
     /// Starts a turn for speech that began at stream time `began` and is now at `heard`.
@@ -539,6 +545,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         heard: Duration,
         now: Instant,
     ) -> Result<(), TurnOutcome> {
+        let since_began = heard.saturating_sub(began) + self.waiting();
         // An earlier sound whose transcript is not there yet does not get to wait for it.
         if let Err(outcome) = self.judge_overlap(now, true) {
             return self.start_next_turn(outcome, began, heard, now);
@@ -559,9 +566,6 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             .conversation
             .handle(TurnSignal::SpeechStarted)
             .map_err(stt_failed)?;
-        // What waits to be listened to came after the frame that is now at `heard`.
-        let waiting = self.microphone.waiting(self.engine.frame_len) as u64;
-        let since_began = heard.saturating_sub(began) + self.frame_time(waiting);
         let silent_after = playing.min(since_began);
         let hearing = Hearing::new(turn, began, self.start_run(began, heard)?);
         if let Phase::Replying(reply) = &mut self.phase {
