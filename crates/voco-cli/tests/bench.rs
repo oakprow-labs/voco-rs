@@ -349,39 +349,41 @@ async fn a_clip_without_speech_has_no_turn() {
 #[tokio::test(start_paused = true)]
 async fn a_run_that_reaches_its_time_limit_reports_what_it_has() {
     let clips = clips("bench-limit", &[SECOND; 3]);
-    let texts = &["one", "two", "three"];
-    let whole = |options: BenchOptions| {
+    let answered = &["one", "two", "three"];
+    let whole = |options: BenchOptions, texts| {
         let clips = &clips;
         async move {
             let voice = Arc::new(Voice(100));
             run_bench(&options, clips, hears(texts), polite(), voice).await
         }
     };
-    let took = whole(options(&[])).await.took;
+    let took = whole(options(&[]), answered).await.took;
     assert_eq!(took, 3 * (1000 + 3000 + 20));
 
     let mut under = options(&[]);
     under.time_limit = ms(took + 10);
-    assert_eq!(whole(under).await.result, Ok(()));
+    assert_eq!(whole(under, answered).await.result, Ok(()));
 
-    // The second reply has begun and not ended.
+    // The second reply has begun and not ended. The limit is what is reported, even if the first
+    // clip got no reply.
     let mut over = options(&[]);
     over.time_limit = ms(took / 3 + 1700);
-    let run = whole(over).await;
-    assert_eq!(run.took, took / 3 + 1700);
-    assert_eq!(run.code(), 1);
-    assert_eq!(
-        run.message(),
-        format!(
-            "stopped: the run reached its limit of {:?}, so the report is not whole",
-            ms(took / 3 + 1700)
-        )
-    );
-    assert_eq!(
-        plays(&run.out),
-        ["| 1 | clip-1 | 1 | 0 |", "| 1 | clip-2 | 1 | 1 |"]
-    );
-    assert!(figures(&run.out).starts_with("2 turns, 1 not completed\n"));
+    for (texts, missed) in [(answered, 0), (&["", "two", "three"], 1)] {
+        let run = whole(over.clone(), texts).await;
+        assert_eq!(run.took, took / 3 + 1700);
+        assert_eq!(run.code(), 1);
+        assert_eq!(
+            run.message(),
+            format!(
+                "stopped: the run reached its limit of {:?}, so the report is not whole",
+                over.time_limit
+            )
+        );
+        let first = format!("| 1 | clip-1 | 1 | {missed} |");
+        assert_eq!(plays(&run.out), [&first, "| 1 | clip-2 | 1 | 1 |"]);
+        let count = format!("2 turns, {} not completed\n", missed + 1);
+        assert!(figures(&run.out).starts_with(&count));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -397,7 +399,8 @@ async fn the_report_names_the_system_if_nobody_names_the_machine() {
         .unwrap();
     let system = format!(", {} {}", std::env::consts::OS, std::env::consts::ARCH);
     assert!(label.ends_with(&system), "{label}");
-    assert!(label.contains(" logical CPU"), "{label}");
+    let count = std::thread::available_parallelism().unwrap();
+    assert!(label.contains(&format!(", {count} logical CPU")), "{label}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -437,6 +440,22 @@ async fn without_a_clip_there_is_no_report() {
     assert_eq!(
         run.result,
         Err(CliError::Failed("there is no clip to play".into()))
+    );
+    assert_eq!(run.out, "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn clips_that_are_never_played_give_no_report() {
+    let clips = clips("bench-never", &[SECOND]);
+    let mut options = options(&[]);
+    options.repeat = 0;
+    let voice = Arc::new(Voice(100));
+    let run = run_bench(&options, &clips, hears(&[]), polite(), voice).await;
+    assert_eq!(
+        run.result,
+        Err(CliError::Failed(
+            "the clips cannot be played 0 times".into()
+        ))
     );
     assert_eq!(run.out, "");
 }
