@@ -29,8 +29,14 @@ pub use echo::*;
 pub const RATE: u32 = 16_000;
 pub const FRAME: usize = 160;
 
-/// Whether these are the tests as `tests/full_duplex.rs` runs them again.
-const FULL_DUPLEX: bool = matches!(env!("CARGO_CRATE_NAME").as_bytes(), b"full_duplex");
+/// Whether these tests are about the full-duplex engine.
+const FULL_DUPLEX: bool = matches!(
+    env!("CARGO_CRATE_NAME").as_bytes(),
+    b"full_duplex" | b"overlap"
+);
+
+/// The queue between the device and the engine holds 2000 ms.
+pub const TOO_MUCH: u64 = 2010;
 
 pub fn ms(value: u64) -> Duration {
     Duration::from_millis(value)
@@ -331,6 +337,20 @@ pub fn voice(
 /// Speaks 100 ms of audio per phrase, 80 ms after it arrives.
 pub fn speaking_tts() -> Arc<FakeTts> {
     tts(|_, input| voice(input, 80, 1600, RATE))
+}
+
+/// A voice that speaks `phrases` phrases of 500 ms at `rate` and fails 1.5 s after the last.
+pub fn fails_late(phrases: usize, rate: u32) -> Arc<FakeTts> {
+    tts(move |_, input| {
+        let broken = stream::once(async {
+            sleep(ms(1500)).await;
+            Err(backend("x"))
+        });
+        voice(input, 80, rate as usize / 2, rate)
+            .take(phrases)
+            .chain(broken)
+            .boxed()
+    })
 }
 
 pub fn hang<T: Send + 'static>() -> EventStream<T> {
@@ -635,6 +655,13 @@ impl Outcome {
             .entries()
             .iter()
             .map(|entry| (entry.text.as_str(), entry.interrupted))
+            .collect()
+    }
+    pub fn capture_lost(&self) -> Vec<(u64, EngineEvent)> {
+        self.events
+            .iter()
+            .filter(|(_, e)| matches!(e, EngineEvent::CaptureLost { .. }))
+            .cloned()
             .collect()
     }
     pub fn loud(&self) -> usize {

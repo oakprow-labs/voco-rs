@@ -588,70 +588,6 @@ async fn words_without_an_end_are_reported_but_not_answered() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn talk_during_a_slow_transcript_is_ignored() {
-    let lengths = Arc::new(Mutex::new(Vec::new()));
-    let log = Arc::clone(&lengths);
-    let slow = stt(move |_, audio| {
-        let log = Arc::clone(&log);
-        let count = async move {
-            let samples = audio
-                .fold(0, |n, f| async move { n + f.samples.len() })
-                .await;
-            log.lock().unwrap().push(samples / 16);
-            T0
-        };
-        timed(count, vec![(1500, Ok(heard("hi")))])
-    });
-    let out = Setup {
-        stt: slow,
-        speech: vec![(1000, 2000), (2700, 3300), (5000, 5500)],
-        ..Setup::default()
-    }
-    .run(9000)
-    .await;
-    assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 2]);
-    assert_eq!(out.starts(), [1100, 5100]);
-    assert_eq!(*lengths.lock().unwrap(), [1900, 1400]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn talk_not_yet_read_when_the_transcript_comes_is_ignored() {
-    for result in [Ok(heard("hi")), Err(backend("x"))] {
-        let out = Setup {
-            stt: stt(move |_, audio| timed(drained(audio), vec![(45, result.clone())])),
-            speech: vec![(1000, 2000), (2650, 3150)],
-            burst: Some((2645, 500)),
-            ..Setup::default()
-        }
-        .run(6000)
-        .await;
-        assert_eq!(out.starts(), [1100]);
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn speech_past_the_longest_utterance_goes_on_in_new_turns() {
-    let early = Arc::new(ScriptedStt::new(T0, vec![heard("hello")]));
-    let stages: [(Arc<dyn voco_core::Stt>, _); 2] = [(answering_stt("hi"), 3050), (early, 3000)];
-    for (stt, transcribed) in stages {
-        let out = Setup {
-            stt,
-            options: options().with_max_utterance(ms(2000)),
-            speech: vec![(1000, 8000)],
-            ..Setup::default()
-        }
-        .run(11_000)
-        .await;
-        assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 4]);
-        assert_eq!(out.transcripts(0).last().unwrap().0, transcribed);
-        // Each turn begins with the speech after the one before, which takes 100 ms to confirm.
-        let ends = out.turns().into_iter().map(|turn| turn.0 + 100);
-        let expected: Vec<_> = std::iter::once(1100).chain(ends).take(4).collect();
-        assert_eq!(out.starts(), expected);
-    }
-}
-
-#[tokio::test(start_paused = true)]
 async fn the_rest_of_an_utterance_that_failed_is_ignored() {
     let failing = stt_first(|_| timed(async { T0 }, vec![(300, Err(backend("x")))]));
     let setup = Setup {
@@ -715,18 +651,8 @@ async fn speech_after_the_microphone_comes_back_is_a_new_turn() {
     assert_eq!(out.outcomes(), outcomes);
 }
 
-/// The queue between the device and the engine holds 2000 ms.
-const TOO_MUCH: u64 = 2010;
 /// What a burst of that length loses: the audio with no room, and what was queued before it.
 const LOST: u64 = TOO_MUCH * 16;
-
-fn capture_lost(out: &Outcome) -> Vec<(u64, EngineEvent)> {
-    out.events
-        .iter()
-        .filter(|(_, e)| matches!(e, EngineEvent::CaptureLost { .. }))
-        .cloned()
-        .collect()
-}
 
 #[tokio::test(start_paused = true)]
 async fn an_utterance_with_lost_audio_fails() {
@@ -775,7 +701,7 @@ async fn audio_lost_between_turns_is_reported_and_starts_afresh() {
         .run(4000)
         .await;
         let report = (510, EngineEvent::CaptureLost { samples: LOST });
-        assert_eq!(capture_lost(&out), vec![report; usize::from(lost)]);
+        assert_eq!(out.capture_lost(), vec![report; usize::from(lost)]);
         assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
     }
     // The lead before the speech is 300 ms, but never reaches back over the gap.
@@ -793,7 +719,7 @@ async fn speech_too_short_to_count_is_not_joined_over_lost_audio() {
         }
         .run(4000)
         .await;
-        assert_eq!(capture_lost(&out).len(), 1);
+        assert_eq!(out.capture_lost().len(), 1);
         assert_eq!(out.starts().len(), turns, "{length} ms");
     }
 }
@@ -813,7 +739,7 @@ async fn the_rest_of_an_utterance_is_ignored_after_lost_audio() {
         // The burst takes the device 2000 ms ahead of the clock.
         assert_eq!(out.starts(), [1100, at + 7110]);
         assert_eq!(out.outcomes()[1..], [TurnOutcome::Completed]);
-        assert_eq!(capture_lost(&out).len(), reported);
+        assert_eq!(out.capture_lost().len(), reported);
     }
 }
 
@@ -829,21 +755,8 @@ async fn speech_past_the_longest_utterance_goes_on_after_lost_audio() {
     }
     .run(6000)
     .await;
-    assert_eq!(capture_lost(&out).len(), 1);
+    assert_eq!(out.capture_lost().len(), 1);
     assert_eq!(out.starts(), [1100, 3160]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn audio_lost_while_the_microphone_is_ignored_does_not_matter() {
-    let out = Setup {
-        stt: stt(|_, audio| timed(drained(audio), vec![(500, Ok(heard("hi")))])),
-        burst: Some((2700, TOO_MUCH)),
-        ..Setup::default()
-    }
-    .run(6000)
-    .await;
-    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
-    assert_eq!(capture_lost(&out), []);
 }
 
 #[tokio::test(start_paused = true)]
