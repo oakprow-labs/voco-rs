@@ -1,3 +1,4 @@
+use std::fmt;
 use std::future::Future;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,6 +19,7 @@ use rustls::{ClientConfig, RootCertStore};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use tokio::time::{Instant, timeout};
 
+use crate::hidden::{self, HIDDEN};
 use crate::{Clip, Dataset, Error, Fetcher, tar_gz};
 
 const DEFAULT_BASE_URL: &str = "https://huggingface.co";
@@ -49,7 +51,11 @@ type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 /// A clip with an archive member is fetched by requesting only the archive's
 /// first bytes and extracting the member; requests to one archive host are
 /// spaced at least 5 s apart within a process.
-#[derive(Debug, Clone)]
+///
+/// `Debug` shows whether there is a token, but not the token. It and the errors
+/// hide what stands before an `@` and after a `?` in an address, such as a
+/// password or a signature.
+#[derive(Clone)]
 pub struct HttpFetcher {
     base_url: String,
     token: Option<String>,
@@ -61,6 +67,35 @@ pub struct HttpFetcher {
     retries: u32,
     retry_delay: Duration,
     max_retry_after: Duration,
+}
+
+impl fmt::Debug for HttpFetcher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            base_url,
+            token,
+            max_bytes,
+            max_redirects,
+            timeout,
+            idle_timeout,
+            header_timeout,
+            retries,
+            retry_delay,
+            max_retry_after,
+        } = self;
+        f.debug_struct("HttpFetcher")
+            .field("base_url", &hidden::address(base_url))
+            .field("token", &token.as_ref().map(|_| HIDDEN))
+            .field("max_bytes", max_bytes)
+            .field("max_redirects", max_redirects)
+            .field("timeout", timeout)
+            .field("idle_timeout", idle_timeout)
+            .field("header_timeout", header_timeout)
+            .field("retries", retries)
+            .field("retry_delay", retry_delay)
+            .field("max_retry_after", max_retry_after)
+            .finish()
+    }
 }
 
 struct Failure {
@@ -233,6 +268,7 @@ impl HttpFetcher {
         let client = client()?;
         let mut current = parse(url)?;
         for hop in 0..=self.max_redirects {
+            let shown = shown(&current);
             let turn = match prefix {
                 Some(_) => Some(ARCHIVE_HOSTS.turn(&host_key(&current)).await),
                 None => None,
@@ -243,16 +279,17 @@ impl HttpFetcher {
             let response = answered
                 .ok_or_else(|| {
                     Failure::transient(format!(
-                        "GET {current}: no response headers within {} ms",
+                        "GET {shown}: no response headers within {} ms",
                         self.header_timeout.map_or(0, |wait| wait.as_millis())
                     ))
                 })?
-                .map_err(|e| Failure::transient(format!("GET {current}: {}", describe(&e))))?;
+                .map_err(|e| Failure::transient(format!("GET {shown}: {}", describe(&e))))?;
             let status = response.status().as_u16();
             if REDIRECTS.contains(&status) {
                 if hop == self.max_redirects {
                     return Err(Failure::permanent(format!(
-                        "GET {url}: more than {} redirects",
+                        "GET {}: more than {} redirects",
+                        hidden::address(url),
                         self.max_redirects
                     )));
                 }
@@ -261,7 +298,7 @@ impl HttpFetcher {
                     .get(LOCATION)
                     .and_then(|v| v.to_str().ok())
                     .ok_or_else(|| {
-                        Failure::permanent(format!("GET {current}: redirect without Location"))
+                        Failure::permanent(format!("GET {shown}: redirect without Location"))
                     })?;
                 current = resolve(&current, location)?;
                 continue;
@@ -271,7 +308,7 @@ impl HttpFetcher {
                 (Some(prefix), 206) => {
                     Some(partial_length(&response, prefix).ok_or_else(|| {
                         Failure::permanent(format!(
-                            "GET {current}: bad Content-Range {:?} for bytes=0-{}",
+                            "GET {shown}: bad Content-Range {:?} for bytes=0-{}",
                             response.headers().get(CONTENT_RANGE),
                             prefix - 1
                         ))
@@ -279,7 +316,7 @@ impl HttpFetcher {
                 }
                 (Some(_), 200) => {
                     return Err(Failure::permanent(format!(
-                        "GET {current}: status 200 to a Range request; the whole file is not read"
+                        "GET {shown}: status 200 to a Range request; the whole file is not read"
                     )));
                 }
                 _ => return Err(self.status_failure(&current, status, &response)),
@@ -290,12 +327,13 @@ impl HttpFetcher {
                 && bytes.len() as u64 != len
             {
                 return Err(Failure::transient(format!(
-                    "GET {current}: body ended after {} of {len} bytes",
+                    "GET {shown}: body ended after {} of {len} bytes",
                     bytes.len()
                 )));
             }
             return Ok(bytes);
         }
+        let url = hidden::address(url);
         Err(Failure::permanent(format!("GET {url}: too many redirects")))
     }
 
@@ -305,7 +343,7 @@ impl HttpFetcher {
         status: u16,
         response: &hyper::Response<hyper::body::Incoming>,
     ) -> Failure {
-        let message = format!("GET {current}: status {status}");
+        let message = format!("GET {}: status {status}", shown(current));
         if !TRANSIENT.contains(&status) {
             return Failure::permanent(message);
         }
@@ -324,7 +362,10 @@ impl HttpFetcher {
     async fn attempt(&self, url: &str, prefix: Option<u64>) -> Result<Vec<u8>, Failure> {
         tokio::time::timeout(self.timeout, self.get(url, prefix))
             .await
-            .unwrap_or_else(|_| Err(Failure::transient(format!("GET {url}: timed out"))))
+            .unwrap_or_else(|_| {
+                let url = hidden::address(url);
+                Err(Failure::transient(format!("GET {url}: timed out")))
+            })
     }
 
     fn request(
@@ -435,6 +476,7 @@ impl Fetcher for HttpFetcher {
                 Err(failure) => return Err(failure.error),
             }
         }
+        let url = hidden::address(&url);
         Err(fetch_error(format!("GET {url}: no attempt made")))
     }
 }
@@ -634,20 +676,25 @@ fn client() -> Result<HttpClient, Error> {
     Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
+fn shown(address: &Uri) -> String {
+    hidden::address(&address.to_string())
+}
+
 fn parse(url: &str) -> Result<Uri, Error> {
+    let shown = hidden::address(url);
     let uri: Uri = url
         .parse()
-        .map_err(|e| fetch_error(format!("bad URL {url:?}: {e}")))?;
+        .map_err(|e| fetch_error(format!("bad URL {shown:?}: {e}")))?;
     let host = uri
         .host()
-        .ok_or_else(|| fetch_error(format!("bad URL {url:?}: no host")))?;
+        .ok_or_else(|| fetch_error(format!("bad URL {shown:?}: no host")))?;
     match uri.scheme_str() {
         Some("https") => Ok(uri),
         Some("http") if is_loopback(host) => Ok(uri),
         Some("http") => Err(fetch_error(format!(
             "refusing plain http to {host}: only loopback may use http"
         ))),
-        _ => Err(fetch_error(format!("unsupported URL scheme in {url:?}"))),
+        _ => Err(fetch_error(format!("unsupported URL scheme in {shown:?}"))),
     }
 }
 
@@ -667,10 +714,12 @@ fn resolve(current: &Uri, location: &str) -> Result<Uri, Error> {
     }
     if !location.starts_with('/') {
         return Err(fetch_error(format!(
-            "unsupported relative redirect {location:?}"
+            "unsupported relative redirect {:?}",
+            hidden::address(location)
         )));
     }
     let (Some(scheme), Some(authority)) = (current.scheme_str(), current.authority()) else {
+        let current = shown(current);
         return Err(fetch_error(format!("bad redirect base {current}")));
     };
     parse(&format!("{scheme}://{authority}{location}"))
