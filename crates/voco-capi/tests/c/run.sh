@@ -9,7 +9,9 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
 cargo build -p voco-capi --manifest-path "$root/Cargo.toml"
-lib=$root/target/debug
+target=$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" |
+    sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
+lib=$target/debug
 
 declared=$(grep -oE '\bvoco_[a-z_]+\(' "$crate/include/voco.h" | tr -d '(' | sort -u)
 case $(uname) in
