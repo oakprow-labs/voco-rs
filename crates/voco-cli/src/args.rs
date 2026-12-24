@@ -29,8 +29,8 @@ Flags of voco talk:
 
 Flags of voco bench:
   --repeat COUNT       play all clips this many times, 1 to 10 (default 1)
-  --hardware NAME      the name of the machine in the report, if the one that the
-                       system gives does not do
+  --hardware NAME      the name of the machine in the report (default: its CPU and
+                       system)
 
 Flags of both:
   --stt-dir DIR        the files of the WeNet speech-to-text model
