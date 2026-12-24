@@ -10,13 +10,14 @@ use common::{
     BEGIN, ENTER, FakeStt, LINE, READ, Scratch, Studio, all, run_and_save, spoken, summary,
 };
 use voco_core::Error;
-use voco_mic_test::{LINES, Model, SaveFolder, run_saved};
+use voco_mic_test::{LINES, Model, SaveFolder, SavedRecordings, run_saved};
 use voco_testdata::{Audio, write_wav};
 
 fn run_from(folder: &Path, stt: &FakeStt) -> (Result<(), String>, String) {
     let model = Model::new(stt, "another model", "Nothing is known about it.");
     let mut out = Vec::new();
-    let ended = run_saved(folder, &model, &mut out);
+    let recordings = SavedRecordings::find(folder).unwrap();
+    let ended = run_saved(&recordings, &model, &mut out);
     (ended, String::from_utf8(out).unwrap())
 }
 
@@ -87,16 +88,28 @@ fn the_summary_says_how_often_lines_were_read_again_only_if_it_knows() {
     assert!(!summary(&again).contains("read again"));
 }
 
+/// Found out before the model is loaded, which takes a moment.
 #[test]
-fn a_folder_without_recordings_is_an_error() {
+fn a_folder_without_recordings_is_refused() {
     let scratch = Scratch::new();
-    for folder in [scratch.0.clone(), scratch.0.join("missing")] {
-        let (ended, printed) = run_from(&folder, &FakeStt::perfect(0));
-        let why = ended.unwrap_err();
+    put(&scratch.0, &["letter.wav", "quiet-11.wav"]);
+    let folders = ["", "missing", "letter.wav"].map(|name| scratch.0.join(name));
+    for folder in folders {
+        let why = SavedRecordings::find(&folder).unwrap_err();
         assert!(why.contains(&folder.display().to_string()), "{why}");
         assert!(why.contains("quiet-01.wav"), "{why}");
-        assert!(!printed.contains("copy from here"));
     }
+}
+
+/// The last line alone, so that every name is looked for.
+#[test]
+fn one_recording_is_enough() {
+    let scratch = Scratch::new();
+    put(&scratch.0, &["noise-10.wav"]);
+    let (ended, printed) = run_from(&scratch.0, &hears(&[LINES[9]]));
+    assert_eq!(ended, Ok(()));
+    assert!(summary(&printed).contains("noise round: 0 of"));
+    assert!(!summary(&printed).contains("quiet round"));
 }
 
 #[test]
