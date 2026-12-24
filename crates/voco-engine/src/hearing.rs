@@ -42,7 +42,7 @@ pub(crate) struct Hearing {
     pub(crate) began: Duration,
     /// Stream time at which the current silence began.
     pub(crate) silence_from: Option<Duration>,
-    /// When the audio was closed.
+    /// When the audio was closed. The wait for the last words counts from then.
     pub(crate) closed_at: Option<Instant>,
 }
 

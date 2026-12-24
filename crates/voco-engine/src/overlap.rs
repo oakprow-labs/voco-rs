@@ -31,6 +31,10 @@ impl Drop for Pause {
 }
 
 /// A sound over the agent's reply, which stays paused until it is decided what the sound is.
+///
+/// If it has waited for the transcript of the user's turn, its audio comes faster than it was
+/// spoken. Every wait then ends as if the user spoke from the pause on, so that the
+/// speech-to-text stage has the same time as for any other sound.
 pub(crate) struct Overlap {
     /// Its audio is closed once the sound has stopped.
     pub(crate) hearing: Hearing,
@@ -71,7 +75,7 @@ impl Overlap {
             .min_speech_ms()
             .saturating_add(config.resume_timeout_ms());
         if stopped || millis(since) >= longest {
-            self.hearing.close(now);
+            self.hearing.close(now.max(self.paused_at + since));
         }
     }
 
@@ -80,6 +84,10 @@ impl Overlap {
     /// The stop is held back until the transcript is complete or its limit has passed, and time
     /// stands still where the sound was last heard: it would count as speech. `last_call` ends
     /// the wait at once.
+    ///
+    /// Speech that has waited is all there at once. It counts as far as `min_speech_ms`, so that
+    /// words can interrupt, and beyond that only as time goes by: the resume timeout would be over
+    /// before the stage has read any of it.
     pub(crate) fn report(
         &self,
         options: &EngineOptions,
@@ -91,19 +99,21 @@ impl Overlap {
         if !complete && begins_backchannel(&text, &options.overlap) {
             text.clear();
         }
-        let lasted = millis(self.lasted);
-        let mut report = vec![(lasted, OverlapInput::Transcript { text })];
+        let elapsed = millis(now - self.paused_at);
+        let spoken = millis(self.lasted).min(elapsed.max(options.overlap.min_speech_ms()));
+        let at = if text.is_empty() {
+            spoken.min(elapsed)
+        } else {
+            spoken
+        };
+        let mut report = vec![(at, OverlapInput::Transcript { text })];
         let no_more_words = complete || last_call;
         if let Some(closed_at) = self.hearing.closed_at
             && (no_more_words || now - closed_at >= options.overlap_stt_limit)
         {
-            let waited = if no_more_words {
-                u64::MAX
-            } else {
-                millis(now - self.paused_at)
-            };
-            report.push((lasted, OverlapInput::SpeechStopped));
-            report.push((waited, OverlapInput::Tick));
+            let at = if no_more_words { u64::MAX } else { elapsed };
+            report.push((spoken, OverlapInput::SpeechStopped));
+            report.push((at, OverlapInput::Tick));
         }
         report
     }
