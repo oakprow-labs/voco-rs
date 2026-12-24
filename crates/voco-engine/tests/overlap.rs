@@ -499,6 +499,41 @@ async fn speech_from_before_the_reply_is_heard_whole_too() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn speech_that_waited_for_a_transcript_is_heard_however_long_it_is() {
+    // The user is done at 2600 ms, and it takes the stage until 9600 ms to say that it has heard
+    // nothing. What comes meanwhile, 6.6 s of it from the next speech on, waits.
+    let slow = |later: fn(BoxStream<'static, AudioFrame>) -> EventStream<SttEvent>| {
+        stt(move |n, audio| match n {
+            0 => timed(drained(audio), vec![(7000, Ok(heard("")))]),
+            _ => later(audio),
+        })
+    };
+    let reads = |audio| timed(drained(audio), vec![(50, Ok(heard("hi")))]);
+    let reads_nothing = |audio| hang().inspect(move |_| _ = &audio).boxed();
+    let stuck = TurnOutcome::Failed {
+        stage: EngineStage::Stt,
+        error: backend("it left more than 5 s of audio unread"),
+    };
+    for (stt, until, ended, outcome) in [
+        // The transcript comes at 9660 ms.
+        (slow(reads), 9000, 11_890, TurnOutcome::Completed),
+        // From 9610 ms on, a stage still has 5 s to begin to read.
+        (slow(reads_nothing), 20_000, 14_630, stuck),
+    ] {
+        let out = Setup {
+            options: options().with_stt_limit(ms(20_000)),
+            speech: vec![(1000, 2000), (3000, until)],
+            ..over(0, stt)
+        }
+        .run(16_000)
+        .await;
+        assert_eq!(out.starts(), [1100, 9610]);
+        assert_eq!(out.outcomes(), [TurnOutcome::NoSpeech, outcome]);
+        assert_eq!(out.turns()[1].0, ended);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn speech_that_begins_as_the_reply_ends_is_the_next_turn() {
     // The device takes the last whole period at 4875 ms. The sound is confirmed at 4880 ms.
     for (last_phrase, starts) in [(PHRASE, vec![1100, 4880]), (PHRASE + 1, vec![1100])] {
