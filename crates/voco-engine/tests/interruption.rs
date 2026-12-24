@@ -720,3 +720,79 @@ async fn a_pause_does_not_count_as_time_until_the_reply_was_silent() {
     let reported: Vec<_> = reports(&out).iter().map(|report| report.3).collect();
     assert_eq!(reported, [0, 10]);
 }
+
+/// As [`over`], but the middle gives the second sentence `gap` ms after the first, which is spoken
+/// once nothing has followed it for 500 ms. The device takes it from 3335 ms to 3525 ms, and it is
+/// noticed at 3530 ms that nothing is left.
+fn halting(gap: u64, sounds: &[(u64, u64)], stt: Arc<FakeStt>) -> Setup {
+    let mid = mid(move |_, input| {
+        let reply = [
+            (100, delta("Hello there. ")),
+            (gap, delta("Bye.")),
+            (0, done()),
+        ];
+        let reply = reply.map(|(delay, event)| (delay, Ok(event)));
+        timed(asked(input), reply.into())
+    });
+    Setup {
+        mid,
+        speech: [&[(1000, 2000)], sounds].concat(),
+        ..over(0, stt)
+    }
+}
+
+/// How long the reply went on after each sound over it had begun.
+fn silent_after(out: &Outcome) -> Vec<u128> {
+    reports(out).iter().map(|report| report.3).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_has_run_out_of_audio_is_silent() {
+    for (from, expected) in [
+        (3420, 100),
+        (3430, 100),
+        (3440, 90),
+        (3520, 10),
+        (3530, 0),
+        (3540, 0),
+        (3900, 0),
+    ] {
+        let (stt, _audio) = hearing(&[HI, (&[], "")]);
+        let out = halting(3000, &[(from, from + 100)], stt).run(5000).await;
+        assert_eq!(silent_after(&out), [expected], "{from}");
+        let after = |at: &&usize| **at >= from as usize * 16;
+        let heard = spoken(&out, 0).iter().filter(after).count() as u128 / 16;
+        assert!(expected >= 100 || heard.abs_diff(expected) <= 10, "{from}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_gap_in_the_reply_does_not_count_as_time_until_it_was_silent() {
+    // The sound begins at 3490 ms and pauses the reply at 3590 ms. With a gap of 700 ms, the voice
+    // has more audio at 3530 ms, which is in time for the device.
+    for (gap, expected) in [
+        (690, 100),
+        (700, 100),
+        (710, 80),
+        (740, 50),
+        (750, 40),
+        (760, 40),
+    ] {
+        let (stt, _audio) = hearing(&[HI, WAIT]);
+        let out = halting(gap, &[(3490, 5500)], stt).run(9000).await;
+        assert_eq!(silent_after(&out), [expected], "{gap}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_runs_out_after_a_pause_is_silent_too() {
+    // The first sound pauses the reply from 3440 ms to 3810 ms. The other 90 ms of the sentence
+    // have then played at 3900 ms.
+    for (from, expected) in [(3890, 10), (3900, 0), (3910, 0)] {
+        let (stt, _audio) = hearing(&[HI, (&[], ""), WAIT]);
+        let out = halting(3000, &[(3340, 3440), (from, 6000)], stt)
+            .run(9000)
+            .await;
+        assert_eq!(silent_after(&out), [100, expected], "{from}");
+    }
+}
