@@ -57,7 +57,7 @@ cargo run --release -p voco-cli -- talk --in question.wav --out reply.wav \
 - **`--release`** matters most: a debug build is far too slow for the models.
 
 `voco` says so if one of the three is missing. It checks the model files at each
-start, before the first recording plays, and names those that are missing or
+start, before the first recording plays, and names a file that is missing or
 different.
 
 A model that is not given is replaced by its stand-in, and `voco` says which. So
@@ -72,6 +72,11 @@ their limits and licences.
 - **It is sent** the instructions of `--system`, what was said in all earlier turns,
   and the words of the current one. A reply that failed is in there only as far as it
   was played. No audio is sent.
+- **It has 15 s to send its first text,** and 15 s for each further piece. If it takes
+  longer, the turn fails; `--time-limit` does not change that. A server that loads its
+  model at the first request may need longer, so send it a request before the talk.
+- **Its address** is refused at the start if it is not valid, for example without the
+  name of a server or with a port above 65535.
 - **The API key** is read from `VOCO_LLM_API_KEY` and nowhere else. There is no flag
   for it, because other users of a machine can often see the flags of a program.
   Without the variable no key is sent. A key with a character that is not printable
@@ -142,7 +147,7 @@ the models and the test data.
 |---|---|
 | 0 | Every file got a whole reply. |
 | 1 | The run failed: a file cannot be read or got no reply, a model cannot be loaded, a turn failed, a reply was empty, audio was lost, the time limit was reached, or the output cannot be written. |
-| 2 | The command line or the API key cannot be used, or `--out` is one of the input files. |
+| 2 | The command line is wrong, the API key cannot be sent, or `--out` is one of the input files. |
 
 A reply without words is not a reply: the code is 1, also if the file got another
 reply that was whole. A sound in which no words were heard needs no reply, so it is
