@@ -334,6 +334,7 @@ async fn the_beginning_of_a_backchannel_does_not_interrupt() {
     for (early, last, decided) in [
         ("A", "A ha.", at_the_end(Backchannel)),
         ("mm h", "Mm hm.", at_the_end(Backchannel)),
+        ("uh h", "Uh huh.", at_the_end(Backchannel)),
         ("yeah o", "Yeah, okay.", at_the_end(Backchannel)),
         ("okay", "Okay.", at_the_end(Backchannel)),
         ("a", "a", at_the_end(Interruption)),
@@ -348,16 +349,24 @@ async fn the_beginning_of_a_backchannel_does_not_interrupt() {
         let out = over(3900, hearing(words.0, words.1)).run(9000).await;
         assert_eq!(overlaps(&out, 0), [decided], "{early}, {last}");
     }
-    // It is no word either when the limit passes.
-    let unfinished = second(|audio| {
-        let early = timed(async { TurnId(0) }, vec![(100, Ok(partial("a")))]);
-        let open = drained(audio);
-        early
-            .chain(futures::stream::once(open).flat_map(|_| hang()))
-            .boxed()
-    });
-    let out = over(3300, unfinished).run(9000).await;
-    assert_eq!(overlaps(&out, 0), [(4120, Noise)]);
+    // It is no word either when the limit passes. A whole backchannel is one, though another
+    // may begin with its last word.
+    for (text, class) in [
+        ("a", Noise),
+        ("uh h", Noise),
+        ("uh huh", Backchannel),
+        ("yeah yeah", Backchannel),
+    ] {
+        let unfinished = second(move |audio| {
+            let early = timed(async { TurnId(0) }, vec![(100, Ok(partial(text)))]);
+            let open = drained(audio);
+            early
+                .chain(futures::stream::once(open).flat_map(|_| hang()))
+                .boxed()
+        });
+        let out = over(3300, unfinished).run(9000).await;
+        assert_eq!(overlaps(&out, 0), [(4120, class)], "{text}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
