@@ -76,7 +76,7 @@ pub async fn bench<V: Vad>(
         .iter()
         .map(|clip| Ok((clip.clip.clone(), resample(&clip.audio)?)))
         .collect::<Result<Vec<_>, CliError>>()?;
-    let header = header(options, &stages.about, clips);
+    let header = header(options, &stages, clips);
     let mut rig = Rig::new(stages, vad, false)?;
     say(out, &header)?;
 
@@ -145,7 +145,7 @@ fn say(out: &mut dyn Write, text: &str) -> Result<(), CliError> {
         .map_err(|e| failed(format!("cannot write the report: {e}")))
 }
 
-fn header(options: &BenchOptions, about: &[String], clips: &[LoadedClip]) -> String {
+fn header(options: &BenchOptions, stages: &Stages, clips: &[LoadedClip]) -> String {
     let build = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -156,7 +156,7 @@ fn header(options: &BenchOptions, about: &[String], clips: &[LoadedClip]) -> Str
         format!("Program: voco {}, {build} build", env!("CARGO_PKG_VERSION")),
         format!("Hardware: {hardware}"),
     ];
-    facts.extend_from_slice(about);
+    facts.extend_from_slice(&stages.about);
     facts.push("Speculation: off".into());
     facts.push("Sound card: none, so its own delay is not included".into());
     let mut credits: Vec<_> = clips.iter().map(|clip| &clip.attribution).collect();
