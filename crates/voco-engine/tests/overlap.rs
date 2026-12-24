@@ -124,7 +124,7 @@ fn over(until: u64, stt: Arc<FakeStt>) -> Setup {
 /// When it was decided what each sound over the reply of `turn` is, and what.
 fn overlaps(out: &Outcome, turn: u64) -> Vec<(u64, OverlapClass)> {
     let decided = |(at, event): &(u64, EngineEvent)| match event {
-        EngineEvent::Overlap { turn_id, class } => {
+        EngineEvent::Overlap { turn_id, class, .. } => {
             assert_eq!(turn_id.0, turn);
             Some((*at, *class))
         }
@@ -204,12 +204,16 @@ async fn three_words_interrupt_at_once_and_two_when_they_have_lasted() {
         .run(12_000)
         .await;
         assert_eq!(overlaps(&out, 0), [(at, Interruption)], "{text}");
-        // The rest of what the user says is ignored for now. A reply cut short uses up two ids.
-        assert_eq!(out.starts(), [1100, 8100]);
-        let outcomes = [TurnOutcome::Interrupted, TurnOutcome::Completed];
+        // The user is still speaking, so this is the next turn. The stage gives no final for it.
+        assert_eq!(out.starts(), [1100, at, 8100]);
+        let failed = TurnOutcome::Failed {
+            stage: EngineStage::Stt,
+            error: backend("it ended its stream before its last words were final"),
+        };
+        let outcomes = [TurnOutcome::Interrupted, failed, TurnOutcome::Completed];
         assert_eq!(out.outcomes(), outcomes);
         let turns = out.turns();
-        assert_eq!((turns[0].0, turns[0].1, turns[1].1), (at, 0, 2));
+        assert_eq!((turns[0].0, turns[0].1, turns[2].1), (at, 0, 2));
         assert_eq!(out.history(), [&[("hi", false)], &WHOLE[..]].concat());
         // 420 ms of the first reply until the pause, and none of it later.
         assert_eq!(out.loud(), 420 * 16 + 2 * PHRASE);
@@ -365,6 +369,21 @@ async fn a_stage_that_is_done_early_decides_nothing_while_the_sound_goes_on() {
             let stt = second(move |_| timed(async { TurnId(0) }, vec![(100, Ok(heard(text)))]));
             let out = over(until, stt).run(12_000).await;
             assert_eq!(overlaps(&out, 0), [(decided, class)], "{text}, {until}");
+            assert_eq!(pauses(&out), [(3300, decided as usize)]);
+            assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stage_that_ends_its_run_early_leaves_the_reply_paused_while_the_sound_goes_on() {
+    // The run ends 50 ms after the pause. The sound is decided once the detector has told its end,
+    // 320 ms after it, or 2.5 s after the pause.
+    for (text, class) in [("", Noise), ("yeah", Backchannel)] {
+        for (until, decided) in [(3400, 3720), (3800, 4120), (60_000, 5800)] {
+            let ends = move |_| timed(async { TurnId(0) }, vec![(50, Ok(heard(text)))]);
+            let out = over(until, second(ends)).run(12_000).await;
+            assert_eq!(overlaps(&out, 0), [(decided, class)], "{until}");
             assert_eq!(pauses(&out), [(3300, decided as usize)]);
             assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
         }

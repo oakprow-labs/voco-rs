@@ -32,7 +32,7 @@ pub const FRAME: usize = 160;
 /// Whether these tests are about the full-duplex engine.
 const FULL_DUPLEX: bool = matches!(
     env!("CARGO_CRATE_NAME").as_bytes(),
-    b"full_duplex" | b"overlap"
+    b"full_duplex" | b"overlap" | b"interruption"
 );
 
 /// The queue between the device and the engine holds 2000 ms.

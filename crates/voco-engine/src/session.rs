@@ -51,6 +51,23 @@ pub(crate) struct Talk {
 }
 
 impl Talk {
+    /// Reports that `turn` has begun, and times it from now on. The end of its speech may lie
+    /// before the last mark of the turn before it, which a tracer refuses, so it gets a new one.
+    fn begin(&mut self, turn: TurnId) {
+        self.tracer = LatencyTracer::new(self.clock.clone(), NonZeroUsize::MIN);
+        _ = self.tracer.begin(turn);
+        self.events.push(EngineEvent::TurnStarted { turn_id: turn });
+    }
+
+    /// Reports what has been heard of the user's turn so far.
+    fn transcribe(&mut self, hearing: &Hearing) {
+        self.events.push(EngineEvent::Transcript {
+            turn_id: hearing.turn,
+            kind: TextKind::Partial,
+            text: hearing.text(),
+        });
+    }
+
     pub(crate) fn time(&self, at: Instant) -> Duration {
         at - self.origin
     }
@@ -209,11 +226,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             }
             (Input::Stt(item), Phase::Hearing(hearing)) => {
                 if hearing.on_event(item)? {
-                    self.talk.events.push(EngineEvent::Transcript {
-                        turn_id: hearing.turn,
-                        kind: TextKind::Partial,
-                        text: hearing.text(),
-                    });
+                    self.talk.transcribe(hearing);
                 }
                 self.answer_if_finished(now)
             }
@@ -440,10 +453,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         let Some(turn) = self.talk.conversation.current_turn() else {
             return Ok(());
         };
-        _ = self.talk.tracer.begin(turn);
-        self.talk
-            .events
-            .push(EngineEvent::TurnStarted { turn_id: turn });
+        self.talk.begin(turn);
         let hearing = self.start_hearing(turn, began, heard)?;
         self.phase = Phase::Hearing(Box::new(hearing));
         Ok(())
@@ -504,13 +514,18 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             drop(pause);
             return self.start_next_turn(TurnOutcome::Completed, began, heard, now);
         }
+        let playing = reply.playing_since.map_or(Duration::ZERO, |at| now - at);
         self.talk
             .conversation
             .handle(TurnSignal::SpeechStarted)
             .map_err(stt_failed)?;
+        // What waits to be listened to came after the frame that is now at `heard`.
+        let waiting = self.microphone.waiting(self.engine.frame_len) as u64;
+        let since_began = heard.saturating_sub(began) + self.frame_time(waiting);
+        let silent_after = playing.min(since_began);
         let hearing = self.start_hearing(turn, began, heard)?;
         if let Phase::Replying(reply) = &mut self.phase {
-            reply.overlap = Some(Overlap::new(hearing, pause, heard, now));
+            reply.overlap = Some(Overlap::new(hearing, pause, silent_after, heard, now));
         }
         Ok(())
     }
@@ -527,9 +542,12 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         for (at, input) in overlap.report(&self.engine.options, now, last_call) {
             let step = self.talk.conversation.overlap(at, input);
             if let Some(class) = step.map_err(stt_failed)?.overlap {
-                let turn_id = reply.turn;
-                let event = EngineEvent::Overlap { turn_id, class };
-                self.talk.events.push(event);
+                self.talk.events.push(EngineEvent::Overlap {
+                    turn_id: reply.turn,
+                    class,
+                    counts: self.talk.conversation.overlap_counts(),
+                    silent_after: overlap.silent_after,
+                });
                 if class == OverlapClass::Interruption {
                     return Err(TurnOutcome::Interrupted);
                 }
@@ -619,6 +637,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
     }
 
     /// Lets go of the turn's stages, returns the conversation to listening and reports the turn.
+    /// If the user is still speaking after an interruption, that is the next turn.
     fn end_turn(&mut self, outcome: TurnOutcome) -> Result<(), Error> {
         let now = Instant::now();
         let Some(mut turn) = self.talk.conversation.current_turn() else {
@@ -637,6 +656,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         } else {
             !self.is_open(now) || !matches!(outcome, TurnOutcome::Failed { .. })
         };
+        let mut speaking = None;
         if let Phase::Replying(mut reply) = std::mem::replace(&mut self.phase, Phase::Listening) {
             // An interruption has already begun the next turn.
             turn = reply.turn;
@@ -645,6 +665,9 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             }
             if reply.has_played() {
                 self.replied_at = Some(now);
+            }
+            if outcome == TurnOutcome::Interrupted {
+                speaking = reply.overlap.and_then(Overlap::into_open_hearing);
             }
         }
         if forgets {
@@ -658,15 +681,35 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             // An interruption keeps only the heard text. It also opens a turn, closed below.
             conversation.handle(TurnSignal::InterruptionConfirmed)?;
         }
-        if conversation.state() == TurnState::UserSpeaking {
-            conversation.handle(TurnSignal::EndOfTurn)?;
+        if speaking.is_none() {
+            if conversation.state() == TurnState::UserSpeaking {
+                conversation.handle(TurnSignal::EndOfTurn)?;
+            }
+            conversation.handle(TurnSignal::AgentFinished)?;
         }
-        conversation.handle(TurnSignal::AgentFinished)?;
         self.talk.events.push(EngineEvent::TurnEnded {
             turn_id: turn,
             outcome,
             trace: self.talk.tracer.turns().last().copied(),
         });
+        if let Some(hearing) = speaking {
+            self.go_on_hearing(hearing);
+        }
         Ok(())
+    }
+
+    /// Goes on with the run that has heard an interruption, in the turn that this has begun.
+    fn go_on_hearing(&mut self, mut hearing: Hearing) {
+        let Some(turn) = self.talk.conversation.current_turn() else {
+            return;
+        };
+        hearing.turn = turn;
+        self.talk.begin(turn);
+        if !hearing.text().is_empty() {
+            self.talk.transcribe(&hearing);
+        }
+        // The run has all of it. The next one must not get it again.
+        self.recent.clear();
+        self.phase = Phase::Hearing(Box::new(hearing));
     }
 }

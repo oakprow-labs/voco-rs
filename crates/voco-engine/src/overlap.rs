@@ -39,6 +39,8 @@ pub(crate) struct Overlap {
     /// Its audio is closed once the sound has stopped.
     pub(crate) hearing: Hearing,
     pub(crate) paused_at: Instant,
+    /// How long the reply went on after the sound had begun.
+    pub(crate) silent_after: Duration,
     /// Stream time of the pause.
     from: Duration,
     /// How long after the pause the sound was last heard.
@@ -48,10 +50,17 @@ pub(crate) struct Overlap {
 
 impl Overlap {
     /// Follows the sound that `hearing` gets, from stream time `from` on, which is now.
-    pub(crate) fn new(hearing: Hearing, pause: Pause, from: Duration, now: Instant) -> Self {
+    pub(crate) fn new(
+        hearing: Hearing,
+        pause: Pause,
+        silent_after: Duration,
+        from: Duration,
+        now: Instant,
+    ) -> Self {
         Self {
             hearing,
             paused_at: now,
+            silent_after,
             from,
             lasted: Duration::ZERO,
             _pause: pause,
@@ -77,6 +86,11 @@ impl Overlap {
         if stopped || millis(since) >= longest {
             self.hearing.close(now.max(self.paused_at + since));
         }
+    }
+
+    /// Goes on with playback, and gives the run if the user is still being listened to.
+    pub(crate) fn into_open_hearing(self) -> Option<Hearing> {
+        Some(self.hearing).filter(|hearing| hearing.closed_at.is_none())
     }
 
     /// Whether audio up to stream time `until` may be listened to at `now`. What follows this
