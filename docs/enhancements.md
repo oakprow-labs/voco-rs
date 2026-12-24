@@ -607,12 +607,13 @@ speculative TTS to direct `Speculator` users.
 
 ### The Mid crates take tools only as a fixed snapshot
 
-**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` get the earlier
-turns with each request, as `MidInput::History`, but take tools only from
-`tools(..)` on their config. A `Mid` is built once, so its tools cannot change
-from turn to turn. Up to 0.2.0 this was so for the history as well. The
-Anthropic crate does not read `cache_read_input_tokens`, so the benefit of the
-breakpoint is not measured.
+**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take the earlier
+turns per request, as `MidInput::History`, but tools only from `tools(..)` on
+their config. A `Mid` is built once, so its tools cannot change from turn to
+turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` sends
+the history; `Conversation` does not add it to the input it returns, so another
+caller has to send it itself. The Anthropic crate does not read
+`cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
 
 **When it matters.** When the tools on offer depend on the conversation. The
 caller must then rebuild the Mid, which is cheap but drops the HTTP client.
