@@ -1609,7 +1609,7 @@ follow each other in real talks; it goes in `voco-engine`, and needs a way to te
 refusal from another error, which is new public API); keep it, as now: the caller can
 stop the engine and call `run` again, which starts with an empty history.
 
-**Source.** PR #PRNUM; `Session::answer` in `crates/voco-engine/src/session.rs`.
+**Source.** PR #162; `Session::answer` in `crates/voco-engine/src/session.rs`.
 
 ### A stop can miss the last buffer the device took
 
