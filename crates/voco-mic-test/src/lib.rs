@@ -10,6 +10,6 @@ mod words;
 
 pub use lines::LINES;
 pub use recordings::SaveFolder;
-pub use session::{Format, Keyboard, Microphones, Model, run};
+pub use session::{Format, Keyboard, Microphones, Model, run, run_saved};
 pub use sound::{Problem, above_background_db, check};
 pub use words::{Change, Comparison, compare, words};

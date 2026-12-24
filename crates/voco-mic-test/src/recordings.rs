@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf, absolute};
 
-use voco_testdata::{Audio, write_wav};
+use voco_testdata::{Audio, read_wav, write_wav};
 
 /// Finder leaves it behind in a folder that looks empty.
 const LEFT_BY_FINDER: &str = ".DS_Store";
@@ -67,6 +67,19 @@ impl fmt::Display for SaveFolder {
              that is in it:\n\n    rm -rf '{quoted}'"
         )
     }
+}
+
+/// The recording of a line that a [`SaveFolder`] once saved. `None` if it has none.
+pub(crate) fn load(folder: &Path, round: &str, line: usize) -> Result<Option<Audio>, String> {
+    let file = file(folder, round, line);
+    let audio = match fs::read(&file) {
+        Ok(bytes) => read_wav(&bytes).map_err(|e| e.to_string()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => Err(error.to_string()),
+    };
+    audio
+        .map(Some)
+        .map_err(|e| format!("{} cannot be used: {e}", file.display()))
 }
 
 fn file(folder: &Path, round: &str, line: usize) -> PathBuf {
