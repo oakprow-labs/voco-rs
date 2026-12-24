@@ -53,3 +53,5 @@ Status: proposed, 2026-12-24.
 - [tokio: `Runtime::shutdown_background`](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html#method.shutdown_background)
 - [tokio: `time::pause`](https://docs.rs/tokio/latest/tokio/time/fn.pause.html)
 - [tts-phonon.md](../tts-phonon.md), [stt-wenet.md](../stt-wenet.md), [cli.md](../cli.md)
+
+Edit (2026-12-24): `voco-mid-anthropic` now checks its address in `AnthropicMid::new` too, with the same code. Before, it never found a port above 65535: it sent the request, and the key with it, to port 80 or 443. Both crates now also refuse an address with a user name, a password, a query or a fragment, and one with brackets that have no IPv6 address in them.

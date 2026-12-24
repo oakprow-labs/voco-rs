@@ -1,5 +1,6 @@
 //! OpenAI-compatible chat completions streaming as a voco `Mid`.
 
+mod address;
 mod hidden;
 mod run;
 mod sse;
@@ -7,7 +8,6 @@ mod sse;
 use std::fmt;
 
 use futures::stream::BoxStream;
-use hyper::Uri;
 use serde_json::{Value, json};
 use voco_core::{
     CancelToken, Capabilities, Error, Event, EventStream, History, HistoryEntry, Mid, MidInput,
@@ -134,9 +134,9 @@ pub struct OpenAiCompatMid {
 }
 
 impl OpenAiCompatMid {
-    /// Builds a mid for `config`. Fails with [`Error::Unsupported`] if no request can be sent to its `base_url`, and with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
+    /// Builds a mid for `config`. Fails with [`Error::Unsupported`] if no request can be sent to its `base_url`, such as without the name of a server or with a port above 65535, and if that address has a user name, a password, a query or a fragment in it. The error does not repeat the address. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, Error> {
-        check_address(&endpoint(&config))?;
+        address::check(&endpoint(&config))?;
         let client = run::client(&config.base_url)?;
         Ok(Self { config, client })
     }
@@ -175,26 +175,6 @@ impl Mid for OpenAiCompatMid {
 
 fn endpoint(config: &OpenAiCompatConfig) -> String {
     format!("{}/chat/completions", config.base_url.trim_end_matches('/'))
-}
-
-/// Checks that a request can be sent to `address`. The error does not repeat it, because it may hold a password.
-fn check_address(address: &str) -> Result<(), Error> {
-    let refuse = |why: &str| Error::Unsupported(format!("the server address is not valid: {why}"));
-    let uri = Uri::try_from(address).map_err(|e| refuse(&e.to_string()))?;
-    let (Some("http" | "https"), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
-        return Err(refuse("it does not start with http:// or https://"));
-    };
-    let host = authority.host();
-    if host.is_empty() {
-        return Err(refuse("it names no server"));
-    }
-    let server = authority.as_str().rsplit('@').next().unwrap_or_default();
-    let port = server.strip_prefix(host).unwrap_or_default();
-    // The client would use port 80 or 443 instead.
-    if !matches!(port, "" | ":") && authority.port().is_none() {
-        return Err(refuse("its port is not a number up to 65535"));
-    }
-    Ok(())
 }
 
 fn build_request(config: &OpenAiCompatConfig, history: &History, text: String) -> Request {

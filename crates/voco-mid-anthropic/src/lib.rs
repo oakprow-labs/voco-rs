@@ -1,5 +1,6 @@
 //! Anthropic Messages SSE streaming as a voco `Mid`.
 
+mod address;
 mod hidden;
 mod run;
 mod sse;
@@ -159,8 +160,9 @@ pub struct AnthropicMid {
 }
 
 impl AnthropicMid {
-    /// Builds a mid for `config`. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
+    /// Builds a mid for `config`. Fails with [`Error::Unsupported`] if no request can be sent to its `base_url`, such as without the name of a server or with a port above 65535, and if that address has a user name, a password, a query or a fragment in it. The error does not repeat the address. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
     pub fn new(config: AnthropicConfig) -> Result<Self, Error> {
+        address::check(&endpoint(&config))?;
         let client = run::client(&config.base_url)?;
         Ok(Self { config, client })
     }
@@ -197,6 +199,10 @@ impl Mid for AnthropicMid {
     }
 }
 
+fn endpoint(config: &AnthropicConfig) -> String {
+    format!("{}/v1/messages", config.base_url.trim_end_matches('/'))
+}
+
 fn build_request(config: &AnthropicConfig, history: &History, text: String) -> Request {
     let history = history.entries();
     let nothing_before = config.history.is_empty() && spoken(history).next().is_none();
@@ -213,7 +219,7 @@ fn build_request(config: &AnthropicConfig, history: &History, text: String) -> R
         headers.push(("x-api-key", key.clone()));
     }
     Request {
-        uri: format!("{}/v1/messages", config.base_url.trim_end_matches('/')),
+        uri: endpoint(config),
         headers,
         body,
     }
