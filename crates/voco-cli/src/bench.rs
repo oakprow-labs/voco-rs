@@ -1,0 +1,169 @@
+use std::io::Write;
+
+use tokio::time::Instant;
+use voco_core::LatencyReport;
+use voco_engine::{EngineEvent, TurnOutcome};
+use voco_testdata::{Cache, Error, LicenseAllowList, LoadedClip, Manifest, NoFetcher, Store};
+use voco_vad::Vad;
+
+use crate::print::{note, plain, trouble};
+use crate::run::{Rig, failed, resample};
+use crate::{BenchOptions, CliError, Stages, hardware};
+
+/// The dataset whose clips the program plays.
+const DATASET: &str = "librispeech";
+
+/// Reads the clips that the program plays from the test-data cache.
+pub(crate) fn clips() -> Result<Vec<LoadedClip>, CliError> {
+    let manifest = Manifest::bundled().map_err(failed)?;
+    let ids: Vec<_> = manifest
+        .datasets()
+        .iter()
+        .filter(|dataset| dataset.id == DATASET)
+        .flat_map(|dataset| dataset.clips.iter().map(|clip| clip.id.clone()))
+        .collect();
+    let cache = Cache::user_default().ok_or_else(|| {
+        failed("no directory for the test clips: set XDG_CACHE_HOME to an absolute path")
+    })?;
+    let root = cache.root().display().to_string();
+    let store = Store::new(manifest, cache, LicenseAllowList::default(), NoFetcher);
+    ids.iter()
+        .map(|id| {
+            store.load(id).map_err(|error| match error {
+                Error::Fetch(_) => failed(format!(
+                    "the clip {id} is missing or damaged in {root}. Fetch the test clips, about \
+                     65 MB, with: cargo run -p voco-testdata --features fetch --bin voco-fetch"
+                )),
+                other => failed(format!("cannot use the clip {id}: {other}")),
+            })
+        })
+        .collect()
+}
+
+/// Measures how fast the replies to `clips` begin, and writes a Markdown report to `out`.
+///
+/// Each clip is played as [`talk`](crate::talk) plays a recording, and is a conversation of its
+/// own: the middle is not told what was said in earlier clips. A clip may become several turns.
+/// The report has a table with the turns of each clip and a [`LatencyReport`] over the traces of
+/// all turns, also of those that were not completed. What went wrong goes to `err`.
+///
+/// The model directories and the middle in `options` are not looked at: `stages` are used. The
+/// report describes them only if [`run`](crate::run) has built them.
+///
+/// It must run on a tokio runtime with time enabled.
+///
+/// # Errors
+///
+/// Returns [`CliError::Failed`] if there is no clip or one cannot be resampled, the engine
+/// refuses a stage, `out` cannot be written, the time limit is reached, a clip gets no whole
+/// reply, a turn fails, or audio is lost. For the last four the report is written all the same.
+pub async fn bench<V: Vad>(
+    options: &BenchOptions,
+    stages: Stages,
+    vad: V,
+    clips: &[LoadedClip],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), CliError> {
+    if clips.is_empty() {
+        return Err(failed("there is no clip to play"));
+    }
+    let recordings = clips
+        .iter()
+        .map(|clip| Ok((clip.clip.clone(), resample(&clip.audio)?)))
+        .collect::<Result<Vec<_>, CliError>>()?;
+    let header = header(options, &stages.about, clips);
+    let mut rig = Rig::new(stages, vad, false)?;
+    say(out, &header)?;
+
+    let started = Instant::now();
+    let mut traces = Vec::new();
+    let (mut turns, mut incomplete) = (0, 0);
+    let (mut played, mut unanswered) = (0, 0);
+    let (mut went_wrong, mut late) = (false, false);
+    let rounds = (1..=options.repeat).flat_map(|round| recordings.iter().map(move |r| (round, r)));
+    for (round, recording) in rounds {
+        let clip = &recording.0;
+        let (mut heard, mut completed) = (0, 0);
+        let left = options.time_limit.saturating_sub(started.elapsed());
+        let reception = rig
+            .converse(vec![recording.clone()], left, |event| {
+                if let EngineEvent::TurnEnded { outcome, trace, .. } = event {
+                    heard += 1;
+                    completed += usize::from(*outcome == TurnOutcome::Completed);
+                    traces.extend(*trace);
+                }
+                if let Some(text) = trouble(event) {
+                    note(err, &format!("{clip}: {text}"));
+                }
+                Ok(())
+            })
+            .await?;
+        let missed = heard - completed;
+        say(out, &format!("| {round} | {clip} | {heard} | {missed} |\n"))?;
+        turns += heard;
+        incomplete += missed;
+        played += 1;
+        unanswered += reception.unanswered.len();
+        went_wrong |= reception.trouble;
+        late = reception.late;
+        if late {
+            break;
+        }
+    }
+    let plural = if turns == 1 { "" } else { "s" };
+    let report = LatencyReport::from_traces(&traces);
+    say(
+        out,
+        &format!("\n{turns} turn{plural}, {incomplete} not completed\n\n{report}"),
+    )?;
+
+    if late {
+        return Err(failed(format!(
+            "stopped: the run reached its limit of {:?}, so the report is not whole",
+            options.time_limit
+        )));
+    }
+    if unanswered > 0 {
+        return Err(failed(format!(
+            "{unanswered} of the {played} clips played got no whole reply"
+        )));
+    }
+    if went_wrong {
+        return Err(failed("a part of the run went wrong"));
+    }
+    Ok(())
+}
+
+fn say(out: &mut dyn Write, text: &str) -> Result<(), CliError> {
+    out.write_all(text.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|e| failed(format!("cannot write the report: {e}")))
+}
+
+fn header(options: &BenchOptions, about: &[String], clips: &[LoadedClip]) -> String {
+    let build = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    let hardware = options.hardware.clone().unwrap_or_else(hardware::label);
+    let mut facts = vec![
+        format!("Program: voco {}, {build} build", env!("CARGO_PKG_VERSION")),
+        format!("Hardware: {hardware}"),
+    ];
+    facts.extend_from_slice(about);
+    facts.push("Speculation: off".into());
+    facts.push("Sound card: none, so its own delay is not included".into());
+    let mut credits: Vec<_> = clips.iter().map(|clip| &clip.attribution).collect();
+    credits.dedup();
+    facts.extend(credits.iter().map(|credit| format!("Clips: {credit}")));
+    let facts: String = facts
+        .iter()
+        .map(|fact| format!("- {}\n", plain(fact)))
+        .collect();
+    format!(
+        "# voco bench\n\n{facts}\n\
+         | Round | Clip | Turns | Not completed |\n|---|---|---|---|\n"
+    )
+}

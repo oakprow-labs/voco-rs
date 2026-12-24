@@ -1,11 +1,14 @@
 //! The `voco` command: a half-duplex spoken conversation from the command line.
 //!
 //! So far it plays recorded files to the [`HalfDuplexEngine`](voco_engine::HalfDuplexEngine) in
-//! place of a microphone, one file per turn. `docs/cli.md` describes the program.
+//! place of a microphone, one file per turn. [`bench()`] measures on test clips how fast the
+//! replies begin. `docs/cli.md` describes the program.
 
 mod args;
 mod backends;
+mod bench;
 mod error;
+mod hardware;
 mod print;
 mod run;
 
@@ -18,6 +21,7 @@ use voco_vad::EarshotVad;
 use backends::Variables;
 
 pub use args::{BenchOptions, Command, Middle, TalkOptions, parse};
+pub use bench::bench;
 pub use error::CliError;
 pub use run::{Stages, talk};
 
@@ -27,8 +31,8 @@ const NOTICE: &str = include_str!("../../../NOTICE");
 /// went well, 1 if the run failed and 2 for a bad command line.
 ///
 /// `variables` looks up an environment variable, as [`std::env::var_os`] does. `out` gets what was
-/// said, the help or the credits, and `err` what went wrong. It must run on a tokio runtime with
-/// time and I/O enabled.
+/// said, the report, the help or the credits, and `err` what went wrong. It must run on a tokio
+/// runtime with time and I/O enabled.
 pub async fn run(
     args: impl IntoIterator<Item = impl Into<OsString>>,
     variables: impl Fn(&str) -> Option<OsString>,
@@ -48,6 +52,10 @@ pub async fn run(
     }
 }
 
+fn detector() -> Result<EarshotVad, CliError> {
+    EarshotVad::new(CAPTURE_SAMPLE_RATE).map_err(|e| CliError::Failed(e.to_string()))
+}
+
 async fn execute(
     args: impl IntoIterator<Item = impl Into<OsString>>,
     variables: Variables<'_>,
@@ -56,12 +64,16 @@ async fn execute(
 ) -> Result<(), CliError> {
     let text = match parse(args)? {
         Command::Talk(options) => {
-            let stages = backends::build(&options, variables, err)?;
-            let vad = EarshotVad::new(CAPTURE_SAMPLE_RATE)
-                .map_err(|e| CliError::Failed(e.to_string()))?;
-            return talk(&options, stages, vad, out, err).await;
+            let (stt, tts) = (&options.stt_dir, &options.tts_dir);
+            let stages = backends::build(&options.middle, stt, tts, variables, err)?;
+            return talk(&options, stages, detector()?, out, err).await;
         }
-        Command::Bench(_) => return Err(CliError::Failed("not built yet".into())),
+        Command::Bench(options) => {
+            let clips = bench::clips()?;
+            let (stt, tts) = (&options.stt_dir, &options.tts_dir);
+            let stages = backends::build(&options.middle, stt, tts, variables, err)?;
+            return bench(&options, stages, detector()?, &clips, out, err).await;
+        }
         Command::Credits => NOTICE,
         Command::Help => args::HELP,
     };

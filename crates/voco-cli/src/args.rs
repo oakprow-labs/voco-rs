@@ -8,7 +8,7 @@ use crate::CliError;
 
 const TIME_LIMITS: RangeInclusive<u32> = 1..=3600;
 const TALK_TIME_LIMIT: Duration = Duration::from_secs(600);
-/// Long enough for the most repeats, which take about 45 minutes with the echo.
+/// Long enough for the most repeats, which take about half an hour with the echo.
 const BENCH_TIME_LIMIT: Duration = Duration::from_secs(3600);
 const REPEATS: RangeInclusive<u32> = 1..=10;
 

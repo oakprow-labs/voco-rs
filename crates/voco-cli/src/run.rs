@@ -29,12 +29,19 @@ pub struct Stages {
     pub mid: Arc<dyn Mid>,
     /// Text to speech.
     pub tts: Arc<dyn Tts>,
+    /// What a report says about them, a line each.
+    pub(crate) about: Vec<String>,
 }
 
 impl Stages {
     /// Puts three stages together.
     pub fn new(stt: Arc<dyn Stt>, mid: Arc<dyn Mid>, tts: Arc<dyn Tts>) -> Self {
-        Self { stt, mid, tts }
+        Self {
+            stt,
+            mid,
+            tts,
+            about: Vec::new(),
+        }
     }
 }
 

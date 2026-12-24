@@ -1,8 +1,10 @@
 use std::ffi::OsString;
 use std::future::ready;
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread::available_parallelism;
 
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
@@ -15,7 +17,7 @@ use voco_mid_openai_compat::{OpenAiCompatConfig, OpenAiCompatMid};
 use voco_stt_wenet::{WenetOptions, WenetStt};
 use voco_tts_phonon::{BUILT_WITHOUT_AVX2, PhononOptions, PhononTts};
 
-use crate::{CliError, Middle, Stages, TalkOptions};
+use crate::{CliError, Middle, Stages};
 
 const STT_DIR: &str = "VOCO_STT_WENET_DIR";
 const TTS_DIR: &str = "VOCO_PHONON_DIR";
@@ -25,10 +27,12 @@ const THREADS: &str = "RAYON_NUM_THREADS";
 /// Looks up an environment variable.
 pub(crate) type Variables<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
-/// Builds the stages that `options` and `variables` ask for. Says on `err` which are stand-ins,
+/// Builds the stages that the options and `variables` ask for. Says on `err` which are stand-ins,
 /// and what makes the models slower than they could be.
 pub(crate) fn build(
-    options: &TalkOptions,
+    middle: &Middle,
+    stt_dir: &Option<PathBuf>,
+    tts_dir: &Option<PathBuf>,
     variables: Variables,
     err: &mut dyn Write,
 ) -> Result<Stages, CliError> {
@@ -36,19 +40,24 @@ pub(crate) fn build(
         let variable = || variables(name).filter(|dir| !dir.is_empty());
         given.clone().or_else(|| variable().map(PathBuf::from))
     };
-    let stt = directory(&options.stt_dir, STT_DIR);
-    let tts = directory(&options.tts_dir, TTS_DIR);
-    let mid = middle(&options.middle, variables)?;
+    let stt = directory(stt_dir, STT_DIR);
+    let tts = directory(tts_dir, TTS_DIR);
+    let mid = build_middle(middle, variables)?;
+    let options = WenetOptions::default();
+    let about = [
+        about_stt(stt.is_some().then_some(options.threads)),
+        about_middle(middle),
+        about_tts(tts.is_some(), tts_threads(variables)),
+    ];
     for note in notes(stt.is_some(), tts.is_some(), variables) {
-        // The talk itself does not depend on it.
+        // The run itself does not depend on it.
         _ = writeln!(err, "voco: {note}");
     }
     let stt: Arc<dyn Stt> = match stt {
         None => Arc::new(DurationStt),
-        Some(dir) => Arc::new(
-            WenetStt::load(dir, WenetOptions::default())
-                .map_err(|e| cannot_start("speech-to-text", &e))?,
-        ),
+        Some(dir) => {
+            Arc::new(WenetStt::load(dir, options).map_err(|e| cannot_start("speech-to-text", &e))?)
+        }
     };
     let tts: Arc<dyn Tts> = match tts {
         None => Arc::new(ToneTts),
@@ -57,11 +66,57 @@ pub(crate) fn build(
                 .map_err(|e| cannot_start("text-to-speech", &e))?,
         ),
     };
-    Ok(Stages::new(stt, mid, tts))
+    let mut stages = Stages::new(stt, mid, tts);
+    stages.about = about.into();
+    Ok(stages)
 }
 
 fn cannot_start(stage: &str, error: &Error) -> CliError {
     CliError::Failed(format!("{stage} cannot start: {error}"))
+}
+
+fn about_stt(threads: Option<NonZeroUsize>) -> String {
+    match threads {
+        None => "Speech-to-text: a stand-in, so its row is not that of a model".into(),
+        Some(threads) => format!("Speech-to-text: WeNet on {}", counted(threads.get())),
+    }
+}
+
+fn about_middle(middle: &Middle) -> String {
+    match middle {
+        Middle::Echo => "Middle: scripted, it repeats the words at once, so its row is not that \
+                         of a language model"
+            .into(),
+        Middle::OpenAiCompat { model, .. } => {
+            format!("Middle: the language model {model} on an OpenAI-compatible server")
+        }
+    }
+}
+
+fn about_tts(real: bool, threads: Option<usize>) -> String {
+    if !real {
+        return "Text-to-speech: a stand-in, so its row is not that of a model".into();
+    }
+    // What rayon takes when nothing is set.
+    let every = || available_parallelism().map_or(1, NonZeroUsize::get);
+    let threads = counted(threads.unwrap_or_else(every));
+    let slow = if BUILT_WITHOUT_AVX2 {
+        ", built without AVX2"
+    } else {
+        ""
+    };
+    format!("Text-to-speech: Phonon on {threads}{slow}")
+}
+
+fn counted(threads: usize) -> String {
+    let plural = if threads == 1 { "" } else { "s" };
+    format!("{threads} thread{plural}")
+}
+
+/// How many threads rayon was told to use, if that is something it takes.
+fn tts_threads(variables: Variables) -> Option<usize> {
+    let threads = variables(THREADS)?.to_str()?.parse().ok()?;
+    (threads > 0).then_some(threads)
 }
 
 fn notes(real_stt: bool, real_tts: bool, variables: Variables) -> Vec<&'static str> {
@@ -87,14 +142,13 @@ fn notes(real_stt: bool, real_tts: bool, variables: Variables) -> Vec<&'static s
         );
     }
     // Setting it from here would need unsafe code.
-    let threads = variables(THREADS).and_then(|threads| threads.to_str()?.parse::<usize>().ok());
-    if real_tts && threads.is_none_or(|threads| threads == 0) {
+    if real_tts && tts_threads(variables).is_none() {
         notes.push("text-to-speech uses every core: set RAYON_NUM_THREADS=2, two are enough");
     }
     notes
 }
 
-fn middle(middle: &Middle, variables: Variables) -> Result<Arc<dyn Mid>, CliError> {
+fn build_middle(middle: &Middle, variables: Variables) -> Result<Arc<dyn Mid>, CliError> {
     let Middle::OpenAiCompat { url, model, system } = middle else {
         return Ok(Arc::new(EchoMid::new()));
     };
@@ -240,6 +294,46 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+
+    #[test]
+    fn a_report_tells_what_each_stage_was() {
+        let one = NonZeroUsize::MIN;
+        assert_eq!(about_stt(Some(one)), "Speech-to-text: WeNet on 1 thread");
+        assert!(about_stt(None).starts_with("Speech-to-text: a stand-in, "));
+
+        assert!(about_middle(&Middle::Echo).starts_with("Middle: scripted, "));
+        let server = Middle::OpenAiCompat {
+            url: "http://me:secret@localhost".into(),
+            model: "small".into(),
+            system: Some("Be brief.".into()),
+        };
+        assert_eq!(
+            about_middle(&server),
+            "Middle: the language model small on an OpenAI-compatible server"
+        );
+
+        assert!(about_tts(false, Some(2)).starts_with("Text-to-speech: a stand-in, "));
+        let two = "Text-to-speech: Phonon on 2 threads";
+        assert!(about_tts(true, Some(2)).starts_with(two));
+        assert_eq!(
+            about_tts(true, Some(2)).contains("without AVX2"),
+            BUILT_WITHOUT_AVX2
+        );
+        let every = available_parallelism().unwrap().get();
+        assert!(
+            about_tts(true, None).starts_with(&format!("Text-to-speech: Phonon on {every} thread"))
+        );
+    }
+
+    #[test]
+    fn the_threads_are_those_that_rayon_takes() {
+        let threads = |value: &'static str| tts_threads(&move |_| Some(value.into()));
+        assert_eq!([threads("1"), threads("64")], [Some(1), Some(64)]);
+        for odd in ["", "0", "-1", "two", " 2"] {
+            assert_eq!(threads(odd), None, "{odd:?}");
+        }
+        assert_eq!(tts_threads(&|_| None), None);
+    }
 
     /// The engine also drops the stream of a turn that it stops, so no talk shows this.
     #[tokio::test(start_paused = true)]
