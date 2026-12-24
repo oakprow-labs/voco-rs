@@ -119,8 +119,11 @@ fn api_key(variables: Variables) -> Result<Option<String>, CliError> {
     let key = key.to_str().ok_or_else(|| refuse("is not UTF-8 text"))?;
     // The server takes the key without the space around it, and may repeat it like that.
     let key = key.trim();
-    if key.contains(char::is_control) {
-        return Err(refuse("has a line break or a control character in it"));
+    // A request cannot carry any other, and would fail only when the first turn is answered.
+    if !key.chars().all(|c| matches!(c, ' '..='~')) {
+        return Err(refuse(
+            "has a character in it that is not printable ASCII, such as a line break or a curly quote",
+        ));
     }
     Ok((!key.is_empty()).then(|| key.to_owned()))
 }
