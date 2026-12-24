@@ -436,8 +436,9 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         self.talk.mark(hearing.turn, Mark::SpeechEnd, speech_end);
         self.talk.mark(hearing.turn, Mark::EndpointDecision, now);
         hearing.close(now);
-        // A user who was cut off at the longest utterance is still speaking.
-        self.skipped = true;
+        // A user who was cut off at the longest utterance is still speaking, and the endpointer
+        // has to say so again.
+        self.skipped = hearing.silence_from.is_none();
         self.answer_if_finished(now)
     }
 
