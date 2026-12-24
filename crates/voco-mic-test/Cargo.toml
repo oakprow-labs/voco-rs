@@ -27,3 +27,6 @@ voco-audio = { version = "0.2.0", path = "../voco-audio" }
 voco-core = { version = "0.2.0", path = "../voco-core" }
 voco-stt-wenet = { version = "0.2.0", path = "../voco-stt-wenet", optional = true }
 futures = "0.3.34"
+
+[dev-dependencies]
+voco-testdata = { version = "0.2.0", path = "../voco-testdata" }
