@@ -141,6 +141,9 @@ VOCO_STT_WENET_DIR=/path/to/wenet \
   cargo test --release -p voco-stt-wenet -- --nocapture
 ```
 
+If `voco-fetch` names a clip that it could not get, run it again: what it has is
+kept. The tests need only the ten clips whose names begin with `ls-`.
+
 ## Licence and origin
 
 - WeNet says that its pretrained models follow the licence of their data
