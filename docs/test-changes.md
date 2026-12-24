@@ -184,8 +184,7 @@ no case was removed.
 
 Eight tests hold only for an engine that ignores the microphone during replies, so
 they moved from the files that `crates/voco-engine/tests/full_duplex.rs` runs again to
-the new `tests/half_duplex.rs`. They are unchanged there, and still run on the
-half-duplex engine:
+the new `tests/half_duplex.rs`. They still run on the half-duplex engine:
 
 - from `replying.rs`: `the_microphone_is_ignored_until_the_listen_delay_after_the_reply`,
   `an_endless_listen_delay_hears_one_turn` and
@@ -195,6 +194,12 @@ half-duplex engine:
   `talk_not_yet_read_when_the_transcript_comes_is_ignored`,
   `audio_lost_while_the_microphone_is_ignored_does_not_matter` and
   `speech_past_the_longest_utterance_goes_on_in_new_turns`.
+
+Seven of them are unchanged. `audio_lost_while_the_microphone_is_ignored_does_not_matter`
+differs in one line: it calls `out.capture_lost()` instead of `capture_lost(&out)`. The two
+helpers `fails_late` and `capture_lost` moved to `tests/support/mod.rs`, as more than one
+file uses them now. Four tests that stayed in `listening.rs` have the same change of call.
+None of these tests has a new expected value.
 
 What the full-duplex engine does instead is in `tests/overlap.rs`.
 
