@@ -225,6 +225,41 @@ Not a milestone yet: it waits on the owner's decision.
 
 ## Speech-to-text
 
+### The microphone test does not see gaps, or distortion of one channel
+
+**Limit.** `CpalInput`, which the [microphone test](mic-test.md) uses, does not
+report errors of a running stream. A moment of sound that the system drops shows
+only as a wrong word. A microphone that is unplugged, or stopped because another
+program changed its rate, shows only when a recording stays empty. The channels
+are averaged before the test looks at them, so a voice that is distorted on one of
+two channels looks like a clean one at half the level.
+
+**When it matters.** If the test finds many wrong words on a busy computer, or
+with an audio interface that has the voice on one channel only. The program and
+the guide warn about the second.
+
+**Options.** Count the errors as `CpalDevice::stream_errors` does, have `CpalInput`
+keep the highest sample of any channel, and show both after the line
+(recommended, once someone has seen it happen); leave it.
+
+**Source.** The microphone test pull request.
+
+### The microphone test cannot tell whether a folder is synced
+
+**Limit.** With `--save`, the [microphone test](mic-test.md) refuses a folder
+inside a git work tree, but not one that iCloud, Dropbox or a backup copies. It
+also does not see a work tree whose repository is elsewhere, as with
+`git --work-tree`. The program and the guide warn about synced folders in words.
+
+**When it matters.** When someone saves recordings of a voice to Desktop or
+Documents on a Mac that keeps those in iCloud.
+
+**Options.** Leave it, since the guide's own command names a folder outside of
+Desktop and Documents (recommended); refuse the folders that are known to be
+synced, a list that would never be complete.
+
+**Source.** The pull request that lets the microphone test save its recordings.
+
 ### WeNet: many errors in noise
 
 **Limit.** The model of `voco-stt-wenet` was trained on read speech without
@@ -235,10 +270,12 @@ knows only English and writes neither punctuation nor capitals.
 
 **When it matters.** In a room with a fan, traffic or other voices.
 
-**Options.** Try recordings from real microphones first, then change the model
-if they are poor (recommended); a streaming Zipformer got 4.5% and 12% wrong in
-the same noise, but music under share-alike terms was in its training data, so
-it needs the owner's decision; clean the audio before the model.
+**Options.** The owner tries it with a real microphone first, which a release
+waits for anyway ([stt-wenet.md](stt-wenet.md#temporary-and-held-back-from-releases)),
+then change the model if that is poor (recommended); a streaming Zipformer got
+4.5% and 12% wrong in the same noise, but music under share-alike terms was in
+its training data, so it needs the owner's decision; clean the audio before the
+model.
 
 **Source.** The WeNet speech-to-text pull requests.
 

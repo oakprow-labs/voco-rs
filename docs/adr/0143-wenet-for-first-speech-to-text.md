@@ -100,3 +100,10 @@ says how the licence rule reads for MUSAN.
 [MUSAN](https://www.openslr.org/17/),
 [Moonshine](https://arxiv.org/abs/2410.15608),
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+
+Edit (2026-12-23): the project owner decided that WeNet is the temporary
+speech-to-text model, not the final pick. The crate stays out of releases until
+the licence of the model files is confirmed and the owner's own test with a real
+microphone looks good. This says more exactly what "provisional" means in the
+context above. What it means for the next release is in
+[stt-wenet.md](../stt-wenet.md#temporary-and-held-back-from-releases).
