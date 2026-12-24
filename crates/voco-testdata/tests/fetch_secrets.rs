@@ -42,6 +42,13 @@ fn what_may_be_secret_in_the_base_address_is_hidden() {
     }
 }
 
+fn message(fetched: Result<Vec<u8>, Error>) -> String {
+    match fetched {
+        Err(Error::Fetch(message)) => message,
+        other => panic!("expected a fetch error, got {other:?}"),
+    }
+}
+
 /// The error of fetching a clip from `address`, or from the start of an archive there.
 fn error(fetcher: HttpFetcher, address: &str, archive: bool) -> String {
     let clip = if archive {
@@ -52,10 +59,7 @@ fn error(fetcher: HttpFetcher, address: &str, archive: bool) -> String {
     let manifest = Manifest::parse(&manifest_text(&url_dataset_toml("direct", &clip)));
     let manifest = manifest.expect("manifest");
     let (dataset, clip) = manifest.clip("u").expect("clip");
-    match fetcher.fetch(dataset, clip) {
-        Err(Error::Fetch(message)) => message,
-        other => panic!("expected a fetch error, got {other:?}"),
-    }
+    message(fetcher.fetch(dataset, clip))
 }
 
 /// Checks the error that starts with `GET`, an address and `why`, where `reply` answers a clip
@@ -97,22 +101,25 @@ fn an_error_of_a_download_hides_the_secrets_of_its_address() {
 }
 
 #[test]
-fn an_error_without_an_answer_hides_the_secrets_of_the_address() {
+fn an_error_without_an_answer_hides_the_secrets_of_the_base_address() {
+    let manifest = good_manifest();
+    let (dataset, clip) = manifest.clip("burst-a").expect("clip");
     for (address, start) in [
         (
-            "http://me:secret@127.0.0.1:1/a?key=secret",
-            "GET http://[hidden]@127.0.0.1:1/a?[hidden]: ",
+            "http://me:secret@127.0.0.1:1",
+            "GET http://[hidden]@127.0.0.1:1/datasets/",
         ),
         (
-            "https://me:secret@a b/c",
-            "bad URL \"https://[hidden]@a b/c\": ",
+            "https://me:secret@a b",
+            "bad URL \"https://[hidden]@a b/datasets/",
         ),
         (
-            "ftp://me:secret@hub.test/a",
-            "unsupported URL scheme in \"ftp://[hidden]@hub.test/a\"",
+            "ftp://me:secret@hub.test",
+            "unsupported URL scheme in \"ftp://[hidden]@hub.test/datasets/",
         ),
     ] {
-        let message = error(HttpFetcher::new(), address, false);
+        let fetcher = HttpFetcher::new().with_base_url(address);
+        let message = message(fetcher.fetch(dataset, clip));
         assert!(message.starts_with(start), "{message}");
         assert!(!message.contains("secret"), "{message}");
     }
