@@ -1,14 +1,20 @@
-//! Runs a half-duplex spoken conversation over any `Stt`, `Mid` and `Tts`.
+//! Runs a spoken conversation over any `Stt`, `Mid` and `Tts`.
 //!
-//! [`HalfDuplexEngine`] listens on an [`AudioEngine`](voco_audio::AudioEngine), cuts the
-//! user's speech into utterances, and speaks the reply to each one before it listens again.
-//! It is the only place where the stages of the pipeline run together.
+//! An engine listens on an [`AudioEngine`](voco_audio::AudioEngine), cuts the user's speech into
+//! utterances, and speaks the reply to each one. It is the only place where the stages of the
+//! pipeline run together. There are two:
+//!
+//! - [`HalfDuplexEngine`] takes the microphone as it is and ignores it during replies.
+//! - [`FullDuplexEngine`] takes the agent's own voice out of it with an echo canceller and
+//!   listens during replies too. A sound over the reply pauses it, and words may end it.
 //!
 //! # What a backend must do
 //!
 //! - **One run per utterance.** The engine starts [`Stt::run`](voco_core::Stt::run) when speech
 //!   begins and closes the audio stream when the user's turn is over, which is when the silence
-//!   has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks.
+//!   has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks. A sound over
+//!   the reply is a run of its own, whose audio closes as soon as the endpointer reports the end
+//!   of the sound. The reply stands still until that run ends.
 //! - **End the stream promptly after the last `Final`.** The transcript is every `Final` of the
 //!   run, joined, and it is complete only when the backend ends its stream: until then the user
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
@@ -19,7 +25,13 @@
 //!   into the whole transcript, lies before the end of the last `Final` fails the turn. Any
 //!   other one only announces that the next `Partial` or `Final` replaces the last `Partial`.
 //! - **Read the audio as it comes.** The turn fails once more than 5 s of audio waits unread,
-//!   also when the backend is slow to start reading.
+//!   also when the backend is slow to start reading. Audio that a [`FullDuplexEngine`] already
+//!   had when the run began, because the user spoke before their last transcript was there, comes
+//!   at once and does not count.
+//! - **Give partials.** A [`FullDuplexEngine`] takes a sound over the reply that goes on for 2.5 s
+//!   without a word for noise, and the reply goes on. The time is the `min_speech_ms` and the
+//!   `resume_timeout_ms` of [`EngineOptions::overlap`] together. A backend that gives words only
+//!   once the audio has closed cannot be interrupted by a longer sentence.
 //! - **Expect the history before the text.** From the second turn on, the input of a
 //!   [`Mid`](voco_core::Mid) starts with [`MidInput::History`](voco_core::MidInput::History),
 //!   which holds what was said before. The text to answer comes after it. A turn without words
@@ -39,11 +51,16 @@
 
 mod engine;
 mod event;
+mod full_duplex;
 mod hearing;
+mod microphone;
 mod options;
+mod overlap;
+mod parts;
 mod reply;
 mod session;
 
 pub use engine::HalfDuplexEngine;
 pub use event::{EngineEvent, EngineStage, TurnOutcome};
+pub use full_duplex::FullDuplexEngine;
 pub use options::EngineOptions;

@@ -320,6 +320,26 @@ fn is_speaking_follows_the_events() {
 }
 
 #[test]
+fn a_silence_that_may_still_end_the_speech_is_told() {
+    for rate in RATES {
+        let mut ep = endpointer(rate, config(2, 3)).unwrap();
+        // Silence before speech, a gap that voice closes, and the end of the speech.
+        let frames = pattern_frames("..SSS..S~~..SS.", rate);
+        let seen: Vec<Duration> = frames
+            .iter()
+            .map(|frame| {
+                ep.push(frame).unwrap();
+                ep.pending_silence()
+            })
+            .collect();
+        let expected = [0, 0, 0, 0, 0, 1, 2, 0, 1, 2, 0, 0, 0, 0, 1];
+        assert_eq!(seen, expected.map(common::frames_to_duration));
+        ep.reset();
+        assert_eq!(ep.pending_silence(), Duration::ZERO);
+    }
+}
+
+#[test]
 fn wrong_frame_length_is_an_error_and_leaves_state_unchanged() {
     let rate = 16_000;
     let mut ep = endpointer(rate, config(2, 3)).unwrap();

@@ -181,3 +181,49 @@ the person who runs the tests change nothing.
 that deletes something. The guide now also deletes `~/voco-recordings`, which its
 new command with `--save` makes, so the list has that line too. It is still the
 whole list, so any other such command fails the test.
+
+## The full-duplex engine: the harness builds either engine
+
+`Setup`, `build`, `a_middle_or_voice_that_does_not_fit_is_refused` in
+`crates/voco-engine/tests/replying.rs` and
+`a_new_call_starts_without_the_turns_of_the_last_one` in `tests/memory.rs` now
+make their engine with `Engine::new` of `tests/support`, not with
+`HalfDuplexEngine::new`. In every existing test file it still makes a
+`HalfDuplexEngine`. The new `tests/full_duplex.rs` has those files as modules and
+runs all their tests again on a `FullDuplexEngine`. No expected value changed and
+no case was removed.
+
+## The full-duplex engine listens during replies
+
+Eight tests hold only for an engine that ignores the microphone during replies, so
+they moved from the files that `crates/voco-engine/tests/full_duplex.rs` runs again to
+the new `tests/half_duplex.rs`. They still run on the half-duplex engine:
+
+- from `replying.rs`: `the_microphone_is_ignored_until_the_listen_delay_after_the_reply`,
+  `an_endless_listen_delay_hears_one_turn` and
+  `talk_during_a_reply_is_not_part_of_the_next_utterance`;
+- from `failures.rs`: `the_microphone_is_ignored_after_a_failed_reply_that_was_heard`;
+- from `listening.rs`: `talk_during_a_slow_transcript_is_ignored`,
+  `talk_not_yet_read_when_the_transcript_comes_is_ignored`,
+  `audio_lost_while_the_microphone_is_ignored_does_not_matter` and
+  `speech_past_the_longest_utterance_goes_on_in_new_turns`.
+
+Seven of them are unchanged. `audio_lost_while_the_microphone_is_ignored_does_not_matter`
+differs in one line: it calls `out.capture_lost()` instead of `capture_lost(&out)`. The two
+helpers `fails_late` and `capture_lost` moved to `tests/support/mod.rs`, as more than one
+file uses them now. `fails_late` has shorter paths there and `capture_lost` is now a method.
+Both do the same as before. Four tests that stayed in `listening.rs` have the same change of
+call. None of these tests has a new expected value.
+
+What the full-duplex engine does instead is in `tests/overlap.rs`.
+
+Three cases of `tests/echo.rs` changed, as this engine now listens during replies:
+
+- `a_gap_on_either_side_empties_both_and_starts_the_canceller_afresh`: audio lost during
+  a reply is now reported, at 2960 ms. It was lost without a report.
+- `a_refusal_once_the_user_is_done_harms_no_turn`: the refusal at the end of the reply is
+  reported at 6650 ms, not at 6647 ms, because the microphone is read once every 10 ms
+  and no longer also at the end of a turn.
+- `the_agents_own_voice_is_taken_out`: with the canceller that takes nothing out, the
+  engine would stop for its own voice. That case now asks for 300 ms of sound, more than
+  the voice lasts. Its expected values are the same.
