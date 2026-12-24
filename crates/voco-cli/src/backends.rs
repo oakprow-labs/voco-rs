@@ -36,39 +36,68 @@ pub(crate) fn build(
     variables: Variables,
     err: &mut dyn Write,
 ) -> Result<Stages, CliError> {
-    let directory = |given: &Option<PathBuf>, name| {
-        let variable = || variables(name).filter(|dir| !dir.is_empty());
-        given.clone().or_else(|| variable().map(PathBuf::from))
-    };
-    let stt = directory(stt_dir, STT_DIR);
-    let tts = directory(tts_dir, TTS_DIR);
-    let mid = build_middle(middle, variables)?;
-    let options = WenetOptions::default();
-    let about = [
-        about_stt(stt.is_some().then_some(options.threads)),
-        about_middle(middle),
-        about_tts(tts.is_some(), tts_threads(variables)),
-    ];
-    for note in notes(stt.is_some(), tts.is_some(), variables) {
+    let plan = plan(middle, stt_dir, tts_dir, variables)?;
+    for note in plan.notes {
         // The run itself does not depend on it.
         _ = writeln!(err, "voco: {note}");
     }
-    let stt: Arc<dyn Stt> = match stt {
+    let stt: Arc<dyn Stt> = match plan.stt {
         None => Arc::new(DurationStt),
-        Some(dir) => {
-            Arc::new(WenetStt::load(dir, options).map_err(|e| cannot_start("speech-to-text", &e))?)
-        }
+        Some(dir) => Arc::new(
+            WenetStt::load(dir, plan.stt_options)
+                .map_err(|e| cannot_start("speech-to-text", &e))?,
+        ),
     };
-    let tts: Arc<dyn Tts> = match tts {
+    let tts: Arc<dyn Tts> = match plan.tts {
         None => Arc::new(ToneTts),
         Some(dir) => Arc::new(
             PhononTts::open(dir, PhononOptions::default())
                 .map_err(|e| cannot_start("text-to-speech", &e))?,
         ),
     };
-    let mut stages = Stages::new(stt, mid, tts);
-    stages.about = about.into();
+    let mut stages = Stages::new(stt, plan.mid, tts);
+    stages.about = plan.about.into();
     Ok(stages)
+}
+
+/// What the stages are to be, before a model is loaded.
+struct Plan {
+    /// The directory of the model. `None` stands for the stand-in.
+    stt: Option<PathBuf>,
+    stt_options: WenetOptions,
+    mid: Arc<dyn Mid>,
+    /// As `stt`.
+    tts: Option<PathBuf>,
+    /// What a report says about the stages, in the order of a turn.
+    about: [String; 3],
+    notes: Vec<&'static str>,
+}
+
+fn plan(
+    middle: &Middle,
+    stt_dir: &Option<PathBuf>,
+    tts_dir: &Option<PathBuf>,
+    variables: Variables,
+) -> Result<Plan, CliError> {
+    let directory = |given: &Option<PathBuf>, name| {
+        let variable = || variables(name).filter(|dir| !dir.is_empty());
+        given.clone().or_else(|| variable().map(PathBuf::from))
+    };
+    let stt = directory(stt_dir, STT_DIR);
+    let tts = directory(tts_dir, TTS_DIR);
+    let stt_options = WenetOptions::default();
+    Ok(Plan {
+        mid: build_middle(middle, variables)?,
+        about: [
+            about_stt(stt.is_some().then_some(stt_options.threads)),
+            about_middle(middle),
+            about_tts(tts.is_some(), tts_threads(variables)),
+        ],
+        notes: notes(stt.is_some(), tts.is_some(), variables),
+        stt,
+        stt_options,
+        tts,
+    })
 }
 
 fn cannot_start(stage: &str, error: &Error) -> CliError {
@@ -326,6 +355,17 @@ mod tests {
         assert!(
             about_tts(true, None).starts_with(&format!("Text-to-speech: Phonon on {every} thread"))
         );
+    }
+
+    /// The program can tell this in a report only once it has loaded the models.
+    #[test]
+    fn a_report_gives_the_threads_that_the_variable_sets() {
+        let dir = Some("no-such-dir".into());
+        let three = |name: &str| (name == THREADS).then(|| "3".into());
+        let [stt, _, tts] = plan(&Middle::Echo, &dir, &dir, &three).unwrap().about;
+        assert_eq!(stt, "Speech-to-text: WeNet on 1 thread");
+        let three = "Text-to-speech: Phonon on 3 threads";
+        assert!(tts.starts_with(three), "{tts}");
     }
 
     #[test]
