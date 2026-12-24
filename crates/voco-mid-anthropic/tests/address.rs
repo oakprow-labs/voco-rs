@@ -89,6 +89,19 @@ fn a_port_that_does_not_exist_is_refused() {
     }
 }
 
+/// The client would leave out what is too much, and send the request to port 8080 of the host.
+#[test]
+fn anything_but_digits_between_the_host_and_the_path_is_refused() {
+    for address in [
+        "http://[::1]9:8080/v1",
+        "http://[::1].example.com:8080/v1",
+        "http://localhost:9[::1]:8080/v1",
+        "http://localhost:+8080/v1",
+    ] {
+        is_refused(address, "its port is not a number up to 65535");
+    }
+}
+
 #[test]
 fn brackets_around_anything_but_an_ipv6_address_are_refused() {
     for address in [
