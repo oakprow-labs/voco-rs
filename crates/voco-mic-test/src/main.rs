@@ -46,6 +46,7 @@ fn test() -> Result<(), String> {
     run(
         &mut SystemMicrophones::default(),
         &model,
+        None,
         &mut || lines.next().transpose(),
         &mut io::stdout(),
     )

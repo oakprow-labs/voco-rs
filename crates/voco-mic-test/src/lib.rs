@@ -2,12 +2,14 @@
 //! with noise, and see which words speech-to-text got wrong. `docs/mic-test.md` has the steps.
 
 mod lines;
+mod recordings;
 mod session;
 mod sound;
 mod tape;
 mod words;
 
 pub use lines::LINES;
+pub use recordings::SaveFolder;
 pub use session::{Format, Keyboard, Microphones, Model, run};
 pub use sound::{Problem, above_background_db, check};
 pub use words::{Change, Comparison, compare, words};
