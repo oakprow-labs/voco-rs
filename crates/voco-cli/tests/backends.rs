@@ -195,9 +195,12 @@ async fn a_language_model_answers_two_turns_and_is_told_the_first() {
     assert_eq!(asked.path, "/v1/chat/completions");
     let bearer = format!("Bearer {KEY}");
     assert_eq!(asked.header("authorization"), Some(bearer.as_str()));
+    let model = r#""model":"small""#;
+    assert!(asked.body.contains(model), "{}", asked.body);
     assert!(asked.body.contains(&turn("user", first)), "{}", asked.body);
     let asked = server.request_nth(1).await.unwrap();
     assert_eq!(asked.header("authorization"), Some(bearer.as_str()));
+    assert!(asked.body.contains(model), "{}", asked.body);
     let messages = format!(
         r#""messages":[{system},{{"role":"user","content":"{first}"}},{{"role":"assistant","content":"Hello there."}},{{"role":"user","content":"{second}"}}]}}"#
     );
@@ -247,15 +250,29 @@ async fn without_a_key_the_server_gets_none() {
 async fn a_key_that_no_request_can_carry_is_refused_before_the_talk() {
     let files = ["no-such.wav".to_owned()];
     let line = ask("http://localhost:1", &files);
-    for key in ["sk-\nvoco", "sk-\r\nvoco\n", "sk-\0voco"] {
+    for key in [
+        "sk-\nvoco",
+        "sk-\r\nvoco\n",
+        "sk-\0voco",
+        "sk-\u{1f}voco",
+        "sk-\u{7f}voco",
+        "sk-\u{80}voco",
+        "sk-voc\u{e9}",
+        "sk-voco\u{200b}",
+        "\u{201c}sk-voco\u{201d}",
+    ] {
         let (code, out, err) = voco(&line, &[("VOCO_LLM_API_KEY", key)]).await;
-        assert_eq!((code, out.as_str()), (2, ""));
+        assert_eq!((code, out.as_str()), (2, ""), "{key:?}: {err}");
         assert!(
-            err.starts_with("voco: VOCO_LLM_API_KEY has a line break"),
+            err.starts_with("voco: VOCO_LLM_API_KEY has a character in it that is not printable"),
             "{err}"
         );
         assert!(!err.contains("sk-"), "{err}");
     }
+    // The first and the last character that a request can carry. The recording is what is missing.
+    let (code, _, err) = voco(&line, &[("VOCO_LLM_API_KEY", "sk- ~voco")]).await;
+    assert_eq!(code, 1);
+    assert!(err.contains("no-such.wav"), "{err}");
     // Nothing reads the key for the echo.
     let echo = ["talk", "--mid", "echo", "--in", "no-such.wav"];
     let (code, _, _) = voco(&echo, &[("VOCO_LLM_API_KEY", "sk-\nvoco")]).await;

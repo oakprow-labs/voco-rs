@@ -228,3 +228,30 @@ fn tone(silence: &AudioFrame) -> AudioFrame {
         .collect();
     AudioFrame::new(samples, silence.sample_rate)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use futures::stream;
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// The engine also drops the stream of a turn that it stops, so no talk shows this.
+    #[tokio::test(start_paused = true)]
+    async fn the_middle_that_hides_the_key_stops_when_it_is_cancelled() {
+        let config = OpenAiCompatConfig::new("http://localhost:1", "small");
+        let mid = OpenAiCompatMid::new(config).unwrap();
+        let mid = Discreet {
+            mid,
+            key: "sk".into(),
+        };
+        let cancel = CancelToken::new();
+        let mut run = mid.run(stream::pending().boxed(), cancel.clone());
+        let limit = Duration::from_secs(1);
+        assert!(timeout(limit, run.next()).await.is_err());
+        cancel.cancel();
+        assert!(timeout(limit, run.next()).await.unwrap().is_none());
+    }
+}
