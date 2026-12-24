@@ -23,6 +23,8 @@ would change it>; <where the change would be made>` under `## Consequences`.
 Files are append-only: correct an earlier one by adding an
 `Edit (YYYY-MM-DD):` paragraph, never by rewriting it.
 
+GP in these files is the project owner, the GitHub user `gpullela`.
+
 Files up to 0134 were first written as `docs/decisions/PR-<number>.md` and keep
 their text: a `## PR #N — YYYY-MM-DD` heading, then what was chosen and what was
 rejected. Where older text names `PR-<number>.md`, look for the file here that

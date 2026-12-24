@@ -88,7 +88,8 @@ weights and training data alike.
 
 Do not create, modify or delete these without asking the maintainer first. They
 govern how work is reviewed, so changing them changes the rules rather than the
-code.
+code. The maintainer is the project owner, the GitHub user `gpullela`; many
+documents write GP for short.
 
 - `docs/spec.md`
 - `docs/plan.md`, except ticking the box of a milestone your PR completes, which
