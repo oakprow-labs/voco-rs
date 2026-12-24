@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io::{self, Write};
 use std::time::Duration;
 
@@ -50,6 +51,12 @@ pub struct Format {
     pub channels: usize,
 }
 
+impl fmt::Display for Format {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} Hz, channels: {}", self.sample_rate, self.channels)
+    }
+}
+
 /// The microphones of this computer, or a stand-in for them in a test.
 pub trait Microphones {
     /// The names of all microphones, the system's own choice first.
@@ -77,8 +84,9 @@ pub type Keyboard<'a> = &'a mut dyn FnMut() -> io::Result<Option<String>>;
 ///
 /// # Errors
 ///
-/// Returns a text for the user when there is no microphone or when the microphone, the model or
-/// the terminal fails. What was read until then is summed up first.
+/// Returns a text for the user when the model or the terminal fails. What was read until then is
+/// summed up first. A microphone that fails is no error: the reader can connect it again or
+/// choose another.
 pub fn run(
     microphones: &mut dyn Microphones,
     model: &Model,
@@ -118,13 +126,14 @@ impl From<io::Error> for End {
 
 impl From<AudioError> for End {
     fn from(error: AudioError) -> Self {
-        let why = match error {
-            AudioError::Device(why)
-            | AudioError::InvalidConfig(why)
-            | AudioError::Resample(why) => why,
-            other => format!("{other:?}"),
-        };
-        Self::Failed(format!("The microphone failed: {why}"))
+        Self::Failed(format!("The sound cannot be used: {}", reason(error)))
+    }
+}
+
+fn reason(error: AudioError) -> String {
+    match error {
+        AudioError::Device(why) | AudioError::InvalidConfig(why) | AudioError::Resample(why) => why,
+        other => format!("{other:?}"),
     }
 }
 
@@ -174,7 +183,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Asks which microphone to use, opens it and checks that it hears a voice.
+    /// Asks which microphone to use and checks that it hears a voice.
     fn ready_microphone(&mut self) -> Result<Open, End> {
         let mut microphone = self.choose_microphone()?;
         loop {
@@ -183,42 +192,48 @@ impl Session<'_> {
                 "\nSound check. If macOS asks whether your terminal may use the microphone, allow \
                  it.\n\n    One, two, three, four, five.\n"
             )?;
-            let sound = self.record(&mut microphone)?;
-            let offer = match &sound {
-                Some((_, sound)) => {
-                    self.show_level(sound)?;
-                    "Enter: go on.  r: check again.  m: another microphone.  q: stop."
-                }
-                None => "Enter: check again.  m: another microphone.  q: stop.",
+            let Some((_, sound)) = self.record(&mut microphone)? else {
+                continue;
             };
-            let answer = self.ask(offer)?;
+            self.show_level(&sound)?;
+            let answer =
+                self.ask("Enter: go on.  r: check again.  m: another microphone.  q: stop.")?;
             if answer.starts_with('m') {
                 microphone = self.choose_microphone()?;
-            } else if sound.is_some() && !answer.starts_with('r') {
+            } else if !answer.starts_with('r') {
                 return Ok(microphone);
             }
         }
     }
 
+    /// Asks which microphone to use until one opens.
     fn choose_microphone(&mut self) -> Result<Open, End> {
-        let names = self.microphones.names()?;
-        if names.is_empty() {
-            return Err(End::Failed(
-                "No microphone was found. Connect one, and look for it in System Settings > Sound \
-                 > Input."
-                    .into(),
-            ));
-        }
-        writeln!(self.out, "Microphones:")?;
-        for (number, name) in (1..).zip(&names) {
-            let note = if number == 1 {
-                " (the system's own choice)"
-            } else {
-                ""
+        loop {
+            let names = match self.microphones.names() {
+                Ok(names) => names,
+                Err(error) => {
+                    writeln!(self.out, "{}", reason(error))?;
+                    Vec::new()
+                }
             };
-            writeln!(self.out, "  {number}  {name}{note}")?;
-        }
-        let name = loop {
+            if names.is_empty() {
+                writeln!(
+                    self.out,
+                    "No microphone was found. Connect one, and look for it in System Settings > \
+                     Sound > Input."
+                )?;
+                self.ask("Enter: look again.  q: stop.")?;
+                continue;
+            }
+            writeln!(self.out, "Microphones:")?;
+            for (number, name) in (1..).zip(&names) {
+                let note = if number == 1 {
+                    " (the system's own choice)"
+                } else {
+                    ""
+                };
+                writeln!(self.out, "  {number}  {name}{note}")?;
+            }
             let answer = self.ask("Enter: use number 1. Or type another number.")?;
             let number = if answer.is_empty() {
                 Ok(1)
@@ -226,22 +241,48 @@ impl Session<'_> {
                 answer.parse::<usize>()
             };
             let name = number.ok().and_then(|n| names.get(n.checked_sub(1)?));
-            match name {
-                Some(name) => break name.clone(),
-                None => writeln!(self.out, "There is no number {answer}.")?,
+            let Some(name) = name else {
+                writeln!(self.out, "There is no number {answer}.")?;
+                continue;
+            };
+            if let Some(microphone) = self.open(name)? {
+                return Ok(microphone);
+            }
+        }
+    }
+
+    /// Opens the microphone again, or another, once the reader has had time to connect it.
+    fn reopen(&mut self, microphone: &mut Open) -> Result<(), End> {
+        loop {
+            let answer = self.ask("Enter: try again.  m: another microphone.  q: stop.")?;
+            let opened = if answer.starts_with('m') {
+                Some(self.choose_microphone()?)
+            } else {
+                self.open(&microphone.name)?
+            };
+            if let Some(opened) = opened {
+                *microphone = opened;
+                return Ok(());
+            }
+        }
+    }
+
+    /// Opens and starts a microphone. `None` if that fails, which has then been shown.
+    fn open(&mut self, name: &str) -> Result<Option<Open>, End> {
+        let opened = self.microphones.open(name).and_then(|format| {
+            let tape = Tape::new(LONGEST_SECONDS * format.sample_rate as usize);
+            self.microphones.start(tape.sink())?;
+            Ok((format, tape))
+        });
+        let (format, tape) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                writeln!(self.out, "{name} does not open: {}", reason(error))?;
+                return Ok(None);
             }
         };
-        let microphone = self.open(name)?;
-        let Format {
-            sample_rate,
-            channels,
-        } = microphone.format;
-        writeln!(
-            self.out,
-            "Using {}: {sample_rate} Hz, channels: {channels}.",
-            microphone.name
-        )?;
-        if sample_rate < USUAL_RATE {
+        writeln!(self.out, "Using {name}: {format}.")?;
+        if format.sample_rate < USUAL_RATE {
             writeln!(
                 self.out,
                 "This rate is typical of a Bluetooth headset, whose microphone sounds like a \
@@ -249,20 +290,14 @@ impl Session<'_> {
                  a better chance."
             )?;
         }
-        if channels > 2 {
+        if format.channels > 2 {
             writeln!(
                 self.out,
                 "The channels are mixed into one, so a voice on only one of them becomes quieter."
             )?;
         }
-        Ok(microphone)
-    }
-
-    fn open(&mut self, name: String) -> Result<Open, End> {
-        let format = self.microphones.open(&name)?;
-        let tape = Tape::new(LONGEST_SECONDS * format.sample_rate as usize);
-        self.microphones.start(tape.sink())?;
-        Ok(Open { name, format, tape })
+        let name = name.into();
+        Ok(Some(Open { name, format, tape }))
     }
 
     /// Records from one Enter to the next. `None` if there is nothing in it to transcribe. Any
@@ -293,7 +328,7 @@ impl Session<'_> {
             writeln!(self.out, "{problem}")?;
         }
         if nothing || sound.problems.contains(&Problem::PureSilence) {
-            *microphone = self.open(microphone.name.clone())?;
+            self.reopen(microphone)?;
         }
         let usable = !sound.problems.iter().any(|problem| problem.is_unusable());
         Ok(usable.then_some((samples, sound)))
@@ -351,18 +386,20 @@ impl Session<'_> {
     }
 
     fn summary(&mut self, rounds: &[Round]) -> io::Result<()> {
-        let Some(Reading { format, .. }) = rounds.iter().flat_map(|r| &r.readings).next() else {
+        let readings = rounds.iter().flat_map(|round| &round.readings);
+        let mut formats: Vec<_> = readings.map(|r| r.format.to_string()).collect();
+        formats.dedup();
+        if formats.is_empty() {
             return Ok(());
-        };
+        }
         writeln!(
             self.out,
             "\n\nDone. To share the result, copy the part between the marks. It holds counts and \
              the words\nthat were heard, no sound.\n\n--- copy from here ---\nvoco microphone \
-             test {}, {}, {} Hz, channels: {}",
+             test {}, {}, {}",
             env!("CARGO_PKG_VERSION"),
             self.model.name,
-            format.sample_rate,
-            format.channels
+            formats.join(", then ")
         )?;
         for round in rounds.iter().filter(|round| !round.readings.is_empty()) {
             let (wrong, said) = wrong_of_said(&round.readings);
