@@ -213,3 +213,14 @@ Three cases of `tests/echo.rs` changed, as this engine now listens during replie
 - `the_agents_own_voice_is_taken_out`: with the canceller that takes nothing out, the
   engine would stop for its own voice. That case now asks for 300 ms of sound, more than
   the voice lasts. Its expected values are the same.
+
+## An interruption becomes the next turn
+
+`three_words_interrupt_at_once_and_two_when_they_have_lasted` in
+`crates/voco-engine/tests/overlap.rs` expected the rest of the interrupting speech to be
+ignored. It is now the next turn, so the test expects one more start, at the time of the
+interruption, and one more outcome. That outcome is a failure of the speech-to-text stage,
+because the stage of this test never gives a final. What it says about the interruption, the
+history and the audio played is unchanged.
+
+`overlaps`, a helper in that file, ignores the new fields of `EngineEvent::Overlap`.

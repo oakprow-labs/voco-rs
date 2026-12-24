@@ -101,11 +101,11 @@ Tests: `crates/voco-engine/tests/echo.rs` (order, burst, uneven sides, frame len
 
 ## Part 4: listening during replies (provisional)
 
-`FullDuplexEngine` hears the user while the agent speaks. A sound over the reply pauses playback and gets a speech-to-text run of its own; `Conversation::overlap` (M8) says what it is. Noise and backchannels resume the reply. An interruption ends the turn; making it the next turn is not done yet. The names wait for the owner.
+`FullDuplexEngine` hears the user while the agent speaks. A sound over the reply pauses playback and gets a speech-to-text run of its own; `Conversation::overlap` (M8) says what it is. Noise and backchannels resume the reply. An interruption ends the turn; part 5 says what comes after it. The names wait for the owner.
 
 | Item | Choice | Rejected alternative, and why |
 |---|---|---|
-| Names | `EngineOptions::overlap: OverlapConfig`, `EngineOptions::overlap_stt_limit` (default 500 ms, zero is refused), `EngineEvent::Overlap { turn_id, class }`, `TurnOutcome::Interrupted`; `Endpointer::pending_silence()` in `voco-vad` | `TurnOutcome::Stopped` for an interruption: it means the caller stopped the engine. A `Transcript` event for the words over a reply: it would replace the transcript of the turn's own question |
+| Names | `EngineOptions::overlap: OverlapConfig`, `EngineOptions::overlap_stt_limit` (default 500 ms, zero is refused), `EngineEvent::Overlap { turn_id, class }` (more fields in part 5), `TurnOutcome::Interrupted`; `Endpointer::pending_silence()` in `voco-vad` | `TurnOutcome::Stopped` for an interruption: it means the caller stopped the engine. A `Transcript` event for the words over a reply: it would replace the transcript of the turn's own question |
 | Pause | As soon as the endpointer confirms the sound. `Conversation` counts overlap time from there, not from when the sound began, 30 to 98 ms earlier | Counting from the beginning: 500 ms would mean less speech with one detector setting than with another, and M8's tests count from the pause |
 | End of the run | The run's audio closes when the endpointer reports the end of the sound | After the end-of-turn hold (600 ms), as for a turn: the reply would stand still for that much longer, and WeNet gives a short word only once the audio closes |
 | The stop waits | `Conversation` gets the stop only once the run has ended or `overlap_stt_limit` has passed, with the time at which the sound ended. Until then its time stands still, also during the silence that the endpointer needs to report the end | Passing the stop at once: a short word would come too late and count as noise. Passing time on: the silence would count as speech and take a short sound past `min_speech_ms` |
@@ -120,3 +120,24 @@ Tests: `crates/voco-engine/tests/echo.rs` (order, burst, uneven sides, frame len
 | `listen_delay` | Not used: the canceller takes the end of the reply out | Using it: the first words of a quick answer would be lost |
 
 Tests: `crates/voco-engine/tests/overlap.rs`. Known limits are in [enhancements.md](enhancements.md), "Full duplex".
+
+## Part 5: what interrupts is the next turn (provisional)
+
+If the user is still speaking when their words turn out to be an interruption, those words and what follows them are the next turn. Nobody has to repeat anything.
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| The run | The speech-to-text run that heard the interruption goes on as that of the new turn. It has all of the audio, from the pre-roll on. Its audio closes at the end of the turn, as in any turn | A new run that gets the audio again: every word would be computed twice, and the answer would come later |
+| Turn id | The one that `Conversation` gives when the interruption is confirmed | A `SpeechStarted` of its own: the core has already begun the turn |
+| Order | `Overlap`, `TurnEnded` of the reply, `TurnStarted` of the new turn, and a partial `Transcript` with the words so far, if any, all in one step | `TurnStarted` at the beginning of the sound: two turns would be open at once, also for every cough. No transcript until the next partial: the words that stopped the agent would not be shown |
+| Cancel | In the same step: both stages are cancelled, playback is flushed, and then playback goes on | Waiting for the stages to end: a slow one would hold up the user's turn |
+| The middle | The next request starts with the history, in which the reply ends with the last chunk that was heard to its end and is marked as interrupted | `MidInput::Interrupted`, as spec 3.6 step 3 says: the run it would go to is cancelled |
+| Trace | Every turn gets a new `LatencyTracer` | One for the whole run: it refuses a time before its last mark. If the reply was still being made after the user's last word, the new turn would have no `SpeechEnd` and no total |
+| Longest utterance | Counts from the beginning of the sound | From the interruption: the run would get more than `max_utterance` |
+| Report | `EngineEvent::Overlap` also has `counts: OverlapCounts`, of this run and with this sound, and `silent_after: Duration`, how long the reply was still playing after the sound had begun. The variant is `#[non_exhaustive]` | A method on the engine: `run` borrows the engine for as long as it lasts. Marks in `LatencyTracer`: they keep only the first time, so a cough would hide the interruption after it. The time from the cancel to silence (spec 3.8): the reply pauses before it is cancelled, so it would always be zero |
+
+**Not done yet:** an interruption whose run is closed when it is decided. That is a short one such as "stop", whose words mostly come after the detector has reported its end. It ends the reply, and what the user says after a pause is the next turn. The same goes for speech that waited for the transcript of the turn before it and was already longer than 2.5 s when the reply began. See [enhancements.md](enhancements.md), "An interruption that is soon over is not answered".
+
+Limits of spec section 4, on the virtual clock of the tests and with the default `EndpointerConfig`: the reply is silent within 150 ms of the first sample of speech (100 to 110 ms, for a detector that scores every 10 ms and a device that takes 10 ms at a time), and both stages are cancelled in the step in which the words arrive, where 100 ms are allowed. A real detector and a real device come on top.
+
+Tests: `crates/voco-engine/tests/interruption.rs`.

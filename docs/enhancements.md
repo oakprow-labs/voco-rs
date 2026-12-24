@@ -538,19 +538,42 @@ an interruption, after which "stop" no longer stops the agent.
 **Source.** The pull request that made the engine listen during replies; "WeNet: an
 invented word at the end" above.
 
-### Words that interrupt the agent are not answered
+### An interruption that is soon over is not answered
 
-**Limit.** An interruption ends the reply, and that is all: what the user said is in
-no transcript event and not in the history, and the rest of it is ignored until
-they pause. They have to say it again.
+**Limit.** What interrupts the reply is the next turn only if the speech-to-text run
+that heard it is still getting audio when that is decided. The run of a short word
+such as "stop" is closed by then: its words mostly come after the detector has
+reported its end. Such an interruption ends the reply, and that is all. What the user
+said is in no transcript event and not in the history, and they have to say it again.
+The same happens to speech that waited for the transcript of the turn before it and
+was already longer than 2.5 s when the reply began. Its run gets no more than that,
+and the rest is ignored until there is a pause.
 
-**When it matters.** In every real conversation with interruptions.
+**When it matters.** With "stop", "no" and every other short answer, and with a sentence
+that is over before its words are in a partial. WeNet gives a partial for each 640 ms of
+audio that adds text.
 
-**Options.** The interruption becomes the next turn, with the speech-to-text run
-that is already open (recommended; it is the next part of this work); the user
-repeats it, as now.
+**Options.** The new turn starts with the text of the closed run, and a second run
+hears what the user adds before the hold is over; both texts are joined (recommended;
+it is the next part of this work); keep it.
 
-**Source.** The pull request that made the engine listen during replies.
+**Source.** The pull request that made an interruption the next turn.
+
+### Words taken back after an interruption leave a silence
+
+**Limit.** An interruption cannot be undone. If the speech-to-text stage takes back
+the words that caused it, the new turn ends without words. The agent says nothing,
+and the rest of its reply is lost.
+
+**When it matters.** With a stage whose partials change much. WeNet has invented words
+at the end of its text.
+
+**Options.** Measure how often it happens with the real speech-to-text stage first
+(recommended); ask for the same words in two partials before they interrupt, which
+delays every interruption; keep the reply until the new turn has a final.
+
+**Source.** The pull request that made an interruption the next turn; "WeNet: an
+invented word at the end" above.
 
 ### Some words over a reply are not heard
 
@@ -617,9 +640,10 @@ the sound from the pause, so `min_speech_ms` is really that much longer.
 **When it matters.** With a longer `min_speech` in `EndpointerConfig`, larger device
 buffers, or Bluetooth.
 
-**Options.** Measure it on real speakers before anything is changed (recommended);
-pause at the first voiced frame and resume if it was nothing, which makes the voice
-stutter at every noise.
+**Options.** Measure it on real speakers before anything is changed (recommended;
+`silent_after` of `EngineEvent::Overlap` tells the engine's part of it); pause at the
+first voiced frame and resume if it was nothing, which makes the voice stutter at every
+noise.
 
 **Source.** The pull request that made the engine listen during replies; spec
 section 4.

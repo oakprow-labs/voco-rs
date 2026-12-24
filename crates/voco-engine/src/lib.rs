@@ -6,7 +6,8 @@
 //!
 //! - [`HalfDuplexEngine`] takes the microphone as it is and ignores it during replies.
 //! - [`FullDuplexEngine`] takes the agent's own voice out of it with an echo canceller and
-//!   listens during replies too. A sound over the reply pauses it, and words may end it.
+//!   listens during replies too. A sound over the reply pauses it, and words may end it and be
+//!   the next turn.
 //!
 //! # What a backend must do
 //!
@@ -14,7 +15,9 @@
 //!   begins and closes the audio stream when the user's turn is over, which is when the silence
 //!   has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks. A sound over
 //!   the reply is a run of its own, whose audio closes as soon as the endpointer reports the end
-//!   of the sound. The reply stands still until that run ends.
+//!   of the sound. The reply stands still until that run ends. If its words interrupt the reply
+//!   while the user is still speaking, the run goes on as that of the next turn, and its audio
+//!   closes when that turn is over.
 //! - **End the stream promptly after the last `Final`.** The transcript is every `Final` of the
 //!   run, joined, and it is complete only when the backend ends its stream: until then the user
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
@@ -35,7 +38,9 @@
 //! - **Expect the history before the text.** From the second turn on, the input of a
 //!   [`Mid`](voco_core::Mid) starts with [`MidInput::History`](voco_core::MidInput::History),
 //!   which holds what was said before. The text to answer comes after it. A turn without words
-//!   does not count.
+//!   does not count. A reply that was interrupted is in it as far as it was heard, and nothing
+//!   else tells the middle: its run is cancelled, so it gets no
+//!   [`MidInput::Interrupted`](voco_core::MidInput::Interrupted).
 //! - **Say when it is done.** A [`Mid`](voco_core::Mid) ends its reply with `Done`. A
 //!   [`Tts`](voco_core::Tts) speaks every phrase and answers `Flush` with one `Done`, after the
 //!   last audio. Either is an error if its stream ends first. A reply is cut off at
