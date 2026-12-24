@@ -1,7 +1,7 @@
 //! Checks the memory limit that `.cargo/mutants.toml` puts on the tests of a mutation run. Without
 //! it, one mutant that allocates without end takes the whole nightly runner down.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used)]
 
 use std::process::Command;
 
