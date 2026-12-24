@@ -10,11 +10,56 @@ use common::{
     BEGIN, ENTER, FakeStt, LINE, READ, Scratch, Step, Studio, all, run_and_save, run_test, spoken,
     summary, tone,
 };
-use voco_mic_test::{LINES, SaveFolder};
+use voco_mic_test::{LINES, Model, SaveFolder, run};
 use voco_testdata::{Audio, read_wav};
+
+/// Reads a line in half the time that [`READ`] takes.
+const READ_FAST: Step = (Some(fast), "");
+const AGAIN: Step = (None, "r");
+const STOP: Step = (None, "q");
+
+fn fast(rate: u32) -> Vec<f32> {
+    tone(rate, 1.0, 0.1)
+}
 
 fn studio() -> Studio {
     Studio::new(&[("Microphone", 48_000)])
+}
+
+/// Runs the test, and at each prompt does something before the reader answers. The prompts are
+/// counted from 1.
+fn run_and_at_each_prompt(
+    folder: &SaveFolder,
+    steps: Vec<Step>,
+    mut act: impl FnMut(usize),
+) -> (Result<(), String>, String) {
+    let (studio, stt) = (studio(), FakeStt::perfect(1));
+    let mut reader = studio.reader(steps);
+    let mut prompt = 0;
+    let mut keyboard = || {
+        prompt += 1;
+        act(prompt);
+        reader()
+    };
+    let mut out = Vec::new();
+    let ended = run(
+        &mut studio.clone(),
+        &Model::new(&stt, "a fake model", ""),
+        Some(folder),
+        &mut keyboard,
+        &mut out,
+    );
+    (ended, String::from_utf8(out).unwrap())
+}
+
+/// The file of a line that was read once, in this way.
+fn file_after(reading: Step) -> Vec<u8> {
+    let scratch = Scratch::new();
+    let folder = SaveFolder::create(&scratch.0).unwrap();
+    let steps = [&BEGIN[..], &[ENTER, reading, ENTER]].concat();
+    let (ended, _) = run_and_save(&studio(), &FakeStt::perfect(1), Some(&folder), steps);
+    assert_eq!(ended, Ok(()));
+    fs::read(scratch.0.join("quiet-01.wav")).unwrap()
 }
 
 fn saved(file: &Path) -> Audio {
@@ -57,28 +102,92 @@ fn a_file_has_the_sound_at_the_microphones_rate() {
     }
 }
 
+/// Whole files are compared, because a tail of the longer recording would not be heard.
 #[test]
 fn a_line_read_again_leaves_only_the_last_reading() {
-    fn short(rate: u32) -> Vec<f32> {
-        tone(rate, 1.0, 0.1)
+    for (first, second) in [(READ, READ_FAST), (READ_FAST, READ)] {
+        let scratch = Scratch::new();
+        let folder = SaveFolder::create(&scratch.0).unwrap();
+        let again = [ENTER, first, AGAIN, ENTER, second, ENTER];
+        let steps = [&BEGIN[..], &again].concat();
+        let stt = FakeStt::new(["stop", LINES[0]].map(|text| Ok(text.into())));
+        let (_, printed) = run_and_save(&studio(), &stt, Some(&folder), steps);
+        let summary = summary(&printed);
+        assert!(summary.contains("0 of 7 words wrong"));
+        assert!(summary.contains("1 read again, 1 of 10 lines"));
+        assert_eq!(scratch.files(""), ["quiet-01.wav"]);
+        let file = fs::read(scratch.0.join("quiet-01.wav")).unwrap();
+        assert!(file == file_after(second));
     }
+}
+
+/// `r` alone does not take a reading out of the summary, so its recording stays too.
+#[test]
+fn a_recording_given_up_stays_until_there_is_a_new_one() {
+    for given_up in [&[STOP][..], &[ENTER, STOP], &[ENTER, ENTER, STOP]] {
+        let scratch = Scratch::new();
+        let folder = SaveFolder::create(&scratch.0).unwrap();
+        let steps = [&BEGIN[..], &[ENTER, READ, AGAIN], given_up].concat();
+        let (ended, printed) = run_and_save(&studio(), &FakeStt::perfect(1), Some(&folder), steps);
+        assert_eq!(ended, Ok(()));
+        let summary = summary(&printed);
+        assert!(summary.contains("0 of 7 words wrong"));
+        assert!(summary.contains("1 of 10 lines"));
+        assert!(!summary.contains("read again"));
+        assert_eq!(scratch.files(""), ["quiet-01.wav"]);
+        let file = fs::read(scratch.0.join("quiet-01.wav")).unwrap();
+        assert!(file == file_after(READ));
+    }
+}
+
+/// Ctrl-C ends the program at a prompt, so this is also what it leaves behind.
+#[test]
+fn a_recording_is_saved_before_the_reader_answers() {
     let scratch = Scratch::new();
     let folder = SaveFolder::create(&scratch.0).unwrap();
-    let again: [Step; 3] = [ENTER, (Some(short), ""), (None, "r")];
-    let steps = [&BEGIN[..], &again, &LINE, &again].concat();
-    let stt = FakeStt::new(["stop", LINES[0], "stop"].map(|text| Ok(text.into())));
-    let (_, printed) = run_and_save(&studio(), &stt, Some(&folder), steps);
-    // The second line was given up with no new reading, so the one that counts is its first.
-    assert!(summary(&printed).contains("1 read again, 2 of 10 lines"));
-    assert_eq!(scratch.files(""), ["quiet-01.wav", "quiet-02.wav"]);
-    assert!(saved(&scratch.0.join("quiet-01.wav")).samples.len() > 48_000);
+    let steps = [&BEGIN[..], &[ENTER, READ, AGAIN], &LINE, &[STOP]].concat();
+    let mut files = Vec::new();
+    let (ended, _) = run_and_at_each_prompt(&folder, steps, |_| files.push(scratch.files("")));
+    assert_eq!(ended, Ok(()));
+    let lines: Vec<_> = files.iter().map(Vec::len).collect();
+    assert_eq!(lines, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1]);
+}
+
+/// `/dev/full` stands for a full disk. It takes the place of the file that is written first.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_recording_that_cannot_be_written_leaves_the_one_before_as_it_was() {
+    let scratch = Scratch::new();
+    let folder = SaveFolder::create(&scratch.0).unwrap();
+    let steps = [
+        &BEGIN[..],
+        &[ENTER, READ, AGAIN],
+        &[ENTER, READ_FAST, ENTER],
+    ]
+    .concat();
+    let after_the_first = BEGIN.len() + 3;
+    let (ended, printed) = run_and_at_each_prompt(&folder, steps, |prompt| {
+        if prompt == after_the_first {
+            let unfinished = scratch.0.join("quiet-01.part");
+            std::os::unix::fs::symlink("/dev/full", unfinished).unwrap();
+        }
+    });
+    assert!(
+        ended
+            .unwrap_err()
+            .contains("quiet-01.wav could not be saved")
+    );
+    assert!(summary(&printed).contains("1 read again, 1 of 10 lines"));
+    assert_eq!(scratch.files(""), ["quiet-01.wav"]);
+    let file = fs::read(scratch.0.join("quiet-01.wav")).unwrap();
+    assert!(file == file_after(READ));
 }
 
 #[test]
 fn a_line_that_counts_when_the_reader_stops_is_saved() {
     let scratch = Scratch::new();
     let folder = SaveFolder::create(&scratch.0).unwrap();
-    let steps = [&BEGIN[..], &LINE, &[ENTER, READ, (None, "q")]].concat();
+    let steps = [&BEGIN[..], &LINE, &[ENTER, READ, STOP]].concat();
     let (_, printed) = run_and_save(&studio(), &FakeStt::perfect(1), Some(&folder), steps);
     assert!(summary(&printed).contains("2 of 10 lines"));
     assert!(!printed.contains("line 3 of 10"));
@@ -120,7 +229,7 @@ fn it_says_where_the_recordings_are_and_how_to_delete_them_first_and_last() {
 fn it_says_how_to_delete_the_folder_even_if_nothing_was_read() {
     let scratch = Scratch::new();
     let folder = SaveFolder::create(&scratch.0.join("voice")).unwrap();
-    let steps = vec![ENTER, (None, "q")];
+    let steps = vec![ENTER, STOP];
     let (_, printed) = run_and_save(&studio(), &FakeStt::perfect(0), Some(&folder), steps);
     assert!(!printed.contains("copy from here"));
     assert!(printed.ends_with(&format!("\n{folder}\n")));
@@ -213,7 +322,7 @@ fn a_folder_named_from_here_is_shown_in_full() {
     assert!(folder.to_string().contains(&format!("rm -rf '{full}'")));
 }
 
-/// So that no recording is replaced, and the folder can be deleted as a whole.
+/// So that no recording of an earlier test is replaced, and the folder can be deleted as a whole.
 #[test]
 fn a_folder_with_something_in_it_is_refused() {
     let scratch = Scratch::new();
