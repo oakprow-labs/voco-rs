@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::CliError;
+use crate::hidden::{self, HIDDEN};
 
 const TIME_LIMITS: RangeInclusive<u32> = 1..=3600;
 const TALK_TIME_LIMIT: Duration = Duration::from_secs(600);
@@ -120,7 +122,10 @@ pub struct BenchOptions {
 }
 
 /// What answers the user.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` hides what stands before an `@` and after a `?` in the address, such as a password or a
+/// key.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Middle {
     /// The words of the user again.
@@ -135,6 +140,20 @@ pub enum Middle {
         /// Instructions for the model.
         system: Option<String>,
     },
+}
+
+impl fmt::Debug for Middle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Echo => f.write_str("Echo"),
+            Self::OpenAiCompat { url, model, system } => f
+                .debug_struct("OpenAiCompat")
+                .field("url", &hidden::address(url))
+                .field("model", model)
+                .field("system", system)
+                .finish(),
+        }
+    }
 }
 
 fn usage(text: impl Into<String>) -> CliError {
@@ -160,10 +179,31 @@ pub fn parse(args: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Comm
         (Some("bench"), _) => parse_bench(rest).map(Command::Bench),
         (Some("credits"), None) => Ok(Command::Credits),
         (Some("help"), None) => Ok(Command::Help),
-        (Some(name @ ("credits" | "help")), Some(extra)) => {
-            Err(usage(format!("{name} takes no more: {}", extra.display())))
+        (Some(name @ ("credits" | "help")), Some(extra)) => Err(usage(format!(
+            "{name} takes no more: {}",
+            repeated(extra, |_| false)
+        ))),
+        _ => Err(usage(format!(
+            "unknown command {}",
+            repeated(command, |_| false)
+        ))),
+    }
+}
+
+/// `arg` as a refusal repeats it. It hides what may be a secret in an address, and the value in
+/// `--name=value` if it does not know the name, because that may be a key.
+fn repeated(arg: &OsStr, knows: impl Fn(&str) -> bool) -> String {
+    let arg = arg.to_string_lossy();
+    match arg.split_once('=') {
+        Some((name, value)) if name.starts_with('-') => {
+            let value = if knows(name) {
+                &hidden::address(value)
+            } else {
+                HIDDEN
+            };
+            format!("{name}={value}")
         }
-        _ => Err(usage(format!("unknown command {}", command.display()))),
+        _ => hidden::address(&arg),
     }
 }
 
@@ -224,7 +264,11 @@ impl Flags {
         while let Some(arg) = args.next() {
             let single = COMMON.iter().chain(more).find(|flag| arg == *flag);
             if single.is_none() && repeatable.is_none_or(|flag| arg != flag) {
-                return Err(usage(format!("unknown flag {}", arg.display())));
+                let knows = |name: &str| {
+                    let mut names = COMMON.iter().chain(more).copied().chain(repeatable);
+                    names.any(|flag| flag == name)
+                };
+                return Err(usage(format!("unknown flag {}", repeated(arg, knows))));
             }
             // A file whose name starts with two hyphens can be written as ./--name.
             let value = args
@@ -266,9 +310,10 @@ impl Flags {
         match value.parse() {
             Ok(number) if range.contains(&number) => Ok(Some(number)),
             _ => Err(usage(format!(
-                "{flag} takes {} to {}{unit}, not {value:?}",
+                "{flag} takes {} to {}{unit}, not {:?}",
                 range.start(),
-                range.end()
+                range.end(),
+                hidden::address(&value)
             ))),
         }
     }
@@ -295,6 +340,7 @@ fn middle(
     system: Option<String>,
 ) -> Result<Middle, CliError> {
     if let Some(name) = mid.as_ref().filter(|name| *name != "echo") {
+        let name = hidden::address(name);
         return Err(usage(format!("--mid takes echo, not {name:?}")));
     }
     let Some(url) = url else {
