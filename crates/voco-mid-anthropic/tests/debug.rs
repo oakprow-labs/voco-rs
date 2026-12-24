@@ -35,6 +35,7 @@ fn what_may_be_secret_in_the_address_is_hidden() {
         ("HTTPS://secret@localhost", "HTTPS://[hidden]@localhost"),
         ("me:secret@localhost/v1", "[hidden]@localhost/v1"),
         ("http://a/v1?key=secret", "http://a/v1?[hidden]"),
+        ("http://a/v1?key=secret?x", "http://a/v1?[hidden]"),
         (
             "http://me:secret@a/?key=secret",
             "http://[hidden]@a/?[hidden]",

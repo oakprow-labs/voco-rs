@@ -267,6 +267,12 @@ reply, is unchanged.
 Some helpers of `interruption.rs` and `overlap.rs` moved to
 `crates/voco-engine/tests/support/interrupting.rs`, as `short_interruption.rs` uses them too.
 
+## A refused command line hides what follows an `=`
+
+`an_unknown_command_or_flag_is_refused_by_name` in `crates/voco-cli/tests/args.rs` expected
+`unknown flag --in=q.wav`. It now expects `unknown flag --in=[hidden]`. `voco` no longer
+repeats what follows an `=`, whatever the name before it, because it may be a key.
+
 ## A server address with a user name or a password is refused
 
 Two tests had such an address as one that is accepted. The HTTP client leaves both out of

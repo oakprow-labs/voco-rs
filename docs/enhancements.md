@@ -286,6 +286,23 @@ word that the model is unsure of, which needs a measured limit.
 
 **Source.** The WeNet speech-to-text pull requests.
 
+### WeNet: the times of a final are late
+
+**Limit.** `start_ms` and `end_ms` of a `Final` are when the model gave its first and
+its last piece of text, not when the sound was heard. On 50 LibriSpeech clips the
+start was mostly 200 to 640 ms late, and about 300 ms in the middle case; how much
+depends on where the sound is taken to begin. Neither is later than the end of the
+audio, so a short word at the very end can start and end at the same time.
+
+**When it matters.** For a caller that cuts audio or places captions by these times.
+The engines do not use them.
+
+**Options.** Take the times of the voice activity detector (recommended, no change);
+subtract a typical delay, which still leaves an error of some 0.3 s.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-stt-wenet/src/run.rs`.
+
 ### WeNet: partials come every 640 ms
 
 **Limit.** The run sends text after each chunk of 640 ms, so a word can show
@@ -339,6 +356,59 @@ version and turn optimising on once it fails (recommended); report the case to
 **Options.** Add double-talk cases to the M4a real-data run, with LibriSpeech or MUSAN near-end speech and LJSpeech as the far end, and report near-end level and echo return loss (recommended); try `EchoCanceller3Config` tuning through `sonora` (a larger public surface); switch to `webrtc-audio-processing` where a C++ build is allowed.
 
 **Source.** M7 part 2 PR; `crates/voco-aec/tests/sonora.rs`; [api-m7.md](api-m7.md), "Part 2".
+
+### The agent can hear itself if speaker and microphone have two clocks
+
+**Limit.** Two devices never count time equally fast, so the echo keeps moving
+against what was played. Nothing corrects for that. With three kinds of noise, the
+echo that `SonoraAec` left was 43 to 51 dB down on one clock, 19 to 39 dB at a
+difference of 50 ppm (50 millionths), 15 to 35 dB at 100 ppm and 0.5 to 12 dB at
+500 ppm. In 40 minutes of simulated talk through `FullDuplexEngine`, with four
+voices, about 144 replies and nobody speaking over them, the agent cut off this
+many of its own replies:
+
+| Difference | Replies cut off |
+|---|---|
+| none | 2, both in the first seconds, while the canceller adapts |
+| 20 ppm | 3 |
+| 50 ppm | 13 one way, 17 the other |
+| 100 ppm | 66 |
+
+The simulated microphone had noise at -60 dBFS. With noise at -50 dBFS it was 3 again
+at 20 ppm, and fewer in the other rows.
+
+**When it matters.** With the speakers of a computer and a USB microphone, or any
+other two devices. `CpalDevice` opens the system's default output and input, which
+can be two. How far apart real pairs are has not been measured here;
+[a paper on the problem](https://arxiv.org/html/2507.05399v1) simulates up to
+150 ppm.
+
+**Options.** Work out the difference from how much audio each side delivers over
+time, and resample one side before the canceller (recommended, not tried yet); until
+then use one device for both, or headphones with `PassthroughAec`, as the docs of
+`SonoraAec` say. The `has_clock_drift` setting of `sonora` is not enough: it changed
+nothing at 50 and 100 ppm.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-engine/src/microphone.rs`.
+
+### `SonoraAec` does not find a delay over 500 ms
+
+**Limit.** The canceller removes an echo that comes about 3 to 508 ms after the
+sound was played. An earlier or later one stays in, and no error says so. In a
+simulated talk with a delay of 510 ms, the agent cut itself off about every 3 s.
+
+**When it matters.** With speakers that add much delay of their own, as some
+wireless ones may. Real devices add at least their buffers, so the lower end should
+not matter.
+
+**Options.** Raise `delay.num_filters` in `sonora`'s `EchoCanceller3Config` from 5
+(recommended, once someone has such speakers): with 10, delays up to 987 ms were
+found, at a cost in CPU time that was not measured; headphones with
+`PassthroughAec`.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-aec/src/sonora.rs`.
 
 ## Test data
 
@@ -698,10 +768,29 @@ model computes a chunk.
 waiting in another, and needs the stream to end within a few milliseconds.
 
 **Options.** Drop the stream or send `TtsInput::Cancel`, which both take effect
-at once (recommended, no change); give `CancelToken` a way to register a waker,
-which changes `voco-core` and would serve every backend.
+at once, the second [unless much text is
+waiting](#phonon-a-cancel-behind-64-kib-of-waiting-text-waits) (recommended, no
+change); give `CancelToken` a way to register a waker, which changes `voco-core`
+and would serve every backend.
 
 **Source.** The Phonon run-loop pull request.
+
+### Phonon: a `Cancel` behind 64 KiB of waiting text waits
+
+**Limit.** A run reads its input ahead only while less than 64 KiB of text waits to
+be spoken (`TEXT_AHEAD` in `run.rs`). A `TtsInput::Cancel` that comes after that is
+read once less is waiting, and until then the voice goes on. The `CancelToken` and
+dropping the stream still end the run at once.
+
+**When it matters.** For a caller that uses the stage directly, cancels through the
+input and has sent about an hour of text ahead. `voco` and the engines cancel with
+the token.
+
+**Options.** Cancel with the `CancelToken` (works today, recommended); read ahead
+without a limit, which would let an endless input use up the memory.
+
+**Source.** Stress test before the release after 0.2.0;
+`crates/voco-tts-phonon/src/run.rs`.
 
 ### Phonon: fast only when the program is built for AVX2
 
@@ -1305,18 +1394,19 @@ a flag for the limit; a longer limit for the first turn only.
 
 ### `voco` cannot set the threads of the text-to-speech model
 
-**Limit.** Phonon computes on [rayon](https://docs.rs/rayon)'s pool, as wide as the
-machine unless `RAYON_NUM_THREADS` is set before the program starts. `voco` only
-prints a warning: setting a variable of the running program is unsafe code, which the
-workspace forbids.
+**Limit.** Phonon computes on the thread pool of `xn`, the tensor crate under `ptts`.
+It is as wide as the machine unless `RAYON_NUM_THREADS` is set before the program
+starts. `voco` only prints a warning: setting a variable of the running program is
+unsafe code, which the workspace forbids.
 
 **When it matters.** On a machine with many cores that does other work too.
 
-**Options.** The user sets the variable (the documented rule, recommended); `rayon` as
-a direct dependency, to set the width of its pool at the start; a pool of its own for
-the model in `voco-tts-phonon`, if `ptts` allows it; `voco` starts itself again with the
-variable set, which needs no unsafe code, but on Windows leaves two processes, with
-Ctrl-C and the exit code to pass on.
+**Options.** The user sets the variable (the documented rule, recommended); `xn` as a
+direct dependency, at the version that `ptts` uses, to start its pool with
+[`start_pool_with`](https://docs.rs/crate/xn/0.2.16/source/src/threadpool.rs) before the
+model is opened; `voco` starts itself again with the variable set, which needs no unsafe
+code, but on Windows leaves two processes, with Ctrl-C and the exit code to pass on.
+Setting the width of rayon's own pool would not change the threads of the model.
 
 **Source.** The pull request that gave `voco` its models.
 

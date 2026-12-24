@@ -1,6 +1,6 @@
 //! The microphone test on the real microphone, with the WeNet model.
 
-use std::io;
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -32,7 +32,8 @@ fn main() -> ExitCode {
     match test() {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("\n{why}");
+            // If nobody can read this, the exit code still tells.
+            _ = writeln!(io::stderr(), "\n{why}");
             ExitCode::FAILURE
         }
     }
@@ -47,15 +48,18 @@ fn test() -> Result<(), String> {
     let save_to = save_to.transpose()?;
     let recordings = options.from.as_deref().map(SavedRecordings::find);
     let recordings = recordings.transpose()?;
+    let mut out = io::stdout();
+    let closed = |e: io::Error| format!("The terminal failed: {e}");
     if cfg!(debug_assertions) {
-        println!("This is a slow build. Stop it with Ctrl-C and add --release to the command.");
+        let slow = "This is a slow build. Stop it with Ctrl-C and add --release to the command.";
+        writeln!(out, "{slow}").map_err(closed)?;
     }
-    println!("Loading the model from {} ...\n", directory.display());
+    writeln!(out, "Loading the model from {} ...\n", directory.display()).map_err(closed)?;
     let stt = WenetStt::load(&directory, WenetOptions::default())
         .map_err(|e| format!("{e}\n\ndocs/mic-test.md says how to get the model."))?;
     let model = Model::new(&stt, "WeNet U2++ (32-bit)", KNOWN_ERRORS);
     if let Some(recordings) = recordings {
-        return run_saved(&recordings, &model, &mut io::stdout());
+        return run_saved(&recordings, &model, &mut out);
     }
     let mut lines = io::stdin().lines();
     run(
@@ -63,7 +67,7 @@ fn test() -> Result<(), String> {
         &model,
         save_to.as_ref(),
         &mut || lines.next().transpose(),
-        &mut io::stdout(),
+        &mut out,
     )
 }
 

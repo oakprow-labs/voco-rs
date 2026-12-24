@@ -80,6 +80,10 @@ impl Side {
 
 /// Default input and output devices through `cpal`. Experimental, not yet
 /// validated on hardware.
+///
+/// The two can be separate devices, each with a clock of its own. An echo
+/// canceller then does not work well enough; use one device for both, or
+/// headphones.
 pub struct CpalDevice {
     output: Side,
     input: Side,
