@@ -58,9 +58,10 @@ pub(crate) fn clips() -> Result<Vec<LoadedClip>, CliError> {
 ///
 /// # Errors
 ///
-/// Returns [`CliError::Failed`] if there is no clip or one cannot be resampled, the engine
-/// refuses a stage, `out` cannot be written, the time limit is reached, a clip gets no whole
-/// reply, a turn fails, or audio is lost. For the last four the report is written all the same.
+/// Returns [`CliError::Failed`] if there is no clip or one cannot be resampled, `repeat` is 0,
+/// the engine refuses a stage, `out` cannot be written, the time limit is reached, a clip gets
+/// no whole reply, a turn fails, or audio is lost. For the last four the report is written all
+/// the same.
 pub async fn bench<V: Vad>(
     options: &BenchOptions,
     stages: Stages,
@@ -71,6 +72,9 @@ pub async fn bench<V: Vad>(
 ) -> Result<(), CliError> {
     if clips.is_empty() {
         return Err(failed("there is no clip to play"));
+    }
+    if options.repeat == 0 {
+        return Err(failed("the clips cannot be played 0 times"));
     }
     let recordings = clips
         .iter()

@@ -104,7 +104,7 @@ pub struct TalkOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BenchOptions {
-    /// How many times all clips are played. Default 1.
+    /// How many times all clips are played, at least once. Default 1.
     pub repeat: u32,
     /// The name of the machine in the report. If it is `None`, the report has what the system
     /// says of itself.
