@@ -171,8 +171,6 @@ What the times leave out:
 
 Either `--mid echo` or `--llm-url` is needed.
 
-`voco bench` takes the same variables:
-
 | Variable | Meaning |
 |---|---|
 | `VOCO_STT_WENET_DIR` | Used where there is no `--stt-dir`. |
@@ -203,7 +201,7 @@ It writes no file but `--out`.
 
 ## voco bench
 
-It takes the flags of `voco talk` but `--in` and `--out`, and:
+It takes the variables of `voco talk`, its flags but `--in` and `--out`, and:
 
 | Flag | Meaning |
 |---|---|
