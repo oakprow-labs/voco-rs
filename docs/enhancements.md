@@ -388,7 +388,7 @@ subframe can predict past 16 bits, so it returns `Ok` with interleaved samples
 or values outside `-1.0..=1.0`, against its documentation.
 
 **When it matters.** Only for a crafted or damaged file. The bundled clips are
-pinned by SHA-256.
+pinned by SHA-256, but `voco talk --in` reads any file the user names.
 
 **Options.** Check each frame's channels and sample size, and each sample's
 range, and return `InvalidFlac` (recommended); narrow the documentation to
@@ -403,7 +403,8 @@ stream info, so a small file of constant subframes allocates far more than its
 size before the error (about 260 MB of memory for 13 KB), and with no promised
 count there is no bound.
 
-**When it matters.** Only if the reader is given untrusted files.
+**When it matters.** Only if the reader is given untrusted files. `voco talk --in`
+reads any file the user names.
 
 **Options.** Stop as soon as the decoded count passes the promised total, and
 set a fixed cap when none is promised (recommended); leave it for trusted files.
@@ -1015,6 +1016,54 @@ scripts when one is needed; cut on Unicode UAX #29 boundaries (a dependency or
 a table of our own).
 
 **Source.** The text chunker pull request.
+
+## Command line
+
+### Speech in a file during a reply is lost without a word
+
+**Limit.** `voco talk` plays each file to its end, and the engine does not listen
+during a reply. Once a pause or the 60 s limit on one utterance has ended the turn,
+the file is not heard while the reply plays, and nothing says so.
+
+**When it matters.** With a recording of someone who pauses for about half a second
+or more, or speaks for over a minute, or asks several questions.
+
+**Options.** One question per file (the documented rule, recommended); hold the
+file back while a turn is being answered, which needs an engine event for the end
+of the user's turn; warn when the file is not silent during a reply, which needs a
+level that tells speech from noise.
+
+**Source.** The pull request that added `voco-cli`.
+
+### On Windows `--out` can overwrite a question through a hard link
+
+**Limit.** `voco talk` refuses an `--out` that is one of the `--in` files. On Unix it
+compares device and inode numbers. Elsewhere it compares the full paths, which two
+hard links to one file do not share, so the recording is overwritten.
+
+**When it matters.** On Windows, for someone who keeps hard links to recordings.
+
+**Options.** Leave it, as [cli.md](cli.md) says so (recommended); compare
+[`file_index`](https://doc.rust-lang.org/std/os/windows/fs/trait.MetadataExt.html#tymethod.file_index)
+and the volume number once Rust has them outside nightly; the
+[same-file](https://crates.io/crates/same-file/1.0.6) crate (Unlicense or MIT), a new
+dependency for one check.
+
+**Source.** The pull request that added `voco-cli`.
+
+### The recording of a talk is kept in memory
+
+**Limit.** With `--out`, everything that was played is kept until the end of the
+talk: 11.5 MB a minute, and for a moment two and a half times that while the file
+is written.
+
+**When it matters.** For talks near the longest time limit, an hour: about 1.7 GB.
+
+**Options.** Leave it, as talks are short (recommended); write the file as the
+audio plays, which needs a WAV writer that fills in the length at the end and a
+`FakeDevice` that hands its output on.
+
+**Source.** The pull request that added `voco-cli`.
 
 ## Engine
 

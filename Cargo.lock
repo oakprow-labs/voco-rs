@@ -2706,6 +2706,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "voco-cli"
+version = "0.2.0"
+dependencies = [
+ "futures",
+ "tokio",
+ "voco-audio",
+ "voco-core",
+ "voco-engine",
+ "voco-testdata",
+ "voco-vad",
+]
+
+[[package]]
 name = "voco-core"
 version = "0.2.0"
 dependencies = [
