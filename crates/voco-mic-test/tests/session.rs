@@ -325,6 +325,21 @@ fn q_ends_the_test_and_keeps_what_was_read() {
 }
 
 #[test]
+fn a_reading_given_up_counts_until_there_is_a_new_one() {
+    let quit = (None, "q");
+    for given_up in [&[quit][..], &[ENTER, quit], &[ENTER, ENTER, quit]] {
+        let steps = [&BEGIN[..], &[ENTER, READ, (None, "r")], given_up].concat();
+        let (ended, printed) = run_test(&studio(), &FakeStt::perfect(1), steps);
+        assert_eq!(ended, Ok(()));
+        assert!(printed.contains("copy from here"), "{given_up:?}");
+        let summary = summary(&printed);
+        assert!(summary.contains("quiet round: 0 of 7 words wrong"));
+        assert!(summary.contains("1 of 10 lines"));
+        assert!(!summary.contains("1 read again"));
+    }
+}
+
+#[test]
 fn q_before_the_first_line_leaves_no_summary() {
     for steps in [vec![(None, "q")], vec![ENTER, (None, "Q")], BEGIN.to_vec()] {
         let (ended, printed) = run_test(&studio(), &FakeStt::perfect(0), steps);

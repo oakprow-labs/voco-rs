@@ -96,7 +96,8 @@ Type each command into the Terminal app and press Enter.
 
 7. **Quiet round.** Switch off music, television and fans. For each line: press
    Enter, wait for `NOW`, read the line in your normal voice, wait a moment, press
-   Enter. The result comes at once. `r` and Enter reads the line again.
+   Enter. The result comes at once. `r` and Enter reads the line again, and the new
+   reading replaces the one before.
 
 8. **Noise round.** Switch on the noise, one or two metres away, and leave it on
    for all ten lines. It should be easy to hear but quieter than your voice. Avoid

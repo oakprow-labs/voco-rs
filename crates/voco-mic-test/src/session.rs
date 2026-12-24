@@ -370,6 +370,7 @@ impl Session<'_> {
         microphone: &mut Open,
         round: &mut Round,
     ) -> Result<(), End> {
+        let lines_before = round.readings.len();
         loop {
             let Some(sound) = self.record(microphone)? else {
                 continue;
@@ -379,6 +380,8 @@ impl Session<'_> {
             writeln!(self.out, "Heard: {}", or_nothing(&heard))?;
             writeln!(self.out, "{}", in_words(&comparison))?;
             let above_background_db = self.show_level(&sound)?;
+            // Only a new reading replaces the one before, so `r` and then `q` loses nothing.
+            round.read_again += round.readings.drain(lines_before..).count();
             round.readings.push(Reading {
                 format: microphone.format,
                 heard,
@@ -389,8 +392,6 @@ impl Session<'_> {
             if !answer.starts_with('r') {
                 return Ok(());
             }
-            round.readings.pop();
-            round.read_again += 1;
         }
     }
 
