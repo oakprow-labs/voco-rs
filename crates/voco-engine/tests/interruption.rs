@@ -536,6 +536,22 @@ async fn a_stage_that_ended_its_run_early_is_answered_with_what_it_heard() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn words_from_a_run_that_ended_before_they_interrupt_are_answered() {
+    // The run ends at 3350 ms. Two words interrupt once they have lasted 500 ms after the pause.
+    let stt = stt(|n, audio| match n {
+        0 => timed(drained(audio), vec![(50, Ok(heard("hi")))]),
+        _ => timed(async { TurnId(0) }, vec![(50, Ok(heard("stop it")))]),
+    });
+    let out = over(4500, stt).run(9000).await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    let transcripts = [
+        (3800, TextKind::Partial, "stop it"),
+        (5100, TextKind::Final, "stop it"),
+    ];
+    assert_eq!(out.transcripts(1), transcripts);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_longest_utterance_counts_from_the_beginning_of_the_sound() {
     let (stt, _audio) = hearing(&[HI, WAIT, HI]);
     let out = Setup {
