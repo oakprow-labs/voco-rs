@@ -163,9 +163,8 @@ is unchanged: one `CaptureLost`, and the speech goes on in a new turn.
 
 ## The microphone test's guide deletes a third folder
 
-`only_the_two_folders_of_the_test_are_deleted_and_without_a_question` in
+`only_the_folders_of_the_test_are_deleted_and_without_a_question` in
 `crates/voco-mic-test/tests/guide.rs` lists every command of `docs/mic-test.md`
 that deletes something. The guide now also deletes `~/voco-recordings`, which its
-new command with `--save` makes. The list has that line too, and the test is now
-`only_the_folders_of_the_test_are_deleted_and_without_a_question`. It is still the
+new command with `--save` makes, so the list has that line too. It is still the
 whole list, so any other such command fails the test.
