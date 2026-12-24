@@ -126,3 +126,10 @@ later in a trial.
   runs).
 - The WeNet transcripts and the 55 to 75 ms come from our own trial of the model. The 30 to
   98 ms are our own measurement of the detector.
+
+Edit (2026-12-24): since the pull request that made an interruption the next turn, what
+interrupts the reply is the next turn if the speech-to-text run that heard it is still
+getting audio when that is decided. "The user's words are not answered yet" and "the user
+has to repeat what they said" now hold only for an interruption whose run is closed by
+then, such as a short "stop". See the decisions entry of that pull request and
+[api-m7.md](../api-m7.md), "Part 5".
