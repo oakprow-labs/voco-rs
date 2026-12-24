@@ -1,19 +1,20 @@
 //! Runs a spoken conversation over any `Stt`, `Mid` and `Tts`.
 //!
 //! An engine listens on an [`AudioEngine`](voco_audio::AudioEngine), cuts the user's speech into
-//! utterances, and speaks the reply to each one before it listens again. It is the only place
-//! where the stages of the pipeline run together. There are two:
+//! utterances, and speaks the reply to each one. It is the only place where the stages of the
+//! pipeline run together. There are two:
 //!
-//! - [`HalfDuplexEngine`] takes the microphone as it is.
-//! - [`FullDuplexEngine`] takes the agent's own voice out of it with an echo canceller. That is
-//!   what an engine needs to listen while it speaks, which this one does not do yet: it ignores
-//!   the microphone during replies too.
+//! - [`HalfDuplexEngine`] takes the microphone as it is and ignores it during replies.
+//! - [`FullDuplexEngine`] takes the agent's own voice out of it with an echo canceller and
+//!   listens during replies too. A sound over the reply pauses it, and words may end it.
 //!
 //! # What a backend must do
 //!
 //! - **One run per utterance.** The engine starts [`Stt::run`](voco_core::Stt::run) when speech
 //!   begins and closes the audio stream when the user's turn is over, which is when the silence
-//!   has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks.
+//!   has lasted as long as the [`TurnEndDetector`](voco_vad::TurnEndDetector) asks. A sound over
+//!   the reply is a run of its own, whose audio closes as soon as the endpointer reports the end
+//!   of the sound. The reply stands still until that run ends.
 //! - **End the stream promptly after the last `Final`.** The transcript is every `Final` of the
 //!   run, joined, and it is complete only when the backend ends its stream: until then the user
 //!   waits, at most for [`EngineOptions::stt_limit`]. A backend that heard no words just ends its
@@ -44,6 +45,7 @@ mod full_duplex;
 mod hearing;
 mod microphone;
 mod options;
+mod overlap;
 mod parts;
 mod reply;
 mod session;

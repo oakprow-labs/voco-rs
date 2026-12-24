@@ -11,12 +11,13 @@ use voco_aec::Aec;
 use voco_audio::{AudioEngine, CAPTURE_SAMPLE_RATE, PlaybackBuffer};
 use voco_core::{
     CancelToken, Conversation, Error, History, LatencyTracer, ManualClock, Mark, MidInput,
-    MidOutput, SttEvent, TextKind, TtsOutput, TurnId, TurnSignal, TurnState,
+    MidOutput, OverlapClass, SttEvent, TextKind, TtsOutput, TurnId, TurnSignal, TurnState,
 };
 use voco_vad::{TurnEndDecision, Vad, VadEvent};
 
-use crate::hearing::Hearing;
+use crate::hearing::{Hearing, stt_failed};
 use crate::microphone::{Echo, Gap, Microphone};
+use crate::overlap::{Overlap, Pause};
 use crate::parts::Parts;
 use crate::reply::{Item, Reply};
 use crate::{EngineEvent, EngineStage, TurnOutcome};
@@ -82,6 +83,8 @@ pub(crate) struct Session<'a, V: Vad, A: Aec> {
     phase: Phase,
     engine: &'a mut Parts<V>,
     microphone: Microphone<'a, A>,
+    /// The user is listened to during replies as well.
+    full_duplex: bool,
     playback: PlaybackBuffer,
     playback_rate: u32,
     talk: Talk,
@@ -115,15 +118,16 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             phase: Phase::Listening,
             playback: audio.playback(),
             playback_rate: audio.playback_sample_rate(),
-            engine,
-            microphone: Microphone::open(audio, echo),
+            full_duplex: echo.is_some(),
             talk: Talk {
-                conversation: Conversation::new(),
+                conversation: Conversation::with_overlap_config(engine.options.overlap.clone()),
                 events: Vec::new(),
                 tracer: LatencyTracer::new(clock.clone(), NonZeroUsize::MIN),
                 clock,
                 origin: now,
             },
+            engine,
+            microphone: Microphone::open(audio, echo),
             captured_at: now,
             frames: 0,
             recent: VecDeque::new(),
@@ -175,6 +179,12 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
                 }
             }
             Phase::Replying(reply) => {
+                if let Some(overlap) = &mut reply.overlap
+                    && let Some(events) = &mut overlap.hearing.events
+                    && let Poll::Ready(item) = events.poll_next_unpin(cx)
+                {
+                    return Poll::Ready(Input::Stt(item));
+                }
                 if let Some(tts) = reply.tts()
                     && let Poll::Ready(item) = tts.poll_next_unpin(cx)
                 {
@@ -196,10 +206,20 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
                 self.check(now)
             }
             (Input::Stt(item), Phase::Hearing(hearing)) => {
-                match hearing.on_event(item, &mut self.talk)? {
-                    Some(text) => self.answer(&text, now),
-                    None => Ok(()),
+                if hearing.on_event(item)? {
+                    self.talk.events.push(EngineEvent::Transcript {
+                        turn_id: hearing.turn,
+                        kind: TextKind::Partial,
+                        text: hearing.text(),
+                    });
                 }
+                self.answer_if_finished(now)
+            }
+            (Input::Stt(item), Phase::Replying(reply)) => {
+                if let Some(overlap) = &mut reply.overlap {
+                    overlap.hearing.on_event(item)?;
+                }
+                self.judge_overlap(now, false)
             }
             (Input::Mid(item), Phase::Replying(reply)) => {
                 reply.on_mid(item, tts, &mut self.talk, now)
@@ -211,15 +231,29 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         }
     }
 
-    /// Whether the microphone is being listened to.
+    /// Whether the microphone is being listened to. What it captures otherwise is ignored in half
+    /// duplex. In full duplex it waits.
     fn is_open(&self, now: Instant) -> bool {
         match &self.phase {
-            Phase::Listening => self
-                .replied_at
-                .is_none_or(|at| now - at >= self.engine.options.listen_delay),
+            Phase::Listening => {
+                self.full_duplex
+                    || self
+                        .replied_at
+                        .is_none_or(|at| now - at >= self.engine.options.listen_delay)
+            }
             Phase::Hearing(hearing) => hearing.closed_at.is_none(),
-            Phase::Replying(_) => false,
+            Phase::Replying(_) => self.full_duplex,
         }
+    }
+
+    /// Whether the speech-to-text stage is getting what the user says.
+    fn is_hearing(&self) -> bool {
+        let hearing = match &self.phase {
+            Phase::Listening => None,
+            Phase::Hearing(hearing) => Some(&**hearing),
+            Phase::Replying(reply) => reply.overlap.as_ref().map(|overlap| &overlap.hearing),
+        };
+        hearing.is_some_and(|hearing| hearing.closed_at.is_none())
     }
 
     /// Forgets all audio up to now.
@@ -249,7 +283,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             }
             self.hear(frame, now)?;
         }
-        if !self.is_open(now) {
+        if !self.is_open(now) && !self.full_duplex {
             self.ignore_captured();
         }
         Ok(())
@@ -261,8 +295,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         // An endpointer that was following speech keeps doing so, which ignores the rest of it.
         self.skipped |= !self.engine.endpointer.is_speaking();
         self.recent.clear();
-        let open = self.is_open(now);
-        let hearing = open && matches!(self.phase, Phase::Hearing(_));
+        let hearing = self.is_hearing();
         match gap {
             Gap::Lost(samples) if hearing => Err(TurnOutcome::Failed {
                 stage: EngineStage::Capture,
@@ -273,7 +306,7 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
                 error,
             }),
             Gap::Lost(samples) => {
-                if open {
+                if self.full_duplex || self.is_open(now) {
                     self.talk.events.push(EngineEvent::CaptureLost { samples });
                 }
                 Ok(())
@@ -301,17 +334,33 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         let heard = self.frame_time(self.frames);
         let options = &self.engine.options;
         let Phase::Hearing(hearing) = &mut self.phase else {
-            self.recent.push_back(frame);
-            if let Some(VadEvent::SpeechStarted { at }) = event {
-                return self.start_turn(at, heard, now);
-            }
-            let kept = options
+            let mut kept = options
                 .pre_roll
                 .saturating_add(options.endpointer.min_speech())
                 .saturating_add(self.frame_time(1));
-            while self.frame_time(self.recent.len() as u64) > kept {
-                self.recent.pop_front();
+            if self.is_hearing()
+                && let Phase::Replying(reply) = &mut self.phase
+                && let Some(overlap) = &mut reply.overlap
+            {
+                overlap.hearing.feed(frame.clone())?;
+                let pause = self.engine.endpointer.pending_silence();
+                let (at, stopped) = match event {
+                    Some(VadEvent::SpeechStopped { at }) => (at, true),
+                    _ => (heard.saturating_sub(pause), false),
+                };
+                overlap.heard(at, stopped, &options.overlap, now);
+                if stopped {
+                    kept = heard.saturating_sub(at);
+                }
             }
+            self.recent.push_back(frame);
+            if let Some(VadEvent::SpeechStarted { at }) = event {
+                return match self.phase {
+                    Phase::Replying(_) => self.start_overlap(at, heard, now),
+                    _ => self.start_turn(at, heard, now),
+                };
+            }
+            self.keep_recent(kept);
             return Ok(());
         };
         hearing.feed(frame)?;
@@ -337,15 +386,24 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             return Ok(());
         }
         let speech_end = now.checked_sub(silence).unwrap_or(now);
-        match hearing.close(&mut self.talk, speech_end, now)? {
-            Some(text) => self.answer(&text, now),
-            None => Ok(()),
+        self.talk.mark(hearing.turn, Mark::SpeechEnd, speech_end);
+        self.talk.mark(hearing.turn, Mark::EndpointDecision, now);
+        hearing.close(now);
+        // A user who was cut off at the longest utterance is still speaking.
+        self.skipped = true;
+        self.answer_if_finished(now)
+    }
+
+    /// Forgets all but the latest audio of this length.
+    fn keep_recent(&mut self, length: Duration) {
+        while self.frame_time(self.recent.len() as u64) > length {
+            self.recent.pop_front();
         }
     }
 
     fn vad_failed(&mut self, error: Error) -> Result<(), TurnOutcome> {
         let reported = std::mem::replace(&mut self.vad_failing, true);
-        if matches!(self.phase, Phase::Hearing(_)) {
+        if self.is_hearing() {
             return Err(TurnOutcome::Failed {
                 stage: EngineStage::Vad,
                 error,
@@ -371,14 +429,10 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         heard: Duration,
         now: Instant,
     ) -> Result<(), TurnOutcome> {
-        let failed = |error| TurnOutcome::Failed {
-            stage: EngineStage::Stt,
-            error,
-        };
         self.talk
             .conversation
             .stt_event(self.talk.time(now), &SttEvent::SpeechStarted)
-            .map_err(failed)?;
+            .map_err(stt_failed)?;
         let Some(turn) = self.talk.conversation.current_turn() else {
             return Ok(());
         };
@@ -386,21 +440,95 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
         self.talk
             .events
             .push(EngineEvent::TurnStarted { turn_id: turn });
+        let hearing = self.start_hearing(turn, began, heard)?;
+        self.phase = Phase::Hearing(Box::new(hearing));
+        Ok(())
+    }
+
+    fn start_hearing(
+        &mut self,
+        turn: TurnId,
+        began: Duration,
+        heard: Duration,
+    ) -> Result<Hearing, TurnOutcome> {
         let lead = heard
             .saturating_sub(began)
             .saturating_add(self.engine.options.pre_roll);
-        while self.frame_time(self.recent.len() as u64) > lead {
-            self.recent.pop_front();
-        }
-        let hearing = Hearing::start(
+        self.keep_recent(lead);
+        Hearing::start(
             &*self.engine.stt,
             turn,
             began,
             self.recent.drain(..),
             self.engine.frame_len,
-        )?;
-        self.phase = Phase::Hearing(Box::new(hearing));
+        )
+    }
+
+    /// Pauses the reply for a sound that began at stream time `began` and is now at `heard`.
+    fn start_overlap(
+        &mut self,
+        began: Duration,
+        heard: Duration,
+        now: Instant,
+    ) -> Result<(), TurnOutcome> {
+        // An earlier sound whose transcript is not there yet does not get to wait for it.
+        self.judge_overlap(now, true)?;
+        let Phase::Replying(reply) = &mut self.phase else {
+            return Ok(());
+        };
+        let turn = reply.turn;
+        let pause = Pause::new(self.playback.clone());
+        reply.follow_playback(&mut self.talk, now)?;
+        if reply.is_over() {
+            // Nothing is left to interrupt, so this is the user's next turn.
+            drop(pause);
+            self.end_turn(TurnOutcome::Completed).map_err(stt_failed)?;
+            return self.start_turn(began, heard, now);
+        }
+        self.talk
+            .conversation
+            .handle(TurnSignal::SpeechStarted)
+            .map_err(stt_failed)?;
+        let hearing = self.start_hearing(turn, began, heard)?;
+        if let Phase::Replying(reply) = &mut self.phase {
+            reply.overlap = Some(Overlap::new(hearing, pause, heard, now));
+        }
         Ok(())
+    }
+
+    /// Goes on with a paused reply or ends it, once it is clear what the sound over it is.
+    /// `last_call` decides that from what is known by now, if the sound has stopped.
+    fn judge_overlap(&mut self, now: Instant, last_call: bool) -> Result<(), TurnOutcome> {
+        let Phase::Replying(reply) = &mut self.phase else {
+            return Ok(());
+        };
+        let Some(overlap) = &reply.overlap else {
+            return Ok(());
+        };
+        for (at, input) in overlap.report(&self.engine.options, now, last_call) {
+            let step = self.talk.conversation.overlap(at, input);
+            if let Some(class) = step.map_err(stt_failed)?.overlap {
+                let turn_id = reply.turn;
+                let event = EngineEvent::Overlap { turn_id, class };
+                self.talk.events.push(event);
+                if class == OverlapClass::Interruption {
+                    return Err(TurnOutcome::Interrupted);
+                }
+                reply.resume(now);
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn answer_if_finished(&mut self, now: Instant) -> Result<(), TurnOutcome> {
+        let Phase::Hearing(hearing) = &self.phase else {
+            return Ok(());
+        };
+        match hearing.finished()? {
+            Some(text) => self.answer(&text, now),
+            None => Ok(()),
+        }
     }
 
     /// Sends the finished utterance to the middle.
@@ -444,35 +572,55 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
     }
 
     fn check(&mut self, now: Instant) -> Result<(), TurnOutcome> {
+        self.judge_overlap(now, false)?;
         let options = &self.engine.options;
-        let (since, stage, limit) = match &mut self.phase {
-            Phase::Listening => return Ok(()),
-            Phase::Replying(reply) => {
-                return reply.on_tick(&*self.engine.tts, options, &mut self.talk, now);
+        let wait = |since: Instant, stage, limit| {
+            if now - since < limit {
+                Ok(())
+            } else {
+                Err(TurnOutcome::TimedOut { stage, limit })
             }
-            Phase::Hearing(hearing) => match hearing.closed_at {
-                Some(at) => (at, EngineStage::Stt, options.stt_limit),
-                None => (
-                    self.captured_at,
-                    EngineStage::Capture,
-                    options.capture_limit,
-                ),
-            },
         };
-        if now - since >= limit {
-            return Err(TurnOutcome::TimedOut { stage, limit });
+        if self.is_hearing() {
+            wait(
+                self.captured_at,
+                EngineStage::Capture,
+                options.capture_limit,
+            )?;
         }
-        Ok(())
+        match &mut self.phase {
+            Phase::Listening => Ok(()),
+            Phase::Hearing(hearing) => hearing
+                .closed_at
+                .map_or(Ok(()), |at| wait(at, EngineStage::Stt, options.stt_limit)),
+            Phase::Replying(reply) => {
+                reply.on_tick(&*self.engine.tts, options, &mut self.talk, now)
+            }
+        }
     }
 
     /// Lets go of the turn's stages, returns the conversation to listening and reports the turn.
     fn end_turn(&mut self, outcome: TurnOutcome) -> Result<(), Error> {
         let now = Instant::now();
-        let Some(turn) = self.talk.conversation.current_turn() else {
+        let Some(mut turn) = self.talk.conversation.current_turn() else {
             return Ok(());
         };
-        let was_open = self.is_open(now);
+        // The rest of an utterance that failed, or that interrupted a reply, is not a new one, so
+        // it waits for a silence.
+        let forgets = if self.full_duplex {
+            matches!(
+                outcome,
+                TurnOutcome::TimedOut {
+                    stage: EngineStage::Capture,
+                    ..
+                }
+            )
+        } else {
+            !self.is_open(now) || !matches!(outcome, TurnOutcome::Failed { .. })
+        };
         if let Phase::Replying(mut reply) = std::mem::replace(&mut self.phase, Phase::Listening) {
+            // An interruption has already begun the next turn.
+            turn = reply.turn;
             if outcome != TurnOutcome::Completed {
                 reply.silence(&mut self.talk, now);
             }
@@ -480,12 +628,14 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
                 self.replied_at = Some(now);
             }
         }
-        // The rest of an utterance that failed is not a new one, so it waits for a silence.
-        if !was_open || !matches!(outcome, TurnOutcome::Failed { .. }) {
+        if forgets {
             self.ignore_captured();
         }
         let conversation = &mut self.talk.conversation;
-        if conversation.state() == TurnState::AgentSpeaking && outcome != TurnOutcome::Completed {
+        let state = conversation.state();
+        if matches!(state, TurnState::AgentSpeaking | TurnState::AgentPaused)
+            && outcome != TurnOutcome::Completed
+        {
             // An interruption keeps only the heard text. It also opens a turn, closed below.
             conversation.handle(TurnSignal::InterruptionConfirmed)?;
         }
