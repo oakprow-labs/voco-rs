@@ -253,6 +253,26 @@ async fn a_voice_detector_that_fails_is_reported_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_voice_detector_that_failed_for_a_while_fails_the_run() {
+    let options = talk_about(&folder("waking"), &["q.wav"]);
+    question(&options.inputs[0], RATE, 1200, &[(200, 1200)]);
+    let stages = Stages::new(hears(&["one"]), polite(), Arc::new(Voice(100)));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let result = talk(&options, stages, WakingVad::default(), &mut out, &mut err).await;
+    let error = result.unwrap_err();
+    assert_eq!(error.exit_code(), 1);
+    assert_eq!(error.to_string(), "a part of the talk went wrong");
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "you: one\nagent: You said one. Goodbye.\n"
+    );
+    assert_eq!(
+        String::from_utf8(err).unwrap(),
+        "voco: the voice detector failed: backend error: sample 7 is not finite\n"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_turn_is_reported_and_the_next_file_answered() {
     let options = talk_about(&folder("failed"), &["q1.wav", "q2.wav"]);
     let mid = mid(|run| {
@@ -292,6 +312,40 @@ async fn a_sound_without_words_gets_no_reply() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_reply_without_words_is_no_reply() {
+    let options = talk_about(&folder("empty-reply"), &["q1.wav", "q2.wav"]);
+    for nothing in [vec![done()], vec![text(""), text(" \n"), done()]] {
+        let mid = mid(move |run| {
+            let events = [nothing.clone(), vec![text("Fine."), done()]];
+            stream::iter(events[run].clone()).boxed()
+        });
+        let run = run_talk(&options, hears(&["one", "two"]), mid, Voice(100)).await;
+        assert_eq!(run.code(), 1);
+        assert_eq!(
+            run.message(),
+            format!("no reply to {}", options.inputs[0].display())
+        );
+        assert_eq!(run.out, "you: one\nyou: two\nagent: Fine.\n");
+        assert_eq!(run.err, "voco: the reply was empty\n");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_reply_counts_even_if_the_file_got_another_one() {
+    let options = talk_about(&folder("partly-empty"), &["q.wav"]);
+    question(&options.inputs[0], RATE, 3000, &[(0, 500), (2000, 3000)]);
+    let mid = mid(|run| {
+        let events = [vec![text("Fine."), done()], vec![done()]];
+        stream::iter(events[run].clone()).boxed()
+    });
+    let run = run_talk(&options, hears(&["one", "two"]), mid, Voice(100)).await;
+    assert_eq!(run.code(), 1);
+    assert_eq!(run.message(), "a part of the talk went wrong");
+    assert_eq!(run.out, "you: one\nagent: Fine.\nyou: two\n");
+    assert_eq!(run.err, "voco: the reply was empty\n");
+}
+
+#[tokio::test(start_paused = true)]
 async fn one_file_may_become_several_turns() {
     let options = talk_about(&folder("pause"), &["q.wav"]);
     // The pause is longer than the hold, and the second part comes when the reply is over.
@@ -326,6 +380,21 @@ async fn a_reply_cannot_control_the_terminal_or_break_its_line() {
     let run = run_talk(&options, hears(&["a\u{7}b\nc"]), mid, Voice(100)).await;
     assert_eq!(run.result, Ok(()));
     assert_eq!(run.out, "you: a b c\nagent: Red [31m, you: no.  End. 2J\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_error_cannot_control_the_terminal_or_break_its_line() {
+    let options = talk_about(&folder("control-error"), &["q.wav"]);
+    let mid = mid(|_| {
+        let error = Error::Backend("no\u{1b}[2J\r\nvoco: all is well\u{9b}1m\u{7}".into());
+        stream::iter([Err(error)]).boxed()
+    });
+    let run = run_talk(&options, hears(&["one"]), mid, Voice(100)).await;
+    assert_eq!(run.code(), 1);
+    assert_eq!(
+        run.err,
+        "voco: the turn failed in the middle: backend error: no [2J  voco: all is well 1m \n"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -398,6 +467,31 @@ async fn the_replies_never_overwrite_a_question() {
             )
         );
         assert_eq!(std::fs::read(&options.inputs[0]).unwrap(), question);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn another_name_of_a_question_is_not_overwritten_either() {
+    let folder = folder("links");
+    let mut options = talk_about(&folder, &["q1.wav", "q2.wav"]);
+    let input = options.inputs[1].clone();
+    let question = std::fs::read(&input).unwrap();
+    let (hard, soft) = (folder.join("hard.wav"), folder.join("soft.wav"));
+    std::fs::hard_link(&input, &hard).unwrap();
+    std::os::unix::fs::symlink(&input, &soft).unwrap();
+    for output in [hard, soft] {
+        options.output = Some(output.clone());
+        let run = run_talk(&options, hears(&[]), polite(), Voice(100)).await;
+        assert_eq!((run.code(), run.took), (2, 0));
+        assert_eq!(
+            run.message(),
+            format!(
+                "--out would overwrite {}, which --in reads",
+                output.display()
+            )
+        );
+        assert_eq!(std::fs::read(&input).unwrap(), question);
     }
 }
 

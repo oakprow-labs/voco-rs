@@ -8,7 +8,7 @@ use voco_core::{
     AudioFrame, EchoMid, Error, Event, LatencyRow, LoopbackAudioMid, MidInput, MidOutput,
     ScriptedMid, ScriptedStt, ScriptedTts, TextKind, TtsOutput, TurnId,
 };
-use voco_engine::{EngineEvent, EngineOptions, HalfDuplexEngine, TurnOutcome};
+use voco_engine::{EngineEvent, EngineOptions, TurnOutcome};
 
 const T0: TurnId = TurnId(0);
 
@@ -136,58 +136,6 @@ async fn a_reply_with_nothing_to_say_completes_without_a_voice() {
         assert_eq!(tts.runs.started(), 0);
         assert_eq!(out.history(), [("hi", false)]);
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_microphone_is_ignored_until_the_listen_delay_after_the_reply() {
-    for delay in [0, 200, 400] {
-        let out = Setup {
-            options: options().with_listen_delay(ms(delay)),
-            speech: vec![(1000, 2000), (2700, 5000)],
-            ..talking()
-        }
-        .run(8000)
-        .await;
-        let ended = out.turns()[0].0;
-        // Speech takes 100 ms to confirm, counted from the first tick that listens again.
-        let again = ended + delay.max(10) + 90;
-        assert_eq!(out.starts(), [1100, again], "{delay}");
-    }
-    let during = Setup {
-        speech: vec![(1000, 2000), (2700, 3250)],
-        ..talking()
-    };
-    assert_eq!(during.run(7000).await.starts(), [1100]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn talk_during_a_reply_is_not_part_of_the_next_utterance() {
-    let lengths = Arc::new(Mutex::new(Vec::new()));
-    let log = Arc::clone(&lengths);
-    let counting = stt(move |_, audio| {
-        let log = Arc::clone(&log);
-        let count = async move {
-            let samples = audio
-                .fold(0, |n, f| async move { n + f.samples.len() })
-                .await;
-            log.lock().unwrap().push(samples / 16);
-            T0
-        };
-        timed(count, vec![(50, Ok(heard("hi")))])
-    });
-    // More audio arrives during the reply than the capture queue holds.
-    let out = Setup {
-        stt: counting,
-        speech: vec![(1000, 2000), (2900, 4000), (6000, 6500)],
-        burst: Some((2900, 2010)),
-        ..talking()
-    }
-    .run(9000)
-    .await;
-    assert_eq!(out.outcomes(), vec![TurnOutcome::Completed; 2]);
-    assert_eq!(*lengths.lock().unwrap(), [1900, 1400]);
-    let lost = |e: &EngineEvent| matches!(e, EngineEvent::CaptureLost { .. });
-    assert!(!out.events.iter().any(|(_, e)| lost(e)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -347,18 +295,6 @@ async fn a_voice_that_waits_for_the_end_of_its_input_is_heard() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_endless_listen_delay_hears_one_turn() {
-    let out = Setup {
-        options: options().with_listen_delay(std::time::Duration::MAX),
-        speech: vec![(1000, 2000), (5000, 6000)],
-        ..talking()
-    }
-    .run(9000)
-    .await;
-    assert_eq!(out.outcomes(), [TurnOutcome::Completed]);
-}
-
-#[tokio::test(start_paused = true)]
 async fn speech_is_resampled_to_the_device_and_none_is_lost() {
     let out = Setup {
         device_rate: 48_000,
@@ -443,7 +379,7 @@ async fn the_middle_gets_the_whole_final_text_once() {
 #[test]
 fn a_middle_or_voice_that_does_not_fit_is_refused() {
     let refused = |mid: Arc<dyn voco_core::Mid>, tts: Arc<dyn voco_core::Tts>, options| {
-        HalfDuplexEngine::new(answering_stt("hi"), mid, tts, LoudVad, options)
+        Engine::new(answering_stt("hi"), mid, tts, LoudVad, options)
             .err()
             .map(|e| matches!(e, Error::Unsupported(_)))
     };

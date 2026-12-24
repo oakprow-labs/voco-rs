@@ -71,8 +71,8 @@ pub(crate) fn stages(
 ///
 /// Returns [`CliError::Failed`] if there is no clip or one cannot be resampled, `repeat` is 0,
 /// the engine refuses a stage, `out` cannot be written, the time limit is reached, a clip gets
-/// no whole reply, a turn fails, or audio is lost. For the last four the report is written all
-/// the same.
+/// no whole reply, a turn fails or gets an empty reply, or audio is lost. For the last four the
+/// report is written all the same.
 pub async fn bench<V: Vad>(
     options: &BenchOptions,
     stages: Stages,
@@ -106,13 +106,13 @@ pub async fn bench<V: Vad>(
         let (mut heard, mut completed) = (0, 0);
         let left = options.time_limit.saturating_sub(started.elapsed());
         let reception = rig
-            .converse(vec![recording.clone()], left, |event| {
+            .converse(vec![recording.clone()], left, |event, replied| {
                 if let EngineEvent::TurnEnded { outcome, trace, .. } = event {
                     heard += 1;
-                    completed += usize::from(*outcome == TurnOutcome::Completed);
+                    completed += usize::from(replied && *outcome == TurnOutcome::Completed);
                     traces.extend(*trace);
                 }
-                if let Some(text) = trouble(event) {
+                if let Some(text) = trouble(event, replied) {
                     note(err, &format!("{clip}: {text}"));
                 }
                 Ok(())

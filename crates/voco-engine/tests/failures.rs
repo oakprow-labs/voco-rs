@@ -130,20 +130,6 @@ async fn only_the_heard_part_of_a_failed_reply_is_kept() {
     assert_eq!(out.history()[..2], [("hi", false), ("Hello there.", true)]);
 }
 
-/// A voice that speaks `phrases` phrases of 500 ms at `rate` and fails 1.5 s after the last.
-fn fails_late(phrases: usize, rate: u32) -> std::sync::Arc<FakeTts> {
-    tts(move |_, input| {
-        let broken = futures::stream::once(async {
-            tokio::time::sleep(ms(1500)).await;
-            Err(backend("x"))
-        });
-        voice(input, 80, rate as usize / 2, rate)
-            .take(phrases)
-            .chain(broken)
-            .boxed()
-    })
-}
-
 /// The rates of the voice and the device.
 const RATES: [(u32, u32); 5] = [
     (16_000, 16_000),
@@ -220,24 +206,6 @@ async fn a_phrase_counts_as_heard_from_its_last_sample_at_any_rate() {
             let case = format!("{rate} Hz on {device_rate} Hz at {stop} ms");
             assert_eq!(out.history(), expected, "{case}");
         }
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_microphone_is_ignored_after_a_failed_reply_that_was_heard() {
-    // The voice fails 1.5 s after its phrase, or at once and unheard.
-    for (phrases, delay) in [(1, 200), (0, 0)] {
-        let out = Setup {
-            tts: fails_late(phrases, RATE),
-            speech: vec![(1000, 2000), (2700, 6000)],
-            ..talking()
-        }
-        .run(6000)
-        .await;
-        let ended = out.turns()[0].0;
-        // Speech takes 100 ms to confirm.
-        let again = ended + delay + 90;
-        assert!((again..=again + 10).contains(&out.starts()[1]), "{phrases}");
     }
 }
 

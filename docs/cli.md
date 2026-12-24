@@ -57,7 +57,7 @@ cargo run --release -p voco-cli -- talk --in question.wav --out reply.wav \
 - **`--release`** matters most: a debug build is far too slow for the models.
 
 `voco` says so if one of the three is missing. It checks the model files at each
-start, before the first recording plays, and names those that are missing or
+start, before the first recording plays, and names a file that is missing or
 different.
 
 A model that is not given is replaced by its stand-in, and `voco` says which. So
@@ -72,6 +72,11 @@ their limits and licences.
 - **It is sent** the instructions of `--system`, what was said in all earlier turns,
   and the words of the current one. A reply that failed is in there only as far as it
   was played. No audio is sent.
+- **It has 15 s to send its first text,** and 15 s for each further piece. If it takes
+  longer, the turn fails; `--time-limit` does not change that. A server that loads its
+  model at the first request may need longer, so send it a request before the talk.
+- **Its address** is refused at the start if it is not valid, for example without the
+  name of a server or with a port above 65535.
 - **The API key** is read from `VOCO_LLM_API_KEY` and nowhere else. There is no flag
   for it, because other users of a machine can often see the flags of a program.
   Without the variable no key is sent. A key with a character that is not printable
@@ -135,7 +140,7 @@ time, so take the times as rough:
   the clip that is spoken during the reply is not heard, so with a shorter or longer
   reply a clip can have another number of turns.
 - **"Not completed"** counts the turns without a whole reply, for example because no words
-  were heard. The standard error output says why.
+  were heard or the reply was empty. The standard error output says why.
 - **Each clip is a conversation of its own.** The middle is not told what was said in
   earlier clips, so a language model gets short prompts in every round.
 - **`--mid echo` has no language model.** Its row is then close to zero and the total is
@@ -188,8 +193,9 @@ A variable that is empty counts as not set.
 - **Input files** are mono 16-bit WAV (PCM) or mono 16-bit FLAC, at any common
   sample rate. Anything else is refused before the talk starts.
 - **One file is one turn.** The microphone is off while a reply plays, as it will
-  be in a live talk. A pause of 600 ms or more in a file ends the turn, and what
-  comes after it is lost if the reply is still playing. Put each question in a
+  be in a live talk. A pause of about half a second or more in a file ends the
+  turn, and so do 60 s of speech without such a pause. What comes after that is
+  lost while the reply plays, and `voco` does not say so. Put each question in a
   file of its own.
 - **Files play in real time.** The next one starts when the reply to the last one
   has ended and more than 3 s have passed since the end of the last file. The talk
@@ -197,7 +203,12 @@ A variable that is empty counts as not set.
 - **The output file covers the whole talk,** so it starts with the silence before
   the first reply. It has only the replies, not your files. It is emptied at the
   start and written at the end, so a talk that you stop with Ctrl-C leaves it
-  empty. It may not be one of the input files.
+  empty.
+- **The output file may not be one of the input files.** On Linux, macOS and other
+  Unix systems `voco` compares the device and inode numbers, so it also finds
+  another spelling of the path, a symbolic link and a hard link. Elsewhere, as on
+  Windows, it compares the full paths with symbolic links followed. It does not
+  find a hard link there, and would overwrite the recording.
 - **What was said** goes to the standard output, one line for each side of a turn.
   What went wrong goes to the standard error output, on lines that start with
   `voco: `.
@@ -231,8 +242,12 @@ the models and the test data.
 | Code | Meaning |
 |---|---|
 | 0 | Every file or clip got a whole reply. |
-| 1 | The run failed: a file or clip cannot be read or got no reply, a model cannot be loaded, a turn failed, audio was lost, the time limit was reached, or the output cannot be written. `voco bench` still prints its report if a turn or a clip is all that failed. |
-| 2 | The command line or the API key cannot be used. |
+| 1 | The run failed: a file or clip cannot be read or got no reply, a model cannot be loaded, a turn failed, a reply was empty, audio was lost, the time limit was reached, or the output cannot be written. `voco bench` still prints its report if a turn or a clip is all that failed. |
+| 2 | The command line is wrong, the API key cannot be sent, or `--out` is one of the input files. |
+
+A reply without words is not a reply: the code is 1, also if the file or clip got
+another reply that was whole. A sound in which no words were heard needs no reply, so
+it is reported but does not change the code if the file or clip got a whole reply.
 
 ## Check it with the real models
 

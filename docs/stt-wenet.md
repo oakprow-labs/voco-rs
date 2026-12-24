@@ -5,8 +5,46 @@
 on LibriSpeech. It runs on the CPU, inside the process, and sends text while the
 speaker is still talking.
 
-The crate is provisional. [spec.md](spec.md) names sherpa-onnx as the first
-speech-to-text backend, and that has not been changed.
+[spec.md](spec.md) names sherpa-onnx as the first speech-to-text backend, and
+that has not been changed.
+
+## Temporary, and held back from releases
+
+WeNet is the temporary speech-to-text model, not the final pick (the project
+owner's decision, 2026-12-23). It stays out of releases until both of these are
+done:
+
+- [ ] **The licence of the model files is confirmed.** The files state none;
+      CC BY 4.0 is inferred, see [Licence and origin](#licence-and-origin).
+- [ ] **The owner's own test with a real microphone looks good.** So far only
+      recordings of read speech have been tried. [mic-test.md](mic-test.md) has
+      the steps.
+
+**For the next release.** A release is one pull request that takes all of
+`gpullela/dev` into `main`, which is then tagged; no crate is published on its
+own. This crate is on `gpullela/dev`, so the next release contains it unless
+someone acts. Before `gpullela/dev` is frozen for a release, do one of these:
+
+1. Tick both boxes, in a pull request that says how each was settled. The same
+   pull request takes the words about the hold out of this page, the crate's
+   rustdoc, the README (feature list and crate table),
+   [enhancements.md](enhancements.md#speech-to-text) and
+   [known-limits.md](known-limits.md). The crate may then be released. It is
+   still not the final pick.
+2. Take the crate out, in a pull request into `gpullela/dev`:
+   `crates/voco-stt-wenet`, everything that uses it by then (so far
+   `crates/voco-mic-test` with [mic-test.md](mic-test.md), and `crates/voco-cli`
+   with [cli.md](cli.md)), the packages in `Cargo.lock` that only it needs, its
+   lines in `NOTICE`, the README, [enhancements.md](enhancements.md#speech-to-text)
+   and [known-limits.md](known-limits.md), and this page. The decision records stay.
+   Leave the crate out of the changelog too, which is written from the merged
+   pull requests. After the release another pull request can bring it back.
+
+A release pull request with neither done is not ready to merge.
+
+**For code that uses it.** Write against the `voco_core::Stt` trait and name
+`WenetStt` only where the stage is made, so that another model can take its
+place.
 
 ## Get the model
 

@@ -23,6 +23,7 @@ impl<'a> Printer<'a> {
 
     /// Fails if what was said cannot be written.
     pub(crate) fn print(&mut self, event: &EngineEvent) -> io::Result<()> {
+        let mut replied = false;
         match event {
             EngineEvent::Transcript {
                 kind: TextKind::Final,
@@ -37,12 +38,15 @@ impl<'a> Printer<'a> {
                     write!(self.out, "agent: {}", text.trim_start())?;
                 }
             }
-            EngineEvent::TurnEnded { .. } if std::mem::take(&mut self.replying) => {
-                writeln!(self.out)?;
+            EngineEvent::TurnEnded { .. } => {
+                replied = std::mem::take(&mut self.replying);
+                if replied {
+                    writeln!(self.out)?;
+                }
             }
             _ => {}
         }
-        if let Some(text) = trouble(event) {
+        if let Some(text) = trouble(event, replied) {
             note(self.err, &text);
         }
         self.out.flush()
@@ -54,10 +58,11 @@ pub(crate) fn note(err: &mut dyn Write, text: &str) {
     _ = writeln!(err, "voco: {}", plain(text));
 }
 
-/// What went wrong, if that is what `event` reports.
-pub(crate) fn trouble(event: &EngineEvent) -> Option<String> {
+/// What went wrong, if that is what `event` reports. `replied` says whether the turn that it
+/// ends had a reply.
+pub(crate) fn trouble(event: &EngineEvent, replied: bool) -> Option<String> {
     match event {
-        EngineEvent::TurnEnded { outcome, .. } => problem(outcome),
+        EngineEvent::TurnEnded { outcome, .. } => problem(outcome, replied),
         EngineEvent::CaptureLost { samples } => {
             Some(format!("{samples} samples of audio were lost"))
         }
@@ -71,8 +76,9 @@ pub(crate) fn plain(text: &str) -> String {
     text.replace(char::is_control, " ")
 }
 
-fn problem(outcome: &TurnOutcome) -> Option<String> {
+fn problem(outcome: &TurnOutcome, replied: bool) -> Option<String> {
     match outcome {
+        TurnOutcome::Completed if !replied => Some("the reply was empty".into()),
         TurnOutcome::Completed | TurnOutcome::Stopped => None,
         TurnOutcome::NoSpeech => Some("no words were heard".into()),
         TurnOutcome::Failed { stage, error } => {

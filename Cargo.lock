@@ -2737,6 +2737,7 @@ version = "0.2.0"
 dependencies = [
  "futures",
  "tokio",
+ "voco-aec",
  "voco-audio",
  "voco-core",
  "voco-vad",
@@ -2762,6 +2763,17 @@ dependencies = [
  "tokio",
  "voco-core",
  "voco-wire",
+]
+
+[[package]]
+name = "voco-mic-test"
+version = "0.2.0"
+dependencies = [
+ "futures",
+ "voco-audio",
+ "voco-core",
+ "voco-stt-wenet",
+ "voco-testdata",
 ]
 
 [[package]]

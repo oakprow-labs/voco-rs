@@ -1,0 +1,89 @@
+//! Which server addresses are refused when the middle is made, before any request.
+#![allow(clippy::panic)]
+
+use voco_core::Error;
+use voco_mid_openai_compat::{OpenAiCompatConfig, OpenAiCompatMid};
+
+fn refusal(address: &str) -> Option<Error> {
+    OpenAiCompatMid::new(OpenAiCompatConfig::new(address, "m")).err()
+}
+
+/// Checks that `address` is refused, and that the reason ends with `why` and does not repeat it.
+fn is_refused(address: &str, why: &str) {
+    let Some(Error::Unsupported(text)) = refusal(address) else {
+        panic!("{address:?} is not refused as unsupported");
+    };
+    assert!(
+        text.starts_with("the server address is not valid: "),
+        "{text}"
+    );
+    assert!(text.ends_with(why), "{address:?}: {text}");
+    assert!(!text.contains("secret"), "{text}");
+}
+
+#[test]
+fn an_address_that_names_a_server_is_taken() {
+    // With https:// it also takes root certificates, which not every machine has.
+    for address in [
+        "http://localhost",
+        "HTTP://localhost/v1/",
+        "http://localhost:/v1",
+        "http://localhost:65535/v1",
+        "http://127.0.0.1:8080/v1",
+        "http://[::1]/v1",
+        "http://[::1]:8080/v1",
+        "http://me:secret@localhost/v1",
+        "http://me:secret@localhost:8080/v1",
+    ] {
+        assert_eq!(refusal(address), None, "{address}");
+    }
+}
+
+#[test]
+fn an_address_that_cannot_be_read_is_refused() {
+    for address in [
+        "localhost",
+        "localhost:8080/v1",
+        "http:/localhost",
+        " http://localhost",
+        "http://",
+        "https://",
+        "http:///v1",
+        "http://me:secret@/v1",
+        "http://me:secret@a b/v1",
+        "http://localhost/v 1",
+        "http://[::1",
+        "http://localhost:80:80/v1",
+    ] {
+        is_refused(address, "");
+    }
+}
+
+#[test]
+fn an_address_without_http_or_https_is_refused() {
+    for address in ["", "/v1", "ftp://me:secret@localhost", "httpss://localhost"] {
+        is_refused(address, "it does not start with http:// or https://");
+    }
+}
+
+#[test]
+fn an_address_with_a_port_but_no_server_is_refused() {
+    for address in ["http://:8080/v1", "https://me:secret@:8080/v1"] {
+        is_refused(address, "it names no server");
+    }
+}
+
+/// The client would send the request, and the key with it, to port 80 or 443 instead.
+#[test]
+fn a_port_that_does_not_exist_is_refused() {
+    for address in [
+        "http://localhost:65536/v1",
+        "https://localhost:65536/v1",
+        "http://localhost:port/v1",
+        "http://[::1]:65536/v1",
+        "http://[::1]8080/v1",
+        "http://me:secret@localhost:65536/v1",
+    ] {
+        is_refused(address, "its port is not a number up to 65535");
+    }
+}

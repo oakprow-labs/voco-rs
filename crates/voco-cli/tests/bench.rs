@@ -337,6 +337,25 @@ async fn turns_that_fail_beside_a_completed_one_fail_the_run_even_if_the_next_cl
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_empty_reply_is_counted_as_not_completed_and_named() {
+    let clips = clips("bench-empty", &[SECOND; 2]);
+    let mid = mid(|run| match run {
+        0 => stream::iter([done()]).boxed(),
+        _ => stream::iter([text("Fine."), done()]).boxed(),
+    });
+    let stt = hears(&["one", "two"]);
+    let run = run_bench(&options(&[]), &clips, stt, mid, Arc::new(Voice(100))).await;
+    assert_eq!(run.code(), 1);
+    assert_eq!(run.message(), "1 of the 2 clips played got no whole reply");
+    assert_eq!(run.err, "voco: clip-1: the reply was empty\n");
+    assert_eq!(
+        plays(&run.out),
+        ["| 1 | clip-1 | 1 | 1 |", "| 1 | clip-2 | 1 | 0 |"]
+    );
+    assert!(figures(&run.out).starts_with("2 turns, 1 not completed\n"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_clip_without_speech_has_no_turn() {
     let clips = clips("bench-silent", &[(500, &[])]);
     let voice = Arc::new(Voice(100));

@@ -63,8 +63,8 @@ pub(crate) fn failed(why: impl Display) -> CliError {
 ///
 /// Returns [`CliError::Usage`] if the output file is one of the recordings, and
 /// [`CliError::Failed`] if a file cannot be used, the engine refuses a stage, `out` cannot be
-/// written, the time limit is reached, a recording gets no whole reply, a turn fails, or audio is
-/// lost.
+/// written, the time limit is reached, a recording gets no whole reply, a turn fails or gets an
+/// empty reply, or audio is lost.
 pub async fn talk<V: Vad>(
     options: &TalkOptions,
     stages: Stages,
@@ -85,7 +85,7 @@ pub async fn talk<V: Vad>(
     };
     let mut printer = Printer::new(out, err);
     let talk = rig
-        .converse(recordings, options.time_limit, |event| {
+        .converse(recordings, options.time_limit, |event, _| {
             let printed = printer.print(event);
             printed.map_err(|e| failed(format!("cannot write the talk: {e}")))
         })
@@ -147,18 +147,29 @@ fn audio_failed(error: AudioError) -> CliError {
 
 /// Creates the output file, unless that would empty one of the recordings.
 fn create(path: &Path, inputs: &[PathBuf]) -> Result<File, CliError> {
-    let real = fs::canonicalize(path).ok();
-    if real.is_some()
-        && inputs
-            .iter()
-            .any(|input| fs::canonicalize(input).ok() == real)
-    {
+    let file = identity(path);
+    if file.is_some() && inputs.iter().any(|input| identity(input) == file) {
         return Err(CliError::Usage(format!(
             "--out would overwrite {}, which --in reads",
             path.display()
         )));
     }
     File::create(path).map_err(|e| unwritable(path, &e))
+}
+
+/// The device and inode of a file, which all its names and links share. `None` if there is none.
+#[cfg(unix)]
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+
+    let file = fs::metadata(path).ok()?;
+    Some((file.dev(), file.ino()))
+}
+
+/// The real path of a file, which a hard link does not share. `None` if there is none.
+#[cfg(not(unix))]
+fn identity(path: &Path) -> Option<PathBuf> {
+    fs::canonicalize(path).ok()
 }
 
 fn unwritable(path: &Path, error: &io::Error) -> CliError {
@@ -218,12 +229,13 @@ impl<V: Vad> Rig<V> {
     }
 
     /// Holds one conversation, in which these named recordings are what the user says, for at
-    /// most `limit`. It ends early with the first error of `on_event`.
+    /// most `limit`. `on_event` also gets whether the event ends a turn that had a reply. The
+    /// conversation ends early with the first error of `on_event`.
     pub(crate) async fn converse(
         &mut self,
         recordings: Vec<(String, Vec<f32>)>,
         limit: Duration,
-        mut on_event: impl FnMut(&EngineEvent) -> Result<(), CliError>,
+        mut on_event: impl FnMut(&EngineEvent, bool) -> Result<(), CliError>,
     ) -> Result<Reception, CliError> {
         let stop = CancelToken::new();
         let progress = RefCell::new(Progress::new());
@@ -241,9 +253,9 @@ impl<V: Vad> Rig<V> {
             let ended = self
                 .engine
                 .run(&mut self.audio, &stop, |event| {
-                    progress.borrow_mut().follow(&event);
+                    let replied = progress.borrow_mut().follow(&event);
                     if taken.is_ok() {
-                        taken = on_event(&event);
+                        taken = on_event(&event, replied);
                         if taken.is_err() {
                             stop.cancel();
                         }
@@ -275,7 +287,7 @@ impl<V: Vad> Rig<V> {
 pub(crate) struct Reception {
     /// The names of the recordings that got no whole reply.
     pub(crate) unanswered: Vec<String>,
-    /// Something failed, took too long or was lost.
+    /// Something failed, took too long or was lost, or a reply was empty.
     pub(crate) trouble: bool,
     /// The conversation was stopped at its limit.
     pub(crate) late: bool,
@@ -285,6 +297,8 @@ pub(crate) struct Reception {
 struct Progress {
     /// Since when no turn has been open. `None` while one is.
     idle_since: Option<Instant>,
+    /// The open turn has had some of its reply.
+    replying: bool,
     /// The recording that plays has got a whole reply.
     replied: bool,
     reception: Reception,
@@ -294,18 +308,23 @@ impl Progress {
     fn new() -> Self {
         Self {
             idle_since: Some(Instant::now()),
+            replying: false,
             replied: false,
             reception: Reception::default(),
         }
     }
 
-    fn follow(&mut self, event: &EngineEvent) {
+    /// Whether `event` ends a turn that had a reply.
+    fn follow(&mut self, event: &EngineEvent) -> bool {
+        let mut had_reply = false;
         match event {
             EngineEvent::TurnStarted { .. } => self.idle_since = None,
+            EngineEvent::AgentText { .. } => self.replying = true,
             EngineEvent::TurnEnded { outcome, .. } => {
                 self.idle_since = Some(Instant::now());
+                had_reply = std::mem::take(&mut self.replying);
                 match outcome {
-                    TurnOutcome::Completed => self.replied = true,
+                    TurnOutcome::Completed if had_reply => self.replied = true,
                     TurnOutcome::NoSpeech | TurnOutcome::Stopped => {}
                     _ => self.reception.trouble = true,
                 }
@@ -315,6 +334,7 @@ impl Progress {
             }
             _ => {}
         }
+        had_reply
     }
 }
 

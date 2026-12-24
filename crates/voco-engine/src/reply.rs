@@ -10,8 +10,10 @@ use voco_core::{
 };
 use voco_vad::Vad;
 
+use crate::overlap::Overlap;
+use crate::parts::Parts;
 use crate::session::{CancelOnDrop, Talk};
-use crate::{EngineEvent, EngineOptions, EngineStage, HalfDuplexEngine, TurnOutcome};
+use crate::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
 /// Phrases the text-to-speech stage may leave unread before the middle is held back.
 const PHRASES_AHEAD: usize = 8;
@@ -57,6 +59,8 @@ pub(crate) struct Reply {
     mid_since: Instant,
     tts_since: Instant,
     playback_since: Instant,
+    /// The sound that holds the reply up.
+    pub(crate) overlap: Option<Overlap>,
 }
 
 /// One item of a stage's stream, or its end.
@@ -64,7 +68,7 @@ pub(crate) type Item<T> = Option<Result<Event<T>, Error>>;
 
 impl Reply {
     pub(crate) fn start<V: Vad>(
-        engine: &HalfDuplexEngine<V>,
+        engine: &Parts<V>,
         turn: TurnId,
         request: Vec<MidInput>,
         playback: PlaybackBuffer,
@@ -104,6 +108,7 @@ impl Reply {
             mid_since: now,
             tts_since: now,
             playback_since: now,
+            overlap: None,
         }
     }
 
@@ -217,26 +222,23 @@ impl Reply {
         self.send_text(tts, talk, now)?;
         self.send_audio();
         self.follow_playback(talk, now)?;
-        // The device empties the queue before it counts, so only the count tells what has played.
-        let drained = self.played >= self.queued;
-        if self.mid.is_none()
-            && self.unsent.is_empty()
-            && self.tts.is_none()
-            && self.unplayed.is_empty()
-            && drained
-        {
-            return Err(TurnOutcome::Completed);
-        }
-        if now - self.began >= options.max_reply {
-            return Err(TurnOutcome::TimedOut {
-                stage: self.unfinished(),
-                limit: options.max_reply,
-            });
+        let paused = self.overlap.is_some();
+        if !paused {
+            if self.is_over() {
+                return Err(TurnOutcome::Completed);
+            }
+            if now - self.began >= options.max_reply {
+                return Err(TurnOutcome::TimedOut {
+                    stage: self.unfinished(),
+                    limit: options.max_reply,
+                });
+            }
         }
         let mid_waits = self.mid.is_some() && self.unsent.is_empty();
         let tts_waits = self.tts.is_some()
             && self.unplayed.is_empty()
             && (self.flushed || !self.unsent.is_empty());
+        let playback_waits = !paused && !self.is_drained();
         for (waits, since, stage, limit) in [
             (
                 mid_waits,
@@ -251,7 +253,7 @@ impl Reply {
                 options.tts_limit,
             ),
             (
-                !drained,
+                playback_waits,
                 &mut self.playback_since,
                 EngineStage::Playback,
                 options.playback_limit,
@@ -264,6 +266,27 @@ impl Reply {
             }
         }
         Ok(())
+    }
+
+    /// Goes on with a paused reply. The time it stood still does not count towards its length.
+    pub(crate) fn resume(&mut self, now: Instant) {
+        if let Some(overlap) = self.overlap.take() {
+            self.began += now - overlap.paused_at;
+        }
+    }
+
+    /// Whether the stages are done and everything has played.
+    pub(crate) fn is_over(&self) -> bool {
+        self.mid.is_none()
+            && self.unsent.is_empty()
+            && self.tts.is_none()
+            && self.unplayed.is_empty()
+            && self.is_drained()
+    }
+
+    /// The device empties the queue before it counts, so only the count tells what has played.
+    fn is_drained(&self) -> bool {
+        self.played >= self.queued
     }
 
     /// Drops the audio not yet played and takes a last look at how far playback came.
@@ -351,7 +374,12 @@ impl Reply {
         self.queued += taken as u64;
     }
 
-    fn follow_playback(&mut self, talk: &mut Talk, now: Instant) -> Result<(), TurnOutcome> {
+    /// Notes how far playback has come.
+    pub(crate) fn follow_playback(
+        &mut self,
+        talk: &mut Talk,
+        now: Instant,
+    ) -> Result<(), TurnOutcome> {
         let played = self.playback.played_frames() - self.base;
         if played == self.played {
             return Ok(());

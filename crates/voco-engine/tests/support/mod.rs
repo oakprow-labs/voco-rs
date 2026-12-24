@@ -2,6 +2,8 @@
 //! step with the engine's own ticks, and stages scripted in milliseconds.
 #![allow(dead_code, clippy::unwrap_used)]
 
+mod echo;
+
 use std::future::{Future, pending};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,17 +12,31 @@ use std::time::Duration;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use tokio::time::{Instant, sleep, timeout};
+use voco_aec::PassthroughAec;
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice, PlaybackBuffer};
 use voco_core::{
     AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, History, LatencyRow, Mid,
     MidInput, MidOutput, Stt, SttEvent, TextKind, Tts, TtsInput, TtsOutput, TurnId, TurnTrace,
     Usage,
 };
-use voco_engine::{EngineEvent, EngineOptions, EngineStage, HalfDuplexEngine, TurnOutcome};
+use voco_engine::{
+    EngineEvent, EngineOptions, EngineStage, FullDuplexEngine, HalfDuplexEngine, TurnOutcome,
+};
 use voco_vad::{EndpointerConfig, Vad, VadError};
+
+pub use echo::*;
 
 pub const RATE: u32 = 16_000;
 pub const FRAME: usize = 160;
+
+/// Whether these tests are about the full-duplex engine.
+const FULL_DUPLEX: bool = matches!(
+    env!("CARGO_CRATE_NAME").as_bytes(),
+    b"full_duplex" | b"overlap"
+);
+
+/// The queue between the device and the engine holds 2000 ms.
+pub const TOO_MUCH: u64 = 2010;
 
 pub fn ms(value: u64) -> Duration {
     Duration::from_millis(value)
@@ -240,6 +256,20 @@ pub fn answering_stt(text: &'static str) -> Arc<FakeStt> {
     stt(move |_, audio| timed(drained(audio), vec![(50, Ok(heard(text)))]))
 }
 
+/// Answers "hi" as [`answering_stt`] does, and collects the audio of every run.
+pub fn recording_stt() -> (Arc<FakeStt>, Arc<Mutex<Vec<f32>>>) {
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&samples);
+    let stt = stt(move |_, audio| {
+        let log = Arc::clone(&log);
+        let audio = audio
+            .inspect(move |frame| log.lock().unwrap().extend_from_slice(&frame.samples))
+            .boxed();
+        timed(drained(audio), vec![(50, Ok(heard("hi")))])
+    });
+    (stt, samples)
+}
+
 /// Waits for the first input and returns its turn.
 pub async fn asked<T>(mut input: BoxStream<'static, Event<T>>) -> TurnId {
     input.next().await.unwrap().turn_id
@@ -309,6 +339,20 @@ pub fn speaking_tts() -> Arc<FakeTts> {
     tts(|_, input| voice(input, 80, 1600, RATE))
 }
 
+/// A voice that speaks `phrases` phrases of 500 ms at `rate` and fails 1.5 s after the last.
+pub fn fails_late(phrases: usize, rate: u32) -> Arc<FakeTts> {
+    tts(move |_, input| {
+        let broken = stream::once(async {
+            sleep(ms(1500)).await;
+            Err(backend("x"))
+        });
+        voice(input, 80, rate as usize / 2, rate)
+            .take(phrases)
+            .chain(broken)
+            .boxed()
+    })
+}
+
 pub fn hang<T: Send + 'static>() -> EventStream<T> {
     stream::pending().boxed()
 }
@@ -326,13 +370,51 @@ pub fn options() -> EngineOptions {
         .with_listen_delay(ms(200))
 }
 
+/// The kinds of engine there are to test.
+pub enum Engine<V: Vad> {
+    Half(HalfDuplexEngine<V>),
+    Full(FullDuplexEngine<V, PassthroughAec>),
+    Cleaning(FullDuplexEngine<V, FakeAec>),
+}
+
+impl<V: Vad> Engine<V> {
+    /// The kind that the tests of this file are about.
+    pub fn new(
+        stt: Arc<dyn Stt>,
+        mid: Arc<dyn Mid>,
+        tts: Arc<dyn Tts>,
+        vad: V,
+        options: EngineOptions,
+    ) -> Result<Self, Error> {
+        if FULL_DUPLEX {
+            let aec = PassthroughAec::default();
+            FullDuplexEngine::new(stt, mid, tts, vad, aec, options).map(Self::Full)
+        } else {
+            HalfDuplexEngine::new(stt, mid, tts, vad, options).map(Self::Half)
+        }
+    }
+
+    pub async fn run(
+        &mut self,
+        audio: &mut AudioEngine,
+        stop: &CancelToken,
+        on_event: impl FnMut(EngineEvent),
+    ) -> Result<History, Error> {
+        match self {
+            Self::Half(engine) => engine.run(audio, stop, on_event).await,
+            Self::Full(engine) => engine.run(audio, stop, on_event).await,
+            Self::Cleaning(engine) => engine.run(audio, stop, on_event).await,
+        }
+    }
+}
+
 /// An engine for tests that look only at how it listens.
 pub fn build<V: Vad>(
     stt: Arc<dyn Stt>,
     vad: V,
     options: EngineOptions,
-) -> Result<HalfDuplexEngine<V>, Error> {
-    HalfDuplexEngine::new(stt, quiet_mid(), speaking_tts(), vad, options)
+) -> Result<Engine<V>, Error> {
+    Engine::new(stt, quiet_mid(), speaking_tts(), vad, options)
 }
 
 pub struct Setup {
@@ -354,6 +436,12 @@ pub struct Setup {
     /// Someone other than the engine drops the queued playback at this time.
     pub flushed_at: Option<u64>,
     pub input: Option<fn(u64) -> f32>,
+    /// How loud the microphone hears the speaker.
+    pub echo: f32,
+    /// Runs a full-duplex engine with this echo canceller.
+    pub aec: Option<FakeAec>,
+    /// The queues between the device and the engine.
+    pub queues: EngineConfig,
     /// The engine's stop token.
     pub stop: CancelToken,
 }
@@ -373,6 +461,9 @@ impl Default for Setup {
             burst: None,
             flushed_at: None,
             input: None,
+            echo: 0.0,
+            aec: None,
+            queues: EngineConfig::default(),
             stop: CancelToken::new(),
         }
     }
@@ -431,11 +522,21 @@ impl Setup {
                     if loud { 0.5 } else { 0.0 }
                 }
             });
-        let mut audio = AudioEngine::start(&mut device, EngineConfig::default()).unwrap();
+        let mut room = Room {
+            device: &mut device,
+            echo: self.echo,
+        };
+        let mut audio = AudioEngine::start(&mut room, self.queues).unwrap();
         let playback = audio.playback();
         device.advance(ms(self.captured_before));
-        let mut engine =
-            HalfDuplexEngine::new(self.stt, self.mid, self.tts, LoudVad, self.options).unwrap();
+        let (stt, mid, tts, options) = (self.stt, self.mid, self.tts, self.options);
+        let mut engine = match self.aec {
+            Some(aec) => {
+                FullDuplexEngine::new(stt, mid, tts, LoudVad, aec, options).map(Engine::Cleaning)
+            }
+            None => Engine::new(stt, mid, tts, LoudVad, options),
+        }
+        .unwrap();
         let origin = Instant::now();
         let now = move || origin.elapsed().as_millis() as u64;
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -554,6 +655,13 @@ impl Outcome {
             .entries()
             .iter()
             .map(|entry| (entry.text.as_str(), entry.interrupted))
+            .collect()
+    }
+    pub fn capture_lost(&self) -> Vec<(u64, EngineEvent)> {
+        self.events
+            .iter()
+            .filter(|(_, e)| matches!(e, EngineEvent::CaptureLost { .. }))
+            .cloned()
             .collect()
     }
     pub fn loud(&self) -> usize {

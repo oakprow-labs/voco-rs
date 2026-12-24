@@ -32,7 +32,12 @@ gaps were closed by #68 to #73 and #76 to #78.
 ### Gain ducking instead of pausing
 
 **Limit.** Speech over the agent pauses playback (M8); the spec also allows
-ducking, lowering the volume while the overlap is classified.
+ducking, lowering the volume while the overlap is classified. In
+`FullDuplexEngine` the pause lasts from the moment the sound is confirmed until
+its transcript is complete, about 380 ms after it ends: 320 ms until the
+detector reports the end, then the speech-to-text stage. A backchannel of 0.5 to
+0.9 s should silence the agent for 0.8 to 1.2 s. That is an estimate, not a
+measurement with real speech.
 
 **When it matters.** When pauses on coughs and backchannels sound choppy in
 user tests.
@@ -42,22 +47,6 @@ whether audio played while ducked counts as heard (recommended only after
 user tests); keep pausing (current).
 
 **Source.** [api-m8.md](api-m8.md), "Duck"; spec section 3.6 step 1.
-
-### A short word whose transcript arrives after the speech stops
-
-**Limit.** A wordless sound shorter than `min_speech_ms` is noise as soon as
-the VAD reports the stop, and playback resumes. If the STT then delivers a
-short word for it ("stop"), `Conversation::overlap` ignores it, because the
-pause is over.
-
-**When it matters.** With an STT whose transcript lags the VAD stop by more
-than a few tens of milliseconds.
-
-**Options.** Wait a short grace time after the stop for words before calling
-a short sound noise (recommended, once STT lag is measured in M6/M9); treat a
-late transcript in `AgentSpeaking` as a new overlap; keep the current rule.
-
-**Source.** [api-m8.md](api-m8.md), "Rules".
 
 ### Smart Turn backend for the end-of-turn model
 
@@ -225,6 +214,41 @@ Not a milestone yet: it waits on the owner's decision.
 
 ## Speech-to-text
 
+### The microphone test does not see gaps, or distortion of one channel
+
+**Limit.** `CpalInput`, which the [microphone test](mic-test.md) uses, does not
+report errors of a running stream. A moment of sound that the system drops shows
+only as a wrong word. A microphone that is unplugged, or stopped because another
+program changed its rate, shows only when a recording stays empty. The channels
+are averaged before the test looks at them, so a voice that is distorted on one of
+two channels looks like a clean one at half the level.
+
+**When it matters.** If the test finds many wrong words on a busy computer, or
+with an audio interface that has the voice on one channel only. The program and
+the guide warn about the second.
+
+**Options.** Count the errors as `CpalDevice::stream_errors` does, have `CpalInput`
+keep the highest sample of any channel, and show both after the line
+(recommended, once someone has seen it happen); leave it.
+
+**Source.** The microphone test pull request.
+
+### The microphone test cannot tell whether a folder is synced
+
+**Limit.** With `--save`, the [microphone test](mic-test.md) refuses a folder
+inside a git work tree, but not one that iCloud, Dropbox or a backup copies. It
+also does not see a work tree whose repository is elsewhere, as with
+`git --work-tree`. The program and the guide warn about synced folders in words.
+
+**When it matters.** When someone saves recordings of a voice to Desktop or
+Documents on a Mac that keeps those in iCloud.
+
+**Options.** Leave it, since the guide's own command names a folder outside of
+Desktop and Documents (recommended); refuse the folders that are known to be
+synced, a list that would never be complete.
+
+**Source.** The pull request that lets the microphone test save its recordings.
+
 ### WeNet: many errors in noise
 
 **Limit.** The model of `voco-stt-wenet` was trained on read speech without
@@ -235,10 +259,12 @@ knows only English and writes neither punctuation nor capitals.
 
 **When it matters.** In a room with a fan, traffic or other voices.
 
-**Options.** Try recordings from real microphones first, then change the model
-if they are poor (recommended); a streaming Zipformer got 4.5% and 12% wrong in
-the same noise, but music under share-alike terms was in its training data, so
-it needs the owner's decision; clean the audio before the model.
+**Options.** The owner tries it with a real microphone first, which a release
+waits for anyway ([stt-wenet.md](stt-wenet.md#temporary-and-held-back-from-releases)),
+then change the model if that is poor (recommended); a streaming Zipformer got
+4.5% and 12% wrong in the same noise, but music under share-alike terms was in
+its training data, so it needs the owner's decision; clean the audio before the
+model.
 
 **Source.** The WeNet speech-to-text pull requests.
 
@@ -461,6 +487,143 @@ bound, which still lets an overcommitted allocation fail later on the zero-fill.
 **Source.** 0.1.0 freeze stress test (aec shard); `crates/voco-aec/src/reframe.rs`;
 [api-m7.md](api-m7.md), "Follow-up: reframing into the backend's fixed frames".
 
+### Every gap makes the echo canceller start again
+
+**Limit.** `FullDuplexEngine` resets its echo canceller after lost audio and after
+every frame the canceller refuses, a single one included. Until the canceller has
+adapted again, some echo gets through. On a synthetic echo `SonoraAec` took it
+down by 31 dB over the first second after a reset, against 45 dB later.
+
+**When it matters.** During a reply: the agent may then hear itself, and pause or
+stop. With a sound card or a voice that now and then gives a sample that is not a
+number, it happens each time.
+
+**Options.** Keep the canceller, and give both sides silence for as long as the gap
+lasted, so that they stay in step (recommended, if gaps turn out to be common on
+real devices; the engine then has to know the length of a gap on each side);
+accept it.
+
+**Source.** The pull request of the full-duplex engine's first part;
+[api-m7.md](api-m7.md), "Part 3".
+
+### The echo canceller is chosen when the program is built
+
+**Limit.** `FullDuplexEngine` has the canceller's type in its own, so an engine
+with `PassthroughAec` and one with `SonoraAec` are two types.
+
+**When it matters.** In a program that lets its user choose between headphones and
+speakers.
+
+**Options.** Implement `Aec` for a boxed `Aec` in `voco-aec` (recommended, with the
+first such program; it only adds); the program wraps both in an enum of its own.
+
+**Source.** The pull request of the full-duplex engine's first part.
+
+### A backchannel the speech-to-text stage gets wrong ends the reply
+
+**Limit.** `FullDuplexEngine` knows a backchannel by its words. WeNet wrote "and mi"
+for "mm-hm" and "ye" for "yeah" in a trial, which are no listed backchannels, so
+they would end the reply. It also invented a word in 13 of 400 runs over clean
+speech, and one invented word is enough to make an interruption of a cough. The
+engine's tests use scripted transcripts, so they do not show this.
+
+**When it matters.** With WeNet, which is there for the time being, and with any
+other stage that gets short words wrong.
+
+**Options.** Measure it with recorded backchannels and coughs once the real
+speech-to-text stage is chosen (recommended); add the usual mistakes of a stage to
+`OverlapConfig::backchannels`; ask for a second word before a short sound counts as
+an interruption, after which "stop" no longer stops the agent.
+
+**Source.** The pull request that made the engine listen during replies; "WeNet: an
+invented word at the end" above.
+
+### Words that interrupt the agent are not answered
+
+**Limit.** An interruption ends the reply, and that is all: what the user said is in
+no transcript event and not in the history, and the rest of it is ignored until
+they pause. They have to say it again.
+
+**When it matters.** In every real conversation with interruptions.
+
+**Options.** The interruption becomes the next turn, with the speech-to-text run
+that is already open (recommended; it is the next part of this work); the user
+repeats it, as now.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### Some words over a reply are not heard
+
+**Limit.** If the user speaks again before the transcript of their last sound over
+the reply is there, the first sound is judged by the words known by then, and its
+run is dropped. If those words are an interruption, the second sound is the next
+turn and is heard whole. If not, it is a new sound over the reply. The core can count
+two such sounds as one; the engine does not use that. Speech that goes on after its
+sound has been listened to for the longest time, 2.5 s, is not heard at all until
+there is a pause in it. And a sentence that goes on for that long is noise if the
+speech-to-text stage gives no words before its audio closes: the agent talks on.
+
+**When it matters.** The first with a speech-to-text stage that takes longer to
+finish than the detector takes to confirm a sound, 96 ms by default. WeNet took 55
+to 75 ms. The second when a voice in the background is followed by the user's own
+without a pause. The third with a stage without partials. WeNet gives one for each
+640 ms of audio that adds text.
+
+**Options.** Join the texts of both runs and judge them as one sound (recommended,
+together with an interruption by a short word, which needs the same); start a new
+run for a sound that goes on, once the reply has played for a while; give the stage
+`overlap_stt_limit` after the audio has closed also without words, which lets every
+endless noise hold the reply for 3 s instead of 2.5 s.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### A pause in speech that waited is judged without its words
+
+**Limit.** What the user says while the transcript of their last turn is on the way
+reaches the speech-to-text stage all at once. If it becomes the next turn, the
+end-of-turn rule sees its pauses before there are any words, so an unfinished
+sentence gets the usual hold of 600 ms and not the longer one of 3 s. It may become
+two turns.
+
+**When it matters.** When the transcript takes so long that a pause of 600 ms fits
+into the wait.
+
+**Options.** Listen no faster than the user spoke once such a pause begins
+(recommended if it is seen in practice; the next turn then starts later); judge the
+pause again when the words are there; keep it.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### An interruption cuts the voice off without a fade
+
+**Limit.** The reply stops between two samples when it pauses, and starts again the
+same way. Spec 3.6 step 3 asks for a short fade when an interruption flushes the
+audio. A cut in a loud vowel can click.
+
+**When it matters.** On real speakers, where it has not been listened to yet.
+
+**Options.** A fade of a few milliseconds in `PlaybackBuffer`, on pause and on resume
+(recommended; it has to say whether the faded samples count as played); keep the cut.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### The pause takes most of the time an interruption may take
+
+**Limit.** The reply pauses when the detector has confirmed the sound, 30 to 98 ms
+after it began with the settings measured so far, and the device then still plays
+what it holds, about 30 ms. The spec allows 150 ms. The core counts the length of
+the sound from the pause, so `min_speech_ms` is really that much longer.
+
+**When it matters.** With a longer `min_speech` in `EndpointerConfig`, larger device
+buffers, or Bluetooth.
+
+**Options.** Measure it on real speakers before anything is changed (recommended);
+pause at the first voiced frame and resume if it was nothing, which makes the voice
+stutter at every noise.
+
+**Source.** The pull request that made the engine listen during replies; spec
+section 4.
+
 ## Text-to-speech
 
 ### Phonon: a third quick interruption waits for the model
@@ -571,12 +734,13 @@ speculative TTS to direct `Speculator` users.
 
 ### The Mid crates take tools only as a fixed snapshot
 
-**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` get the earlier
-turns with each request, as `MidInput::History`, but take tools only from
-`tools(..)` on their config. A `Mid` is built once, so its tools cannot change
-from turn to turn. Up to 0.2.0 this was so for the history as well. The
-Anthropic crate does not read `cache_read_input_tokens`, so the benefit of the
-breakpoint is not measured.
+**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take the earlier
+turns per request, as `MidInput::History`, but tools only from `tools(..)` on
+their config. A `Mid` is built once, so its tools cannot change from turn to
+turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` and
+`FullDuplexEngine` send the history; `Conversation` does not add it to the input
+it returns, so another caller has to send it itself. The Anthropic crate does not
+read `cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
 
 **When it matters.** When the tools on offer depend on the conversation. The
 caller must then rebuild the Mid, which is cheap but drops the HTTP client.
@@ -984,16 +1148,32 @@ a table of our own).
 ### Speech in a file during a reply is lost without a word
 
 **Limit.** `voco talk` plays each file to its end, and the engine does not listen
-during a reply. After a pause that is long enough to end the turn, the rest of the
-file is not heard while the reply plays, and nothing says so.
+during a reply. Once a pause or the 60 s limit on one utterance has ended the turn,
+the file is not heard while the reply plays, and nothing says so.
 
-**When it matters.** With a recording of someone who pauses for 600 ms or more, or
-of several questions.
+**When it matters.** With a recording of someone who pauses for about half a second
+or more, or speaks for over a minute, or asks several questions.
 
 **Options.** One question per file (the documented rule, recommended); hold the
 file back while a turn is being answered, which needs an engine event for the end
 of the user's turn; warn when the file is not silent during a reply, which needs a
 level that tells speech from noise.
+
+**Source.** The pull request that added `voco-cli`.
+
+### On Windows `--out` can overwrite a question through a hard link
+
+**Limit.** `voco talk` refuses an `--out` that is one of the `--in` files. On Unix it
+compares device and inode numbers. Elsewhere it compares the full paths, which two
+hard links to one file do not share, so the recording is overwritten.
+
+**When it matters.** On Windows, for someone who keeps hard links to recordings.
+
+**Options.** Leave it, as [cli.md](cli.md) says so (recommended); compare
+[`file_index`](https://doc.rust-lang.org/std/os/windows/fs/trait.MetadataExt.html#tymethod.file_index)
+and the volume number once Rust has them outside nightly; the
+[same-file](https://crates.io/crates/same-file/1.0.6) crate (Unlicense or MIT), a new
+dependency for one check.
 
 **Source.** The pull request that added `voco-cli`.
 
@@ -1025,6 +1205,19 @@ output of `voco` is kept or shown to others.
 **Options.** Leave it until such a server is found (recommended); show only the
 status code of a refused request, which hides the reason too; hold a reply back while
 it may be the start of the key.
+
+**Source.** The pull request that gave `voco` its models.
+
+### The language model server has 15 s for its first text
+
+**Limit.** `voco` ends a turn when the server of `--llm-url` sends no text for 15 s, the
+default of the engine's `mid_limit`. No flag changes it.
+
+**When it matters.** With a server on the user's own machine that loads its model at the
+first request, or a model that thinks for long before it answers.
+
+**Options.** Ask the server something before the talk (the documented way, recommended);
+a flag for the limit; a longer limit for the first turn only.
 
 **Source.** The pull request that gave `voco` its models.
 
@@ -1088,6 +1281,9 @@ clip. The other rows depend less on what is said.
 **Source.** The pull request that added `voco bench`.
 
 ## Engine
+
+`HalfDuplexEngine` and `FullDuplexEngine` share their handling of a turn, so an
+entry here that names only the first holds for both.
 
 ### A stage that blocks its poll holds up the engine
 
