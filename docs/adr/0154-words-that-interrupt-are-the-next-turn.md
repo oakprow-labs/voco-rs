@@ -98,7 +98,7 @@ No source gives these alternatives, except where one is named. They are the auth
 - The times until silence are our own measurements, with the fakes of `crates/voco-engine/tests`
   and speech that begins at every sample in turn. `tests/interruption.rs` checks the 150 ms.
 
-Edit (2026-12-24): since PR #PRNUM an interruption whose run is closed when it is decided is
+Edit (2026-12-24): since PR #157 an interruption whose run is closed when it is decided is
 the next turn too, a short one such as "stop" as well as speech that had been listened to for the longest
 time. This replaces the last point of "Decision" and the consequence that "Stop" ends the reply
 but gets no answer. The enhancements entry "An interruption that is soon over is not answered"
