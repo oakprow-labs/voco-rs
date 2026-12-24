@@ -41,7 +41,7 @@ pub enum EngineEvent {
         /// How long the reply was still playing after the sound had begun, until it paused. Zero if it was silent all that time. What the device had taken by then comes on top. An interruption cancels the reply only when it is decided, so the reply is silent before it is cancelled.
         silent_after: Duration,
     },
-    /// The turn is over and the engine is listening again, or has stopped. After an interruption, the next turn starts at once. So it does if the middle or the voice failed or timed out during a sound over the reply: the sound is then the next turn, finished or not. If the turn failed for another reason while the user was speaking, the rest of what they say is ignored until they pause. If the microphone timed out instead, what it delivers when it comes back can start a new turn.
+    /// The turn is over and the engine is listening again, or has stopped. After an interruption, the next turn starts at once. So it does if the middle or the voice fails or times out before it is known what a sound over the reply is: the sound is then the next turn, finished or not. If the turn failed for another reason while the user was speaking, the rest of what they say is ignored until they pause. The rest of a long sound that was already judged as noise is ignored until there is a pause in it. If the microphone timed out instead, what it delivers when it comes back can start a new turn.
     TurnEnded {
         /// The turn that ended.
         turn_id: TurnId,
