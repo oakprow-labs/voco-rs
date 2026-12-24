@@ -35,9 +35,9 @@ gaps were closed by #68 to #73 and #76 to #78.
 ducking, lowering the volume while the overlap is classified. In
 `FullDuplexEngine` the pause lasts from the moment the sound is confirmed until
 its transcript is complete, about 380 ms after it ends: 320 ms until the
-detector reports the end, then the speech-to-text stage. A backchannel of half a
-second to a second should silence the agent for 0.8 to 1.2 s. That is an
-estimate, not a measurement with real speech.
+detector reports the end, then the speech-to-text stage. A backchannel of 0.5 to
+0.9 s should silence the agent for 0.8 to 1.2 s. That is an estimate, not a
+measurement with real speech.
 
 **When it matters.** When pauses on coughs and backchannels sound choppy in
 user tests.
@@ -457,8 +457,8 @@ adapted again, some echo gets through. On a synthetic echo `SonoraAec` took it
 down by 31 dB over the first second after a reset, against 45 dB later.
 
 **When it matters.** During a reply: the agent may then hear itself, and pause or
-stop. With a sound card or a voice that now and then gives a sample that is not a number, it
-happens each time.
+stop. With a sound card or a voice that now and then gives a sample that is not a
+number, it happens each time.
 
 **Options.** Keep the canceller, and give both sides silence for as long as the gap
 lasted, so that they stay in step (recommended, if gaps turn out to be common on
