@@ -1398,7 +1398,8 @@ the transcripts.
 **Limit.** Speech after a pause joins the utterance only once the `Endpointer`
 has confirmed it, 96 ms after it began by default. A user who goes on in the
 last 96 ms of the hold is cut off, and what they say until the engine listens
-again is lost.
+again is lost. `FullDuplexEngine` listens on, so there at most the beginning goes
+to the turn that ended: see "The first sound of a word may go to the turn before".
 
 **When it matters.** For users who pause for about as long as the hold.
 
