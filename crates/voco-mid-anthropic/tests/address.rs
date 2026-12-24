@@ -30,6 +30,8 @@ fn an_address_that_names_a_server_is_taken() {
         "http://localhost:/v1",
         "http://localhost:65535/v1",
         "http://127.0.0.1:8080/v1",
+        // An @ behind the name of the server is part of the path.
+        "http://localhost/a@b/v1",
         "http://[::1]/v1",
         "http://[::1]:8080/v1",
         "http://[::ffff:127.0.0.1]/v1",
