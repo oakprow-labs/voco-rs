@@ -376,8 +376,6 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
                     self.recent.push_back(frame);
                     if started.is_some() || hearing.unheard {
                         self.hear_more(started.unwrap_or(heard), heard)?;
-                    } else {
-                        self.keep_recent(kept);
                     }
                 }
                 return self.close_if_over(heard, now);
