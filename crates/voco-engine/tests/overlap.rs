@@ -269,19 +269,23 @@ async fn an_interrupted_reply_is_kept_as_far_as_it_was_heard() {
 
 #[tokio::test(start_paused = true)]
 async fn a_transcript_after_the_stop_counts_until_the_limit() {
-    // The audio closes at 3620 ms.
-    for (delay, decided) in [
-        (190, (3810, Interruption)),
-        (200, (3820, Noise)),
-        (210, (3820, Noise)),
-    ] {
-        let out = Setup {
-            options: options().with_overlap_stt_limit(ms(200)),
-            ..over(3300, hearing(vec![], vec![(delay, Ok(heard("stop")))]))
+    // The audio closes at 3620 ms, or 300 ms later if the device stands still in between.
+    for (device_returns, closed) in [(3400, 3620), (3700, 3920)] {
+        for (delay, waited, class) in [
+            (190, 190, Interruption),
+            (200, 200, Noise),
+            (210, 200, Noise),
+        ] {
+            let out = Setup {
+                options: options().with_overlap_stt_limit(ms(200)),
+                device_dies: 3400,
+                device_returns,
+                ..over(3300, hearing(vec![], vec![(delay, Ok(heard("stop")))]))
+            }
+            .run(9000)
+            .await;
+            assert_eq!(overlaps(&out, 0), [(closed + waited, class)], "{delay}");
         }
-        .run(9000)
-        .await;
-        assert_eq!(overlaps(&out, 0), [decided], "{delay}");
     }
 }
 
@@ -593,6 +597,14 @@ async fn speech_that_waited_for_the_transcript_of_the_turn_can_interrupt() {
     }
     let out = waited(2700, 5300, late(2500)).run(12_000).await;
     assert_eq!(overlaps(&out, 0), [(8710, Noise)]);
+    // The second of these is no word yet, which gives the stage no less time after the first.
+    let growing = |audio| {
+        let texts = ["yeah", "yeah o", "yeah okay wait"];
+        let early = texts.map(|text| (20, Ok(partial(text))));
+        words(audio, early.into(), vec![])
+    };
+    let out = waited(2700, 5300, growing).run(12_000).await;
+    assert_eq!(overlaps(&out, 0), [(6270, Interruption)]);
 }
 
 #[tokio::test(start_paused = true)]
