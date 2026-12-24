@@ -17,7 +17,7 @@ use voco_vad::EarshotVad;
 
 use backends::Variables;
 
-pub use args::{Command, Middle, TalkOptions, parse};
+pub use args::{BenchOptions, Command, Middle, TalkOptions, parse};
 pub use error::CliError;
 pub use run::{Stages, talk};
 
@@ -61,6 +61,7 @@ async fn execute(
                 .map_err(|e| CliError::Failed(e.to_string()))?;
             return talk(&options, stages, vad, out, err).await;
         }
+        Command::Bench(_) => return Err(CliError::Failed("not built yet".into())),
         Command::Credits => NOTICE,
         Command::Help => args::HELP,
     };
