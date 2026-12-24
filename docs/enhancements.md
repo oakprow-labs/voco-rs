@@ -254,9 +254,9 @@ also does not see a work tree whose repository is elsewhere, as with
 **When it matters.** When someone saves recordings of a voice to Desktop or
 Documents on a Mac that keeps those in iCloud.
 
-**Options.** Leave it, since the guide's own command names a folder in the home
-folder, which macOS does not sync (recommended); refuse the folders that are known
-to be synced, a list that would never be complete.
+**Options.** Leave it, since the guide's own command names a folder outside of
+Desktop and Documents (recommended); refuse the folders that are known to be
+synced, a list that would never be complete.
 
 **Source.** The pull request that lets the microphone test save its recordings.
 
