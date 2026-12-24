@@ -5,7 +5,7 @@
 mod support;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::stream::{self, BoxStream};
@@ -441,6 +441,14 @@ async fn without_a_clip_there_is_no_report() {
     assert_eq!(run.out, "");
 }
 
+/// Where the program looks in `cache` for the first clip. The names are joined one by one, as
+/// [`Cache::user_default`] does it: Windows would keep the slash of "voco/testdata".
+fn first_clip(cache: &Path) -> PathBuf {
+    let manifest = Manifest::bundled().unwrap();
+    let (dataset, clip) = manifest.clip("ls-1089-134686-0000").unwrap();
+    Cache::new(cache.join("voco").join("testdata")).clip_path(dataset, clip)
+}
+
 /// Runs the built program with the test clips looked for in `cache`.
 fn with_cache(cache: &Path) -> (Option<i32>, String, String) {
     let line = ["bench", "--mid", "echo"].map(Into::into);
@@ -452,9 +460,7 @@ fn with_cache(cache: &Path) -> (Option<i32>, String, String) {
 #[test]
 fn clips_that_are_missing_or_damaged_are_never_downloaded_but_explained() {
     let cache = folder("bench-no-clips");
-    let manifest = Manifest::bundled().unwrap();
-    let (dataset, clip) = manifest.clip("ls-1089-134686-0000").unwrap();
-    let damaged = Cache::new(cache.join("voco/testdata")).clip_path(dataset, clip);
+    let damaged = first_clip(&cache);
     for present in [false, true] {
         if present {
             fs::create_dir_all(damaged.parent().unwrap()).unwrap();
@@ -477,9 +483,7 @@ fn clips_that_are_missing_or_damaged_are_never_downloaded_but_explained() {
 #[test]
 fn a_clip_that_cannot_be_read_is_named_with_its_path() {
     let cache = folder("bench-unreadable-clip");
-    let manifest = Manifest::bundled().unwrap();
-    let (dataset, clip) = manifest.clip("ls-1089-134686-0000").unwrap();
-    let path = Cache::new(cache.join("voco/testdata")).clip_path(dataset, clip);
+    let path = first_clip(&cache);
     fs::create_dir_all(&path).unwrap();
     let (code, out, err) = with_cache(&cache);
     assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
