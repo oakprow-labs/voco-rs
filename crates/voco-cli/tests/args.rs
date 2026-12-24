@@ -126,12 +126,16 @@ fn only_in_may_be_given_twice() {
 fn an_unknown_command_or_flag_is_refused_by_name() {
     assert_eq!(refused(&["sing"]), "unknown command sing");
     assert_eq!(refused(&["--in", "q.wav"]), "unknown command --in");
-    for flag in ["--loud", "-o", "q.wav", "--in=q.wav", ""] {
+    for flag in ["--loud", "-o", "q.wav", ""] {
         assert_eq!(
             refused(&["talk", flag, "x"]),
             format!("unknown flag {flag}")
         );
     }
+    assert_eq!(
+        refused(&["talk", "--in=q.wav", "x"]),
+        "unknown flag --in=[hidden]"
+    );
     assert_eq!(refused(&["credits", "x"]), "credits takes no more: x");
     assert!(refused(&[]).contains("no command"));
 }
@@ -202,7 +206,7 @@ fn a_refusal_does_not_repeat_what_may_be_secret() {
         (vec!["talk", url], format!("unknown flag {shown}")),
         (
             vec!["talk", with_url],
-            format!("unknown flag --llm-url={shown}"),
+            "unknown flag --llm-url=[hidden]".into(),
         ),
         (
             vec!["talk", "--llm-api-key=secret"],
@@ -229,6 +233,47 @@ fn a_refusal_does_not_repeat_what_may_be_secret() {
     ] {
         assert_eq!(refused(&line), message);
     }
+}
+
+/// `voco talk NAME=value` is an easy slip: a shell takes a variable only before the command.
+#[test]
+fn a_refusal_hides_every_value_after_an_equals_sign() {
+    for (arg, shown) in [
+        ("VOCO_LLM_API_KEY=secret", "VOCO_LLM_API_KEY=[hidden]"),
+        ("\u{2014}llm-api-key=secret", "\u{2014}llm-api-key=[hidden]"),
+        ("--llm-api-key=secret", "--llm-api-key=[hidden]"),
+        ("--llm-model=secret", "--llm-model=[hidden]"),
+        ("-k=secret", "-k=[hidden]"),
+        ("k=secret=secret", "k=[hidden]"),
+        ("k=secret?secret", "k=[hidden]"),
+        ("k=", "k=[hidden]"),
+        ("=secret", "=[hidden]"),
+        (
+            "http://me:secret@a/k=secret",
+            "http://[hidden]@a/k=[hidden]",
+        ),
+        ("--k=secret@secret", "--k=[hidden]"),
+        // Without a hyphen, this may be an address with the `=` in its password.
+        ("k=secret@secret", "[hidden]"),
+        ("http://me:secret=secret@a", "[hidden]"),
+        ("secret==@a", "[hidden]"),
+    ] {
+        let flag = format!("unknown flag {shown}");
+        assert_eq!(refused(&["talk", arg]), flag);
+        assert_eq!(refused(&["bench", arg]), flag);
+        assert_eq!(refused(&[arg]), format!("unknown command {shown}"));
+        let extra = format!("credits takes no more: {shown}");
+        assert_eq!(refused(&["credits", arg]), extra);
+    }
+    let arg = "VOCO_LLM_API_KEY=secret";
+    assert_eq!(
+        refused(&["talk", "--mid", arg]),
+        "--mid takes echo, not \"VOCO_LLM_API_KEY=[hidden]\""
+    );
+    assert_eq!(
+        refused(&["talk", "--time-limit", arg]),
+        "--time-limit takes 1 to 3600 whole seconds, not \"VOCO_LLM_API_KEY=[hidden]\""
+    );
 }
 
 #[test]
