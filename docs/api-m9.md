@@ -33,6 +33,6 @@ The five rows of the section 4 table and the six timestamps of section 3.8. p50 
 
 ## Open points
 
-- Named hardware: the label exists (M9 follow-up); filling it from the machine, and printing it, wait for the real backends and a benchmark CLI.
+- Named hardware: `voco bench` fills the label from the machine and prints it beside a report over the real engine, see [cli.md](cli.md#measure-how-fast-it-answers). Still open: figures with a language model on named hardware, and with speculation, which the engine does not have yet.
 - Speech-to-speech Mids: which rows apply.
 - Sharing the tracer with stage threads in the engine.
