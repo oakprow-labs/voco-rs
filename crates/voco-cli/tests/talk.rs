@@ -444,6 +444,38 @@ async fn a_file_that_cannot_be_used_is_named_before_the_talk_starts() {
     assert!(!folder.join("reply.wav").exists());
 }
 
+/// The header of a mono 16-bit FLAC file that holds no sound.
+fn flac(rate: u32) -> Vec<u8> {
+    let mut bytes = b"fLaC\x80\0\0\x22\x10\0\x10\0\0\0\0\0\0\0".to_vec();
+    // The rate, one channel, 16 bits and an unknown number of samples.
+    bytes.extend((u64::from(rate) << 44 | 15 << 36).to_be_bytes());
+    bytes.extend([0; 16]);
+    bytes
+}
+
+/// At 20 Hz, a file of 1 MB would become 4.9 GB. 7992 Hz is the highest rate below the limit that
+/// can be converted.
+#[tokio::test(start_paused = true)]
+async fn a_sample_rate_below_8000_hz_is_refused() {
+    let options = talk_about(&folder("low-rate"), &["q"]);
+    let path = &options.inputs[0];
+    let write = |rate| question(path, rate, 1200, &[(200, 1200)]);
+    for rate in [20, 1000, 7992, 7999] {
+        write(rate);
+        for bytes in [std::fs::read(path).unwrap(), flac(rate)] {
+            std::fs::write(path, bytes).unwrap();
+            let run = run_talk(&options, measures(), polite(), Voice(100)).await;
+            assert_eq!((run.code(), run.took), (1, 0), "{rate} Hz");
+            let why = format!("the sample rate of {rate} Hz is below 8000 Hz");
+            let start = format!("cannot use {}: {why}. ", path.display());
+            assert!(run.message().starts_with(&start), "{}", run.message());
+        }
+    }
+    write(8000);
+    let run = run_talk(&options, measures(), polite(), Voice(100)).await;
+    assert_eq!(run.result, Ok(()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_replies_never_overwrite_a_question() {
     let folder = folder("overwrite");
