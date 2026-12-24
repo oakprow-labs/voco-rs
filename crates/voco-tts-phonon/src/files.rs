@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, ErrorKind};
 use std::path::Path;
 
@@ -63,6 +63,10 @@ fn fault(dir: &Path, file: &ModelFile) -> Option<String> {
 }
 
 fn sha256(path: &Path) -> io::Result<String> {
+    // A pipe or a device may never end.
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
     let mut file = BufReader::with_capacity(64 * 1024, File::open(path)?);
     let mut hash = Sha256::new();
     loop {
