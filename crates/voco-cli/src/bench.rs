@@ -14,12 +14,17 @@ use crate::{BenchOptions, CliError, Stages, hardware};
 /// The dataset whose clips the program plays.
 const DATASET: &str = "librispeech";
 
-/// Reads the clips that the program plays from the test-data cache.
+/// Reads the clips that the program plays from the test-data cache of the user.
 pub(crate) fn clips() -> Result<Vec<LoadedClip>, CliError> {
     let manifest = Manifest::bundled().map_err(failed)?;
     let cache = Cache::user_default().ok_or_else(|| {
         failed("no directory for the test clips: set XDG_CACHE_HOME to an absolute path")
     })?;
+    read(manifest, cache)
+}
+
+/// Reads all clips of [`DATASET`] in `manifest` from `cache`.
+fn read(manifest: Manifest, cache: Cache) -> Result<Vec<LoadedClip>, CliError> {
     let mut clips = Vec::new();
     for dataset in manifest.datasets().iter().filter(|set| set.id == DATASET) {
         for clip in &dataset.clips {
@@ -189,8 +194,50 @@ fn header(options: &BenchOptions, stages: &Stages, clips: &[LoadedClip]) -> Stri
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, process};
+
+    use voco_testdata::{Audio, sha256_hex, write_wav};
+
     use super::*;
     use crate::{Command, parse};
+
+    #[test]
+    fn the_test_data_has_ten_librispeech_clips() {
+        let manifest = Manifest::bundled().unwrap();
+        let sets = manifest.datasets().iter().filter(|set| set.id == DATASET);
+        assert_eq!(sets.map(|set| set.clips.len()).collect::<Vec<_>>(), [10]);
+    }
+
+    #[test]
+    fn every_clip_of_the_dataset_is_read_and_no_other() {
+        let root = env::temp_dir().join(format!("voco-cli-clips-{}", process::id()));
+        let wav = write_wav(&Audio {
+            sample_rate: 16_000,
+            samples: vec![0.0; 160],
+        });
+        let sha256 = sha256_hex(&wav);
+        let mut manifest = "schema = 1\n".to_owned();
+        for set in ["before", DATASET, "after"] {
+            manifest += &format!(
+                "[[dataset]]\nid = \"{set}\"\nname = \"Made\"\nlicense = \"CC0-1.0\"\n\
+                 license_url = \"https://x.test\"\nsource_url = \"https://x.test\"\n\
+                 attribution = \"Made for a test\"\n"
+            );
+            fs::create_dir_all(root.join(set)).unwrap();
+            for n in 1..=3 {
+                fs::write(root.join(set).join(format!("{n}.wav")), &wav).unwrap();
+                manifest += &format!(
+                    "[[dataset.clip]]\nid = \"{set}-{n}\"\npath = \"{n}.wav\"\n\
+                     url = \"https://x.test/{n}.wav\"\nsha256 = \"{sha256}\"\n\
+                     sample_rate = 16000\n"
+                );
+            }
+        }
+        let clips = read(Manifest::parse(&manifest).unwrap(), Cache::new(&root));
+        fs::remove_dir_all(&root).unwrap();
+        let read: Vec<_> = clips.unwrap().into_iter().map(|clip| clip.clip).collect();
+        assert_eq!(read, [1, 2, 3].map(|n| format!("{DATASET}-{n}")));
+    }
 
     // The program builds no stage where the real clips are missing, so only these tests show
     // everywhere what it makes of its flags.
