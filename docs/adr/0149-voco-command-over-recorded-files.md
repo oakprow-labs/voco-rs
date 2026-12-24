@@ -101,3 +101,11 @@ on Windows, read 2026-12-24;
 [args.rs](../../crates/voco-cli/src/args.rs),
 [backends.rs](../../crates/voco-cli/src/backends.rs),
 [cli.md](../cli.md).
+
+Edit (2026-12-24): PR #152 connects the real models. `voco` no longer refuses
+`--stt-dir`, `--tts-dir`, `--llm-url`, `--llm-model` and `--system`, and a stand-in now
+only takes the place of a speech model that is not given. `voco_cli::run` also takes a
+function that looks up environment variables, which can name the model directories and
+hold the key of the server. Exit code 2 also covers a key or a server address that no
+request can use. The first `Revisit` line above is done, and the stand-ins stay. The file
+of that pull request in this folder has the decision.

@@ -33,10 +33,10 @@ someone acts. Before `gpullela/dev` is frozen for a release, do one of these:
    still not the final pick.
 2. Take the crate out, in a pull request into `gpullela/dev`:
    `crates/voco-stt-wenet`, everything that uses it by then (so far
-   `crates/voco-mic-test` and [mic-test.md](mic-test.md)), the packages in
-   `Cargo.lock` that only it needs, its lines in `NOTICE`, the README,
-   [enhancements.md](enhancements.md#speech-to-text) and
-   [known-limits.md](known-limits.md), and this page. The decision records stay.
+   `crates/voco-mic-test` with [mic-test.md](mic-test.md), and `crates/voco-cli`
+   with [cli.md](cli.md)), the packages in `Cargo.lock` that only it needs, its
+   lines in `NOTICE`, the README, [enhancements.md](enhancements.md#speech-to-text)
+   and [known-limits.md](known-limits.md), and this page. The decision records stay.
    Leave the crate out of the changelog too, which is written from the merged
    pull requests. After the release another pull request can bring it back.
 
