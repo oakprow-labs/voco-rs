@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
-use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
+use std::{fmt, io};
 
 use futures::future::BoxFuture;
 use futures::{FutureExt, Sink, SinkExt, Stream, StreamExt, ready};
@@ -14,6 +14,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use voco_core::Error;
 
+use crate::hidden;
 use crate::launch::{Channel, Launch};
 
 /// The most bytes one message may hold: a frame of 2^24 samples, the largest
@@ -37,7 +38,10 @@ pub(crate) fn config() -> WebSocketConfig {
 /// answered with one. Both are best effort: nothing is sent once the peer has
 /// stalled for 250 ms, the transport has failed or the runtime is gone. Only
 /// `ws://` addresses work; there is no TLS.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` and the errors hide what stands before an `@` and after a `?` in
+/// the address, such as a password or a token.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WebSocketLaunch {
     /// The address of the backend, such as `ws://127.0.0.1:9000`.
@@ -64,12 +68,26 @@ impl WebSocketLaunch {
     }
 }
 
+impl fmt::Debug for WebSocketLaunch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            url,
+            connect_timeout,
+        } = self;
+        f.debug_struct("WebSocketLaunch")
+            .field("url", &hidden::address(url))
+            .field("connect_timeout", connect_timeout)
+            .finish()
+    }
+}
+
 impl Launch for WebSocketLaunch {
     fn launch(&self) -> BoxFuture<'static, Result<Channel, Error>> {
         let url = self.url.clone();
         let wait = self.connect_timeout;
         async move {
-            let failed = |e: &dyn std::fmt::Display| {
+            let failed = |e: &dyn fmt::Display| {
+                let url = hidden::address(&url);
                 Error::Backend(format!("adapter: connecting to {url}: {e}"))
             };
             let connecting = connect_async_with_config(url.as_str(), Some(config()), true);
