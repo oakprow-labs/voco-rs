@@ -5,7 +5,7 @@ README's status table, score badge and progress map summarise this page.
 Milestone ticks are in [plan.md](plan.md) and release-by-release progress is in
 [STATUS.md](STATUS.md).
 
-The states were read from commit `d7b4b5b` of `gpullela/dev`. A verified or
+The states were read from commit `23f53cd` of `gpullela/dev`. A verified or
 unchecked row cites the test it rests on; a partial, broken or missing row
 cites the document that says what is open. Where no test measures a feature, it
 is marked down, not guessed. Test helpers are not rows of their own.
@@ -81,6 +81,7 @@ Overall score: 57%.
 | Middles | OpenAI-compatible streaming middle, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never a real provider | M5 | peer-checked | `crates/voco-mid-openai-compat/tests/stdlib_peer.rs:98` |
 | Middles | Cancelling a streaming middle drops the rest of its frame | M5 | verified | `crates/voco-mid-anthropic/tests/cancel_buffered.rs:8`, `crates/voco-mid-openai-compat/tests/cancel_buffered.rs:8` |
 | Middles | Both middles send the earlier turns with each request, against a scripted server, never a real API | M6 | unchecked | `crates/voco-mid-anthropic/tests/history.rs:24`, `crates/voco-mid-openai-compat/tests/history.rs:14` |
+| Middles | Both middles refuse a server address that they would not use as given, and end a refused reply in an error that names the reason. The refused replies come from a scripted server, never a real API | M5 | unchecked | `crates/voco-mid-anthropic/tests/address.rs:81`, `crates/voco-mid-openai-compat/tests/address.rs:81`, `crates/voco-mid-anthropic/tests/stop_reason.rs:44`, `crates/voco-mid-openai-compat/tests/stop_reason.rs:42` |
 | Bindings | Versioned JSON wire format: every v1 variant against a hand-written line, read back by an independent JSON parser | M3b | peer-checked | `crates/voco-wire/tests/variants.rs:166` |
 | Bindings | C ABI over a scripted conversation (provisional), called through Python ctypes against hand-written expected lines; the golden log is still our own output, so the lift rests on those lines, not the golden file | M3b | peer-checked | `crates/voco-capi/tests/ctypes_peer.rs:133` |
 | Bindings | Python package | M3b | missing | none: not started |
@@ -101,13 +102,13 @@ Overall score: 57%.
 | Full duplex | Far-end tap from the audio engine | M7 | verified | `crates/voco-audio/tests/far_end.rs:61` |
 | Full duplex | Reframer between the engine and the echo canceller | M7 | verified | `crates/voco-aec/tests/reframe.rs:81` |
 | Full duplex | Echo canceller: the `Aec` trait and a pass-through fake | M7 | verified | `crates/voco-aec/tests/aec.rs:36` |
-| Full duplex | Echo canceller backend `SonoraAec` (feature `sonora`, off by default): a delayed, attenuated synthetic echo is reduced by the stated ERLE at 16 and 48 kHz, and near-end-only input keeps its gain | M7 | verified | `crates/voco-aec/tests/sonora.rs:119` |
+| Full duplex | Echo canceller backend `SonoraAec` (feature `sonora`, off by default): a delayed, attenuated synthetic echo is reduced by the stated ERLE at 16 and 48 kHz, and near-end-only input keeps its gain (speaker and microphone need one clock, see enhancements.md) | M7 | verified | `crates/voco-aec/tests/sonora.rs:119` |
 | Full duplex | Echo canceller double talk: a near-end voice over the echo | M7 | missing | none: no test requires it; see enhancements.md, "Double talk with the sonora backend is unmeasured" |
 | Full duplex | Overlap handling: a cough and "mm-hm" resume, a real utterance interrupts | M8 | verified | `crates/voco-core/tests/overlap_acceptance.rs:220` |
 | Full duplex | Full-duplex engine: an echo canceller cleans the microphone frame by frame and starts afresh after a gap, on a fake device with fake cancellers (no test runs the engine with `SonoraAec`) | M7 | unchecked | `crates/voco-engine/tests/echo.rs:63`, `crates/voco-engine/tests/echo.rs:82`, `crates/voco-engine/tests/echo.rs:235` |
 | Full duplex | The full-duplex engine listens during replies: a cough and "mm-hm" pause the reply and none of it is lost, on scripted transcripts (in a trial WeNet misheard "mm-hm", see enhancements.md) | M7 | verified | `crates/voco-engine/tests/overlap.rs:144` |
-| Full duplex | What interrupts the reply is the next turn, also a short "stop" and what follows it within the hold, and the history ends at the last chunk heard, on scripted transcripts | M7 | verified | `crates/voco-engine/tests/interruption.rs:92`, `crates/voco-engine/tests/interruption.rs:172`, `crates/voco-engine/tests/short_interruption.rs:66`, `crates/voco-engine/tests/short_interruption.rs:107` |
-| Full duplex | The reply is silent within 150 ms of the user starting to speak, and STT words that interrupt cancel the middle and the voice within 100 ms, on a virtual clock (a real detector and sound card add to that) | M7 | verified | `crates/voco-engine/tests/interruption.rs:224`, `crates/voco-engine/tests/interruption.rs:243` |
+| Full duplex | What interrupts the reply is the next turn, also a short "stop" and what follows it within the hold, and so is what the user says over a reply that fails. The history ends at the last chunk heard, on scripted transcripts | M7 | verified | `crates/voco-engine/tests/interruption.rs:93`, `crates/voco-engine/tests/interruption.rs:173`, `crates/voco-engine/tests/short_interruption.rs:66`, `crates/voco-engine/tests/short_interruption.rs:107`, `crates/voco-engine/tests/overlap.rs:947` |
+| Full duplex | The reply is silent within 150 ms of the user starting to speak, and STT words that interrupt cancel the middle and the voice within 100 ms, on a virtual clock (a real detector and sound card add to that) | M7 | verified | `crates/voco-engine/tests/interruption.rs:225`, `crates/voco-engine/tests/interruption.rs:244` |
 | Full duplex | Speculative generation on a scripted middle: a hit promotes, a changed final restarts, a long turn skips | M8b | verified | `crates/voco-core/tests/speculation_acceptance.rs:291` |
 | Full duplex | Speculative TTS in a private buffer: released on promotion, dropped on discard, exact waste counted | M8b | verified | `crates/voco-core/tests/speculative_tts.rs:132` |
 | Full duplex | Cache-friendly request order in both Mids (tools, system, history, user text last; a speculative and a final request equal before the text), against a scripted server | M8b | unchecked | `crates/voco-mid-anthropic/tests/prefix.rs:46` |
@@ -117,7 +118,7 @@ Overall score: 57%.
 | Turn end and latency | False cut-offs and recall on a labelled clip set, against silence-only | M8a | missing | none: not started |
 | Turn end and latency | Latency tracer and percentiles | M9 | verified | `crates/voco-core/tests/latency.rs:73` |
 | Turn end and latency | Replay benchmark, on scripted delays | M9 | verified | `crates/voco-core/tests/bench.rs:88` |
-| Turn end and latency | `voco bench`: p50 and p90 of the half-duplex engine on scripted delays and generated clips | M9 | verified | `crates/voco-cli/tests/bench.rs:151`, `crates/voco-cli/tests/bench.rs:226` |
+| Turn end and latency | `voco bench`: p50 and p90 of the half-duplex engine on scripted delays and generated clips. The total counts from when the user stopped speaking, also if the audio came late | M9 | verified | `crates/voco-cli/tests/bench.rs:151`, `crates/voco-cli/tests/bench.rs:226`, `crates/voco-engine/tests/listening.rs:150` |
 | Turn end and latency | p50 and p90 on named hardware, with and without speculation: measured by hand on one busy cloud machine with the temporary WeNet and the Phonon model, a scripted middle and no sound card. A language model and speculation are missing | M9 | partial | figures: cli.md; open: api-m9.md, "Open points" |
 | Turn end and latency | Kyutai STT and TTS backends | M9 | missing | none: not started |
 | Adapter and transport | Child-process adapter over stdio: Python sample STT and TTS run as subprocesses | M9a | verified | `crates/voco-adapter/tests/process.rs:227` |
