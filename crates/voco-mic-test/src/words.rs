@@ -32,8 +32,8 @@ pub struct Comparison {
 
 /// Compares the [`words`] of a line with those that were heard.
 ///
-/// Among equally few changes it takes those that leave the most words heard right, and then those
-/// that pair the earliest words.
+/// Among equally few changes it takes those that leave the most words heard right. There can be
+/// several of those too: for "a b" heard as "b a" either word can be the one that is right.
 pub fn compare(said: &str, heard: &str) -> Comparison {
     let (mut said, mut heard) = (words(said), words(heard));
     said.reverse();
