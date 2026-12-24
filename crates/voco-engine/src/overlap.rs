@@ -47,20 +47,23 @@ impl Overlap {
         }
     }
 
-    /// Notes that the sound was last heard at stream time `at` and whether it has `stopped`. One
-    /// that nothing explains for as long as `config` allows is not listened to any longer.
+    /// Notes that at stream time `heard`, which is now, the sound was last heard `silence` ago,
+    /// and whether it has `stopped`. One that nothing explains for as long as `config` allows is
+    /// not listened to any longer. That time runs on in the silence.
     pub(crate) fn heard(
         &mut self,
-        at: Duration,
+        heard: Duration,
+        silence: Duration,
         stopped: bool,
         config: &OverlapConfig,
         now: Instant,
     ) {
-        self.lasted = at.saturating_sub(self.from);
+        let since = heard.saturating_sub(self.from);
+        self.lasted = since.saturating_sub(silence);
         let longest = config
             .min_speech_ms()
             .saturating_add(config.resume_timeout_ms());
-        if stopped || millis(self.lasted) >= longest {
+        if stopped || millis(since) >= longest {
             self.hearing.close(now);
         }
     }

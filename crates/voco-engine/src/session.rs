@@ -343,15 +343,13 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
                 && let Some(overlap) = &mut reply.overlap
             {
                 overlap.hearing.feed(frame.clone())?;
-                let pause = self.engine.endpointer.pending_silence();
-                let (at, stopped) = match event {
-                    Some(VadEvent::SpeechStopped { at }) => (at, true),
-                    _ => (heard.saturating_sub(pause), false),
+                let (silence, stopped) = match event {
+                    Some(VadEvent::SpeechStopped { at }) => (heard.saturating_sub(at), true),
+                    _ => (self.engine.endpointer.pending_silence(), false),
                 };
-                overlap.heard(at, stopped, &options.overlap, now);
-                if stopped {
-                    kept = heard.saturating_sub(at);
-                }
+                overlap.heard(heard, silence, stopped, &options.overlap, now);
+                // The next run gets the silence at most of what this one has got.
+                kept = silence;
             }
             self.recent.push_back(frame);
             if let Some(VadEvent::SpeechStarted { at }) = event {
