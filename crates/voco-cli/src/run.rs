@@ -29,16 +29,23 @@ pub struct Stages {
     pub mid: Arc<dyn Mid>,
     /// Text to speech.
     pub tts: Arc<dyn Tts>,
+    /// What a report says about them, a line each.
+    pub(crate) about: Vec<String>,
 }
 
 impl Stages {
     /// Puts three stages together.
     pub fn new(stt: Arc<dyn Stt>, mid: Arc<dyn Mid>, tts: Arc<dyn Tts>) -> Self {
-        Self { stt, mid, tts }
+        Self {
+            stt,
+            mid,
+            tts,
+            about: Vec::new(),
+        }
     }
 }
 
-fn failed(why: impl Display) -> CliError {
+pub(crate) fn failed(why: impl Display) -> CliError {
     CliError::Failed(why.to_string())
 }
 
@@ -65,87 +72,47 @@ pub async fn talk<V: Vad>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), CliError> {
-    let format = DeviceConfig::default();
     let recordings = options
         .inputs
         .iter()
-        .map(|path| Ok((path.as_path(), load(path, format.sample_rate)?)))
+        .map(|path| Ok((path.display().to_string(), load(path)?)))
         .collect::<Result<Vec<_>, _>>()?;
-    let settings = EngineOptions::default();
-    let hold = &settings.hold;
-    let pauses = Pauses {
-        silence: hold.extended_hold().min(hold.safety_timeout()),
-        after_reply: settings.listen_delay,
-    };
-    let mut engine =
-        HalfDuplexEngine::new(stages.stt, stages.mid, stages.tts, vad, settings).map_err(failed)?;
-
-    let (microphone, input) = microphone();
-    let mut device = FakeDevice::new(format).with_input_fn(input);
+    let mut rig = Rig::new(stages, vad, options.output.is_some())?;
     // Created before the talk, which would be lost if the file could not be written after it.
     let output = match &options.output {
         None => None,
-        Some(path) => {
-            device = device.with_recording();
-            Some((path, create(path, &options.inputs)?))
-        }
+        Some(path) => Some((path, create(path, &options.inputs)?)),
     };
-    let mut audio =
-        AudioEngine::start(&mut device, EngineConfig::default()).map_err(audio_failed)?;
-
-    let stop = CancelToken::new();
-    let progress = RefCell::new(Progress::new(Printer::new(out, err)));
-    let feed = feed(
-        &mut device,
-        recordings,
-        microphone,
-        pauses,
-        options.time_limit,
-        &progress,
-        &stop,
-    );
-    let conversation = async {
-        let ended = engine
-            .run(&mut audio, &stop, |event| {
-                let mut progress = progress.borrow_mut();
-                progress.follow(&event);
-                if progress.written.is_err() {
-                    stop.cancel();
-                }
-            })
-            .await;
-        stop.cancel();
-        ended
-    };
-    let (fed, ended) = futures::join!(feed, conversation);
-
+    let mut printer = Printer::new(out, err);
+    let talk = rig
+        .converse(recordings, options.time_limit, |event, _| {
+            let printed = printer.print(event);
+            printed.map_err(|e| failed(format!("cannot write the talk: {e}")))
+        })
+        .await;
     if let Some((path, mut file)) = output {
-        // The device holds back the buffer that is still playing.
-        device.advance(TICK);
-        let audio = Audio {
-            sample_rate: format.sample_rate,
-            samples: device.output().to_vec(),
-        };
-        file.write_all(&write_wav(&audio))
+        file.write_all(&write_wav(&rig.recorded()))
             .map_err(|e| unwritable(path, &e))?;
     }
-    let Progress {
-        written, trouble, ..
-    } = progress.into_inner();
-    written.map_err(|e| failed(format!("cannot write the talk: {e}")))?;
-    ended.map_err(failed)?;
-    let unanswered = fed?;
-    if !unanswered.is_empty() {
-        return Err(failed(format!("no reply to {}", unanswered.join(", "))));
+    let reception = talk?;
+    if reception.late {
+        return Err(failed(format!(
+            "stopped: the talk reached its limit of {:?}",
+            options.time_limit
+        )));
     }
-    if trouble {
+    if !reception.unanswered.is_empty() {
+        let names = reception.unanswered.join(", ");
+        return Err(failed(format!("no reply to {names}")));
+    }
+    if reception.trouble {
         return Err(failed("a part of the talk went wrong"));
     }
     Ok(())
 }
 
-/// Reads a recording and converts it to `rate`.
-fn load(path: &Path, rate: u32) -> Result<Vec<f32>, CliError> {
+/// Reads a recording and converts it to the rate of the device.
+fn load(path: &Path) -> Result<Vec<f32>, CliError> {
     let bytes =
         fs::read(path).map_err(|e| failed(format!("cannot read {}: {e}", path.display())))?;
     let unusable = |why: &dyn Display| {
@@ -155,13 +122,18 @@ fn load(path: &Path, rate: u32) -> Result<Vec<f32>, CliError> {
         ))
     };
     let audio = read_audio(&bytes).map_err(|e| unusable(&e))?;
-    let resample = || {
-        let mut resampler = Resampler::new(audio.sample_rate, rate)?;
+    resample(&audio).map_err(|e| unusable(&e))
+}
+
+/// Converts a recording to the rate of the device.
+pub(crate) fn resample(audio: &Audio) -> Result<Vec<f32>, CliError> {
+    let convert = || {
+        let mut resampler = Resampler::new(audio.sample_rate, DeviceConfig::default().sample_rate)?;
         let mut samples = resampler.process(&audio.samples)?;
         samples.extend(resampler.finish()?);
         Ok(samples)
     };
-    resample().map_err(|e| unusable(&audio_failed(e)))
+    convert().map_err(audio_failed)
 }
 
 fn audio_failed(error: AudioError) -> CliError {
@@ -220,46 +192,149 @@ fn microphone() -> (Sender<Vec<f32>>, impl FnMut(u64) -> f32 + Send + 'static) {
     (sender, input)
 }
 
-/// What the engine has reported so far.
-struct Progress<'a> {
-    printer: Printer<'a>,
-    written: io::Result<()>,
-    /// Since when no turn has been open. `None` while one is.
-    idle_since: Option<Instant>,
-    /// The recording that plays has got a whole reply.
-    replied: bool,
-    /// Something failed, took too long or was lost, or a reply was empty.
-    trouble: bool,
+/// An engine that hears recordings in place of a microphone.
+pub(crate) struct Rig<V: Vad> {
+    engine: HalfDuplexEngine<V>,
+    device: FakeDevice,
+    audio: AudioEngine,
+    microphone: Sender<Vec<f32>>,
+    pauses: Pauses,
 }
 
-impl<'a> Progress<'a> {
-    fn new(printer: Printer<'a>) -> Self {
+impl<V: Vad> Rig<V> {
+    /// Keeps what is played for [`recorded`](Self::recorded) if `recording` is set.
+    pub(crate) fn new(stages: Stages, vad: V, recording: bool) -> Result<Self, CliError> {
+        let settings = EngineOptions::default();
+        let hold = &settings.hold;
+        let pauses = Pauses {
+            silence: hold.extended_hold().min(hold.safety_timeout()),
+            after_reply: settings.listen_delay,
+        };
+        let engine = HalfDuplexEngine::new(stages.stt, stages.mid, stages.tts, vad, settings)
+            .map_err(failed)?;
+        let (microphone, input) = microphone();
+        let mut device = FakeDevice::new(DeviceConfig::default()).with_input_fn(input);
+        if recording {
+            device = device.with_recording();
+        }
+        let audio =
+            AudioEngine::start(&mut device, EngineConfig::default()).map_err(audio_failed)?;
+        Ok(Self {
+            engine,
+            device,
+            audio,
+            microphone,
+            pauses,
+        })
+    }
+
+    /// Holds one conversation, in which these named recordings are what the user says, for at
+    /// most `limit`. `on_event` also gets whether the event ends a turn that had a reply. The
+    /// conversation ends early with the first error of `on_event`.
+    pub(crate) async fn converse(
+        &mut self,
+        recordings: Vec<(String, Vec<f32>)>,
+        limit: Duration,
+        mut on_event: impl FnMut(&EngineEvent, bool) -> Result<(), CliError>,
+    ) -> Result<Reception, CliError> {
+        let stop = CancelToken::new();
+        let progress = RefCell::new(Progress::new());
+        let feed = feed(
+            &mut self.device,
+            recordings,
+            &self.microphone,
+            &self.pauses,
+            limit,
+            &progress,
+            &stop,
+        );
+        let conversation = async {
+            let mut taken = Ok(());
+            let ended = self
+                .engine
+                .run(&mut self.audio, &stop, |event| {
+                    let replied = progress.borrow_mut().follow(&event);
+                    if taken.is_ok() {
+                        taken = on_event(&event, replied);
+                        if taken.is_err() {
+                            stop.cancel();
+                        }
+                    }
+                })
+                .await;
+            stop.cancel();
+            taken?;
+            ended.map_err(failed)
+        };
+        let ((), ended) = futures::join!(feed, conversation);
+        ended?;
+        Ok(progress.into_inner().reception)
+    }
+
+    /// Everything that was played.
+    pub(crate) fn recorded(&mut self) -> Audio {
+        // The device holds back the buffer that is still playing.
+        self.device.advance(TICK);
+        Audio {
+            sample_rate: DeviceConfig::default().sample_rate,
+            samples: self.device.output().to_vec(),
+        }
+    }
+}
+
+/// How the recordings of a conversation were received.
+#[derive(Default)]
+pub(crate) struct Reception {
+    /// The names of the recordings that got no whole reply.
+    pub(crate) unanswered: Vec<String>,
+    /// Something failed, took too long or was lost, or a reply was empty.
+    pub(crate) trouble: bool,
+    /// The conversation was stopped at its limit.
+    pub(crate) late: bool,
+}
+
+/// What the engine has reported so far.
+struct Progress {
+    /// Since when no turn has been open. `None` while one is.
+    idle_since: Option<Instant>,
+    /// The open turn has had some of its reply.
+    replying: bool,
+    /// The recording that plays has got a whole reply.
+    replied: bool,
+    reception: Reception,
+}
+
+impl Progress {
+    fn new() -> Self {
         Self {
-            printer,
-            written: Ok(()),
             idle_since: Some(Instant::now()),
+            replying: false,
             replied: false,
-            trouble: false,
+            reception: Reception::default(),
         }
     }
 
-    fn follow(&mut self, event: &EngineEvent) {
+    /// Whether `event` ends a turn that had a reply.
+    fn follow(&mut self, event: &EngineEvent) -> bool {
+        let mut had_reply = false;
         match event {
             EngineEvent::TurnStarted { .. } => self.idle_since = None,
+            EngineEvent::AgentText { .. } => self.replying = true,
             EngineEvent::TurnEnded { outcome, .. } => {
                 self.idle_since = Some(Instant::now());
+                had_reply = std::mem::take(&mut self.replying);
                 match outcome {
-                    TurnOutcome::Completed if self.printer.replying => self.replied = true,
+                    TurnOutcome::Completed if had_reply => self.replied = true,
                     TurnOutcome::NoSpeech | TurnOutcome::Stopped => {}
-                    _ => self.trouble = true,
+                    _ => self.reception.trouble = true,
                 }
             }
-            EngineEvent::CaptureLost { .. } | EngineEvent::VadFailed { .. } => self.trouble = true,
+            EngineEvent::CaptureLost { .. } | EngineEvent::VadFailed { .. } => {
+                self.reception.trouble = true;
+            }
             _ => {}
         }
-        if self.written.is_ok() {
-            self.written = self.printer.print(event);
-        }
+        had_reply
     }
 }
 
@@ -272,20 +347,19 @@ struct Pauses {
 }
 
 /// Moves the device on in real time and plays the recordings into it, each once the one before
-/// is over. Cancels `stop` at the end, and returns the names of those that got no reply.
+/// is over. Cancels `stop` at the end.
 async fn feed(
     device: &mut FakeDevice,
-    recordings: Vec<(&Path, Vec<f32>)>,
-    microphone: Sender<Vec<f32>>,
-    pauses: Pauses,
-    time_limit: Duration,
-    progress: &RefCell<Progress<'_>>,
+    recordings: Vec<(String, Vec<f32>)>,
+    microphone: &Sender<Vec<f32>>,
+    pauses: &Pauses,
+    limit: Duration,
+    progress: &RefCell<Progress>,
     stop: &CancelToken,
-) -> Result<Vec<String>, CliError> {
+) {
     let rate = f64::from(DeviceConfig::default().sample_rate);
     let mut recordings = recordings.into_iter();
-    let mut playing: Option<&Path> = None;
-    let mut unanswered = Vec::new();
+    let mut playing: Option<String> = None;
     let started = Instant::now();
     let mut moved = started;
     let mut silent_from = started;
@@ -299,16 +373,15 @@ async fn feed(
         let heard = std::mem::replace(&mut moved, now);
         device.advance(now - heard);
         if stop.is_cancelled() {
-            return Ok(unanswered);
-        }
-        if now - started >= time_limit {
-            stop.cancel();
-            return Err(failed(format!(
-                "stopped: the talk reached its limit of {time_limit:?}"
-            )));
+            return;
         }
         let mut progress = progress.borrow_mut();
-        if let Some(path) = playing {
+        if now - started >= limit {
+            progress.reception.late = true;
+            stop.cancel();
+            return;
+        }
+        if let Some(name) = &playing {
             let listening = progress
                 .idle_since
                 .is_some_and(|since| now - since >= pauses.after_reply);
@@ -316,14 +389,14 @@ async fn feed(
                 continue;
             }
             if !std::mem::take(&mut progress.replied) {
-                unanswered.push(path.display().to_string());
+                progress.reception.unanswered.push(name.clone());
             }
         }
-        let Some((path, samples)) = recordings.next() else {
+        let Some((name, samples)) = recordings.next() else {
             stop.cancel();
-            return Ok(unanswered);
+            return;
         };
-        playing = Some(path);
+        playing = Some(name);
         silent_from = now + Duration::from_secs_f64(samples.len() as f64 / rate);
         _ = microphone.send(samples);
     }
