@@ -190,6 +190,10 @@ cargo test --workspace --all-features
 cargo deny check licenses bans sources
 ```
 
+Once a week, [scorecard.yml](.github/workflows/scorecard.yml) also runs the
+[OpenSSF Scorecard](https://github.com/ossf/scorecard) supply-chain checks on
+`main`.
+
 ## Contributing and licence
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
