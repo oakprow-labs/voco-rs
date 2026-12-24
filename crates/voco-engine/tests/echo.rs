@@ -314,6 +314,30 @@ async fn what_waits_for_a_whole_frame_is_lost_with_the_rest() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_far_end_that_waits_for_a_whole_frame_is_lost_too() {
+    // The burst falls into the reply, which goes on after it. The engine has read 47040 samples
+    // of each side, so 294 wait for the rest of a frame. Kept on one side only, they would put
+    // the two out of step, and the end of the agent's voice would be left in.
+    for queues in small_queues() {
+        let (aec, log) = subtracting();
+        let out = Setup {
+            aec: Some(aec.with_frames(RATE, 441)),
+            echo: 1.0,
+            queues,
+            burst: Some((2950, 110)),
+            ..talking()
+        }
+        .run(5000)
+        .await;
+        assert_eq!(out.outcomes(), [TurnOutcome::Completed], "{queues:?}");
+        assert_eq!(stretches(&log).len(), 2, "{queues:?}");
+        let cleaned = log.cleaned();
+        let after = &cleaned[2500 * 16..];
+        assert!(after.iter().all(|sample| *sample == 0.0), "{queues:?}");
+    }
+}
+
 fn broken(index: u64) -> f32 {
     match index / 16 {
         500..600 | 800..810 | 1500..2000 => f32::NAN,
