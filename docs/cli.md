@@ -86,7 +86,7 @@ their limits and licences.
   An error about the command line leaves out what stands before an `@` and after a
   `?` in an address. Of an argument with an `=`, such as `VOCO_LLM_API_KEY=...` after
   `voco talk`, it leaves out all that follows the `=`. An argument without these is
-  shown as it is, even if it is a key.
+  shown as it is, even if it is a key. So is the name of a file that cannot be used.
 - **An `http://` address is not encrypted.** The key and the words can be read on
   the way, so use it only for a server on your own machine or network.
 
