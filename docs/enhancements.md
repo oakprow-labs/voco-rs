@@ -32,7 +32,12 @@ gaps were closed by #68 to #73 and #76 to #78.
 ### Gain ducking instead of pausing
 
 **Limit.** Speech over the agent pauses playback (M8); the spec also allows
-ducking, lowering the volume while the overlap is classified.
+ducking, lowering the volume while the overlap is classified. In
+`FullDuplexEngine` the pause lasts from the moment the sound is confirmed until
+its transcript is complete, about 380 ms after it ends: 320 ms until the
+detector reports the end, then the speech-to-text stage. A backchannel of half a
+second to a second should silence the agent for 0.8 to 1.2 s. That is an
+estimate, not a measurement with real speech.
 
 **When it matters.** When pauses on coughs and backchannels sound choppy in
 user tests.
@@ -42,22 +47,6 @@ whether audio played while ducked counts as heard (recommended only after
 user tests); keep pausing (current).
 
 **Source.** [api-m8.md](api-m8.md), "Duck"; spec section 3.6 step 1.
-
-### A short word whose transcript arrives after the speech stops
-
-**Limit.** A wordless sound shorter than `min_speech_ms` is noise as soon as
-the VAD reports the stop, and playback resumes. If the STT then delivers a
-short word for it ("stop"), `Conversation::overlap` ignores it, because the
-pause is over.
-
-**When it matters.** With an STT whose transcript lags the VAD stop by more
-than a few tens of milliseconds.
-
-**Options.** Wait a short grace time after the stop for words before calling
-a short sound noise (recommended, once STT lag is measured in M6/M9); treat a
-late transcript in `AgentSpeaking` as a new overlap; keep the current rule.
-
-**Source.** [api-m8.md](api-m8.md), "Rules".
 
 ### Smart Turn backend for the end-of-turn model
 
@@ -467,8 +456,8 @@ every frame the canceller refuses, a single one included. Until the canceller ha
 adapted again, some echo gets through. On a synthetic echo `SonoraAec` took it
 down by 31 dB over the first second after a reset, against 45 dB later.
 
-**When it matters.** With barge-in: the agent may then hear itself and stop. With a
-sound card or a voice that now and then gives a sample that is not a number, it
+**When it matters.** During a reply: the agent may then hear itself, and pause or
+stop. With a sound card or a voice that now and then gives a sample that is not a number, it
 happens each time.
 
 **Options.** Keep the canceller, and give both sides silence for as long as the gap
@@ -491,6 +480,88 @@ speakers.
 first such program; it only adds); the program wraps both in an enum of its own.
 
 **Source.** The pull request of the full-duplex engine's first part.
+
+### A backchannel the speech-to-text stage gets wrong ends the reply
+
+**Limit.** `FullDuplexEngine` knows a backchannel by its words. WeNet wrote "and mi"
+for "mm-hm" and "ye" for "yeah" in a trial, which are no listed backchannels, so
+they would end the reply. It also invented a word in 13 of 400 runs over clean
+speech, and one invented word is enough to make an interruption of a cough. The
+engine's tests use scripted transcripts, so they do not show this.
+
+**When it matters.** With WeNet, which is there for the time being, and with any
+other stage that gets short words wrong.
+
+**Options.** Measure it with recorded backchannels and coughs once the real
+speech-to-text stage is chosen (recommended); add the usual mistakes of a stage to
+`OverlapConfig::backchannels`; ask for a second word before a short sound counts as
+an interruption, after which "stop" no longer stops the agent.
+
+**Source.** The pull request that made the engine listen during replies; "WeNet: an
+invented word at the end" above.
+
+### Words that interrupt the agent are not answered
+
+**Limit.** An interruption ends the reply, and that is all: what the user said is in
+no transcript event and not in the history, and the rest of it is ignored until
+they pause. They have to say it again.
+
+**When it matters.** In every real conversation with interruptions.
+
+**Options.** The interruption becomes the next turn, with the speech-to-text run
+that is already open (recommended; it is the next part of this work); the user
+repeats it, as now.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### Some words over a reply are not heard
+
+**Limit.** If the user speaks again before the transcript of their last sound over
+the reply is there, the first sound is judged by the words known by then, and its
+run is dropped. The core can count two such sounds as one; the engine does not use
+that. And speech that goes on after its sound has held the reply up for the longest
+time, 2.5 s, is not heard at all until there is a pause in it.
+
+**When it matters.** The first with a speech-to-text stage that takes longer to
+finish than the detector takes to confirm a sound, 96 ms by default. WeNet took 55
+to 75 ms. The second when a voice in the background is followed by the user's own
+without a pause.
+
+**Options.** Join the texts of both runs and judge them as one sound (recommended,
+together with an interruption by a short word, which needs the same); start a new
+run for a sound that goes on, once the reply has played for a while.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### An interruption cuts the voice off without a fade
+
+**Limit.** The reply stops between two samples when it pauses, and starts again the
+same way. Spec 3.6 step 3 asks for a short fade when an interruption flushes the
+audio. A cut in a loud vowel can click.
+
+**When it matters.** On real speakers, where it has not been listened to yet.
+
+**Options.** A fade of a few milliseconds in `PlaybackBuffer`, on pause and on resume
+(recommended; it has to say whether the faded samples count as played); keep the cut.
+
+**Source.** The pull request that made the engine listen during replies.
+
+### The pause takes most of the time an interruption may take
+
+**Limit.** The reply pauses when the detector has confirmed the sound, 30 to 98 ms
+after it began with the settings measured so far, and the device then still plays
+what it holds, about 30 ms. The spec allows 150 ms. The core counts the length of
+the sound from the pause, so `min_speech_ms` is really that much longer.
+
+**When it matters.** With a longer `min_speech` in `EndpointerConfig`, larger device
+buffers, or Bluetooth.
+
+**Options.** Measure it on real speakers before anything is changed (recommended);
+pause at the first voiced frame and resume if it was nothing, which makes the voice
+stutter at every noise.
+
+**Source.** The pull request that made the engine listen during replies; spec
+section 4.
 
 ## Text-to-speech
 

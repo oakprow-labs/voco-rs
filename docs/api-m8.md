@@ -34,4 +34,4 @@ The two knobs and their meaning come from spec 3.6. The values are ours: 3 words
 
 ## Not in M8
 
-Gain ducking; a learned classifier (open question 6); a clock in the engine that sends `Tick`; wiring the VAD (`voco-vad`) and the STT to `Conversation::overlap` in the engine; non-English backchannel lists.
+Gain ducking; a learned classifier (open question 6); non-English backchannel lists. The clock that sends `Tick`, and the wiring of the VAD and the STT to `Conversation::overlap`, came later with `FullDuplexEngine`: see [api-m7.md](api-m7.md), "Part 4".

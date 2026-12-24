@@ -84,7 +84,7 @@ Not covered: double talk. A synthetic near-end voice over an echo came back 4 to
 
 ## Part 3: the engine, `FullDuplexEngine` (provisional)
 
-`voco-engine` runs the far-end tap, the reframers and an `Aec` between the microphone and everything that listens to it. It still ignores the user during replies; barge-in comes on top. The names wait for the owner.
+`voco-engine` runs the far-end tap, the reframers and an `Aec` between the microphone and everything that listens to it. Listening during replies is part 4. The names wait for the owner.
 
 | Item | Choice | Rejected alternative, and why |
 |---|---|---|
@@ -97,4 +97,25 @@ Not covered: double talk. A synthetic near-end voice over an echo came back 4 to
 
 Measured once with `SonoraAec` on a synthetic echo (low-passed noise, 40 ms late and half as loud), in audio that had piled up while nobody read it: one frame of each side in turn kept the echo 44 to 45 dB down, however long the pause was (0.1 s to 2 s). The whole far end first and then the whole capture did the same up to 0.5 s, but took the echo down by only 5 dB after a pause of 1 s, and by 3 to 5 dB after one of 2 s. After a reset the echo was 31 dB down over the first second and 42 dB from the third.
 
-Tests: `crates/voco-engine/tests/echo.rs` (order, burst, uneven sides, frame lengths 1, 100, 160, 441 and 4000, own voice removed at 16, 44.1 and 48 kHz, gaps on each side while listening, hearing and replying, refusals, rates and lengths refused) and `full_duplex.rs`, which runs every test of the half-duplex engine again with `PassthroughAec`.
+Tests: `crates/voco-engine/tests/echo.rs` (order, burst, uneven sides, frame lengths 1, 100, 160, 441 and 4000, own voice removed at 16, 44.1 and 48 kHz, gaps on each side while listening, hearing and replying, refusals, rates and lengths refused) and `full_duplex.rs`, which runs every test that holds for both engines again with `PassthroughAec`.
+
+## Part 4: listening during replies (provisional)
+
+`FullDuplexEngine` hears the user while the agent speaks. A sound over the reply pauses playback and gets a speech-to-text run of its own; `Conversation::overlap` (M8) says what it is. Noise and backchannels resume the reply. An interruption ends the turn; making it the next turn is not done yet. The names wait for the owner.
+
+| Item | Choice | Rejected alternative, and why |
+|---|---|---|
+| Names | `EngineOptions::overlap: OverlapConfig`, `EngineOptions::overlap_stt_limit` (default 500 ms, zero is refused), `EngineEvent::Overlap { turn_id, class }`, `TurnOutcome::Interrupted`; `Endpointer::pending_silence()` in `voco-vad` | `TurnOutcome::Stopped` for an interruption: it means the caller stopped the engine. A `Transcript` event for the words over a reply: it would replace the transcript of the turn's own question |
+| Pause | As soon as the endpointer confirms the sound. `Conversation` counts overlap time from there, not from when the sound began, 30 to 98 ms earlier | Counting from the beginning: 500 ms would mean less speech with one detector setting than with another, and M8's tests count from the pause |
+| End of the run | The run's audio closes when the endpointer reports the end of the sound | After the end-of-turn hold (600 ms), as for a turn: the reply would stand still for that much longer, and WeNet gives a short word only once the audio closes |
+| The stop waits | `Conversation` gets the stop only once the run has ended or `overlap_stt_limit` has passed, with the time at which the sound ended. Until then its time stands still, also during the silence that the endpointer needs to report the end | Passing the stop at once: a short word would come too late and count as noise. Passing time on: the silence would count as speech and take a short sound past `min_speech_ms` |
+| No words | If the run has ended without words, the sound is noise at once, however long it was. The 2 s timeout is for a sound or a run that has not ended | Waiting out the timeout as M8's rule 6 says: no words can come any more, so it would only keep the agent silent |
+| Endless sound | Closed after `min_speech_ms` and `resume_timeout_ms` together | Waiting for its end: a voice in the background that began with "yeah" would hold the reply for ever |
+| Beginning of a backchannel | A transcript that is not complete and may still become a listed backchannel ("a" of "a ha", "yeah o" of "yeah okay") counts as no words yet | Ignoring every partial: real interruptions would wait for the end of the speech. A list of prefixes in `OverlapConfig`: the caller would have to keep two lists in step |
+| Limits | `max_reply` and `playback_limit` stand still during a pause; the limits of the middle and of the voice run on | Counting the pause: `playback_limit` is as long as the timeout, so an unexplained sound would always fail the turn |
+| Errors | While the run gets audio, lost audio, a refused frame, a detector error or a microphone that stops fails the turn, as when the user speaks in their own turn. So does an error of the speech-to-text stage as long as its run lasts. Otherwise they are only reported | Going on with the reply: the user's words would be lost without a sign |
+| Nothing left to play | If all of the reply has played when the sound is confirmed, the turn is complete and the sound is the next turn | A pause with nothing to resume |
+| Second sound | A sound that starts before the first one's transcript is there gets its own run. The first is judged by what is known | Joining both texts: it needs the same change as an interruption by a short word, so it comes with that |
+| `listen_delay` | Not used: the canceller takes the end of the reply out | Using it: the first words of a quick answer would be lost |
+
+Tests: `crates/voco-engine/tests/overlap.rs`. Known limits are in [enhancements.md](enhancements.md), "Full duplex".
