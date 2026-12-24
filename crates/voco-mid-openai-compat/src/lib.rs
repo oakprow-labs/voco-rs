@@ -127,6 +127,8 @@ impl fmt::Debug for OpenAiCompatConfig {
 ///
 /// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it are joined with a newline, also with the text to answer, because some models refuse two messages of one role in a row.
 ///
+/// A reply that the content filter of the server stopped (`finish_reason` `content_filter`) ends in [`MidOutput::Error`], which names the reason. Text that came before it is not an answer. A reply that reached a length limit (`length`) ends in [`MidOutput::Done`] like a whole one.
+///
 /// A run has no time limit of its own, because a model may think for long: it waits for as long as the server keeps the connection open. The caller must set a limit, and end the run with its [`CancelToken`] or drop the stream. Only the body of an answer with an error status is read for no longer than 1 s.
 pub struct OpenAiCompatMid {
     config: OpenAiCompatConfig,
@@ -258,6 +260,9 @@ fn message(role: &str, text: &str) -> String {
     format!(r#"{{"role":{},"content":{}}}"#, json!(role), json!(text))
 }
 
+const FILTERED: &str =
+    "the server's content filter stopped the reply (finish_reason content_filter)";
+
 #[derive(Default)]
 struct Chunks {
     usage: Usage,
@@ -281,7 +286,11 @@ impl Protocol for Chunks {
                 usage["completion_tokens"].as_u64().unwrap_or(0),
             );
         }
-        match chunk["choices"][0]["delta"]["content"].as_str() {
+        let choice = &chunk["choices"][0];
+        if choice["finish_reason"] == "content_filter" {
+            return Item::Fail(FILTERED.into());
+        }
+        match choice["delta"]["content"].as_str() {
             Some(text) if !text.is_empty() => Item::Text(text.to_owned()),
             _ => Item::Skip,
         }

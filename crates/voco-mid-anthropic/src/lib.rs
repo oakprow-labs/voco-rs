@@ -38,7 +38,7 @@ pub struct AnthropicConfig {
     pub api_key: Option<String>,
     /// The system prompt sent with each request. None is sent when it is `None`.
     pub system: Option<String>,
-    /// The `max_tokens` value sent with each request.
+    /// The `max_tokens` value sent with each request. The model cuts off a reply that would be longer, and the run does not tell.
     pub max_tokens: u32,
     /// The `anthropic-version` header value.
     pub api_version: String,
@@ -152,6 +152,8 @@ impl fmt::Debug for AnthropicConfig {
 /// A [`Mid`] that sends each user text to the Anthropic Messages API as a streaming request and yields the reply as text deltas and a final usage count.
 ///
 /// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it stay apart, as the API combines them itself.
+///
+/// A reply that the model refused (`stop_reason` `refusal`) ends in [`MidOutput::Error`], which names the reason. Text that came before it is not an answer. A reply that was cut off, at [`max_tokens`](AnthropicConfig::max_tokens) or because the context window is full, ends in [`MidOutput::Done`] like a whole one.
 ///
 /// A run has no time limit of its own, because a model may think for long: it waits for as long as the server keeps the connection open. The caller must set a limit, and end the run with its [`CancelToken`] or drop the stream. Only the body of an answer with an error status is read for no longer than 1 s.
 pub struct AnthropicMid {
@@ -313,6 +315,10 @@ impl Protocol for Events {
                 }
             }
             Some("message_delta") => {
+                let delta = &event["delta"];
+                if delta["stop_reason"] == "refusal" {
+                    return Item::Fail(refusal(&delta["stop_details"]));
+                }
                 if let Some(tokens) = event["usage"]["output_tokens"].as_u64() {
                     self.usage.output_tokens = tokens;
                 }
@@ -323,6 +329,18 @@ impl Protocol for Events {
             _ => Item::Skip,
         }
     }
+}
+
+/// Says that the model refused, with the category and the explanation if the API gives them.
+fn refusal(details: &Value) -> String {
+    let mut message = "the model refused to answer (stop_reason refusal)".to_owned();
+    for given in [&details["category"], &details["explanation"]] {
+        if let Some(text) = given.as_str() {
+            message.push_str(": ");
+            message.push_str(text);
+        }
+    }
+    message
 }
 
 fn error_message(error: &Value) -> String {
