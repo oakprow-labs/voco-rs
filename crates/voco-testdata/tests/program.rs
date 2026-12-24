@@ -5,6 +5,7 @@
 mod common;
 
 use std::fs;
+use std::io;
 use std::process::Command;
 
 use common::TempDir;
@@ -48,4 +49,12 @@ fn each_clip_that_fails_is_named_and_the_exit_code_is_1() {
     let last =
         format!("voco-fetch: {count} of {count} clips failed. Run it again to ask only for those");
     assert_eq!(lines.collect::<Vec<_>>(), [last]);
+}
+
+#[test]
+fn a_closed_error_output_is_no_panic() {
+    let cache = TempDir::new();
+    let (_, closed) = io::pipe().expect("a pipe");
+    let status = program(&cache).stderr(closed).status().expect("it runs");
+    assert_eq!(status.code(), Some(1));
 }
