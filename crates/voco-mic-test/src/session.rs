@@ -169,9 +169,6 @@ struct Open {
     name: String,
     format: Format,
     tape: Tape,
-    /// From the rate of the microphone to `model_rate`.
-    resampler: Resampler,
-    model_rate: u32,
 }
 
 struct Round {
@@ -294,27 +291,19 @@ impl Session<'_> {
     /// Opens and starts a microphone. `None` if that fails, which has then been shown.
     fn open(&mut self, name: &str) -> Result<Option<Open>, End> {
         let opened = self.microphones.open(name).and_then(|format| {
-            let rate = format.sample_rate;
-            let model_rate = accepted_rate(self.model.stt, rate);
-            let resampler = Resampler::new(rate, model_rate)?;
-            let tape = Tape::new(LONGEST_SECONDS * rate as usize);
+            // Fails now, and not at the first recording, if the rate cannot be converted.
+            to_accepted_rate(self.model.stt, format.sample_rate)?;
+            let tape = Tape::new(LONGEST_SECONDS * format.sample_rate as usize);
             self.microphones.start(tape.sink())?;
-            Ok(Open {
-                name: name.into(),
-                format,
-                tape,
-                resampler,
-                model_rate,
-            })
+            Ok((format, tape))
         });
-        let opened = match opened {
+        let (format, tape) = match opened {
             Ok(opened) => opened,
             Err(error) => {
                 writeln!(self.out, "{name} does not open: {}", reason(error))?;
                 return Ok(None);
             }
         };
-        let format = opened.format;
         writeln!(self.out, "Using {name}: {format}.")?;
         if format.sample_rate < USUAL_RATE {
             writeln!(
@@ -331,7 +320,8 @@ impl Session<'_> {
                  distortion of it is not noticed."
             )?;
         }
-        Ok(Some(opened))
+        let name = name.into();
+        Ok(Some(Open { name, format, tape }))
     }
 
     /// Records from one Enter to the next, and gives the sound as the model gets it. `None` if
@@ -367,9 +357,10 @@ impl Session<'_> {
         if problems.iter().any(|problem| problem.is_unusable()) {
             return Ok(None);
         }
-        let mut sound = microphone.resampler.process(&samples)?;
-        sound.extend(microphone.resampler.finish()?);
-        Ok(Some(AudioFrame::new(sound, microphone.model_rate)))
+        let (mut resampler, model_rate) = to_accepted_rate(self.model.stt, rate)?;
+        let mut sound = resampler.process(&samples)?;
+        sound.extend(resampler.finish()?);
+        Ok(Some(AudioFrame::new(sound, model_rate)))
     }
 
     /// Has one line read until the reader is content with it, and adds it to the round.
@@ -499,13 +490,14 @@ fn in_words(comparison: &Comparison) -> String {
     format!("{wrong} of {said} words wrong: {}", changes.join(", "))
 }
 
-/// The rate at which the stage gets the sound of a microphone at `rate`.
-fn accepted_rate(stt: &dyn Stt, rate: u32) -> u32 {
+/// What converts one recording at `rate` to a rate that the stage accepts, and that rate.
+fn to_accepted_rate(stt: &dyn Stt, rate: u32) -> Result<(Resampler, u32), AudioError> {
     let accepted = stt.capabilities().sample_rates;
-    match accepted.first() {
+    let wanted = match accepted.first() {
         Some(&first) if !accepted.contains(&rate) => first,
         _ => rate,
-    }
+    };
+    Ok((Resampler::new(rate, wanted)?, wanted))
 }
 
 /// Everything the stage hears in one recording.
