@@ -85,7 +85,7 @@ their limits and licences.
 
 `voco bench` plays the ten LibriSpeech test clips to the same engine and prints how
 long each step took between the end of your turn and the first sound of the reply.
-Get the clips once (63 MB with the other test clips), then run it with the models set
+Get the clips once (65 MB with the other test clips), then run it with the models set
 up as above:
 
 ```bash

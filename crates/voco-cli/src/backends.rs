@@ -97,7 +97,7 @@ fn about_tts(real: bool, threads: Option<usize>) -> String {
     if !real {
         return "Text-to-speech: a stand-in, so its row is not that of a model".into();
     }
-    // What rayon takes when nothing is set.
+    // The model computes on the threads of the crate `xn`, which counts them like rayon.
     let every = || available_parallelism().map_or(1, NonZeroUsize::get);
     let threads = counted(threads.unwrap_or_else(every));
     let slow = if BUILT_WITHOUT_AVX2 {
