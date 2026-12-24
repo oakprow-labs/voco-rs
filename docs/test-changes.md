@@ -160,3 +160,16 @@ the burst that loses audio before the engine looks again comes at 3055 ms (it wa
 3045 ms), and the next turn starts at 3160 ms (it was 3150 ms). At 3045 ms the
 microphone would still be ignored and nothing would be lost. What the test checks
 is unchanged: one `CaptureLost`, and the speech goes on in a new turn.
+
+## The `voco` command: real models are no longer refused
+
+`crates/voco-cli/tests/program.rs` lost
+`real_models_are_refused_until_they_are_built_in`, which checked that `--stt-dir`,
+`--tts-dir` and `--llm-url` ended the program. They work now; what they do is in
+`tests/backends.rs` and `tests/real_models.rs`.
+
+`voco_cli::run` takes a function that looks up environment variables, so the calls in
+that file pass one. The help must also name the three variables. No other
+expected value changed. The helpers `voco`, `binary` and `write_speech` moved to
+`tests/support/mod.rs`; the first two now take the variables to set, so that those of
+the person who runs the tests change nothing.
