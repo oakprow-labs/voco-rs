@@ -2,12 +2,12 @@ mod common;
 
 use common::{spoken, tone};
 use voco_mic_test::Problem::{Clipped, EndCut, PureSilence, Quiet, StartCut, TooShort};
-use voco_mic_test::{Problem, check};
+use voco_mic_test::{Problem, above_background_db, check};
 
 const RATE: u32 = 48_000;
 
 fn problems(samples: &[f32]) -> Vec<Problem> {
-    check(samples, RATE).problems
+    check(samples, RATE)
 }
 
 fn amplitude(db: f32) -> f32 {
@@ -17,7 +17,7 @@ fn amplitude(db: f32) -> f32 {
 #[test]
 fn a_line_read_well_has_no_problems_at_any_usual_rate() {
     for rate in [8_000, 16_000, 24_000, 44_100, 48_000, 96_000] {
-        assert_eq!(check(&spoken(rate), rate).problems, [], "{rate}");
+        assert_eq!(check(&spoken(rate), rate), [], "{rate}");
     }
 }
 
@@ -100,8 +100,9 @@ fn the_distance_between_speech_and_background_is_measured() {
         tone(RATE, 1.0, amplitude(-25.0)),
     ]
     .concat();
-    let above = check(&samples, RATE).above_background_db;
+    let above = above_background_db(&samples, RATE);
     assert!((above - 35.0).abs() < 0.2, "{above}");
+    assert_eq!(above_background_db(&samples[..100], RATE), 0.0);
 }
 
 /// 100 frames from -100 to -50.5 dB, half a dB apart. The background is the 10th
@@ -114,7 +115,7 @@ fn one_frame_in_ten_is_background_and_one_in_twenty_is_louder_than_speech() {
         .collect();
     frames.rotate_left(30);
     let samples = frames.concat();
-    let above = check(&samples, RATE).above_background_db;
+    let above = above_background_db(&samples, RATE);
     assert!((above - 42.5).abs() < 0.1, "{above}");
 }
 

@@ -345,6 +345,24 @@ fn a_round_gives_the_average_level_of_its_lines() {
     assert!(summary(&printed).contains("voice about 36 dB above"));
 }
 
+/// A model at 16 kHz does not hear a whistle at 12 kHz, so for it the background is still quiet.
+#[test]
+fn the_level_is_that_of_the_sound_the_model_gets() {
+    fn with_whistle(rate: u32) -> Vec<f32> {
+        assert_eq!(rate, 48_000);
+        let whistle = [0.0, 0.05, 0.0, -0.05].into_iter().cycle();
+        let both = spoken(rate).into_iter().zip(whistle);
+        both.map(|(voice, whistle)| voice + whistle).collect()
+    }
+    for (model_rate, shown) in [(16_000, 46), (48_000, 12)] {
+        let steps = [&BEGIN[..], &[ENTER, (Some(with_whistle), ""), ENTER]].concat();
+        let stt = FakeStt::perfect(1).with_rates(&[model_rate]);
+        let (_, printed) = run_test(&studio(), &stt, steps);
+        let level = format!("voice about {shown} dB above");
+        assert!(summary(&printed).contains(&level), "{printed}");
+    }
+}
+
 #[test]
 fn a_line_that_the_model_ends_in_several_parts_is_heard_whole() {
     let steps = [&BEGIN[..], &LINE].concat();
