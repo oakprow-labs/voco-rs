@@ -55,8 +55,8 @@ Overall score: 57%.
 |---|---|---|---|---|
 | Core and turns | `Stt`, `Mid` and `Tts` traits, `Capabilities` and the scripted fakes | M1 | verified | `crates/voco-core/tests/fakes.rs:48` |
 | Core and turns | Conversation harness: a text middle gets STT and TTS inserted, an audio one does not | M1 | verified | `crates/voco-core/tests/conversation.rs:14` |
-| Core and turns | Event bus numbering events by turn and sequence | M2 | verified | `crates/voco-core/tests/bus.rs:7` |
-| Core and turns | Turn manager state machine | M2 | verified | `crates/voco-core/tests/turns.rs:23` |
+| Core and turns | Event bus numbering events by turn and sequence | M2 | verified | `crates/voco-core/tests/bus.rs:7`, `crates/voco-core/tests/bus.rs:22` |
+| Core and turns | Turn manager state machine | M2 | verified | `crates/voco-core/tests/turns.rs:23`, `crates/voco-core/tests/turns.rs:118`, `crates/voco-core/tests/turns.rs:163` |
 | Core and turns | Cancelling a turn drops its late events | M2 | verified | `crates/voco-core/tests/cancellation.rs:43` |
 | Core and turns | Text chunker: the middle's text is split into phrases for a batch TTS, and no words are lost or repeated | M6 | verified | `crates/voco-core/tests/chunker.rs:43`, `crates/voco-core/tests/chunker.rs:480` |
 | Core and turns | Half-duplex engine: a spoken conversation over any STT, middle and TTS, and a stop that leaves nothing running, on scripted stages and a virtual clock (its default settings are unmeasured) | M6 | verified | `crates/voco-engine/tests/listening.rs:28`, `crates/voco-engine/tests/replying.rs:16`, `crates/voco-engine/tests/stopping.rs:51` |
@@ -73,8 +73,8 @@ Overall score: 57%.
 | VAD | An open VAD trained on data we disclose, to replace `earshot` | enhancement 4B | missing | none: enhancement 4B is not started |
 | Test data | SHA-256 checksums, against the standard test vector | M4a | verified | `crates/voco-testdata/tests/hash.rs:12` |
 | Test data | Generated clips: length, speech and noise | M4a | verified | `crates/voco-testdata/tests/synth.rs:15` |
-| Test data | WAV and FLAC readers | M4a | verified | `crates/voco-testdata/tests/flac.rs:24` |
-| Test data | Manifest and cache layout, licence allow-list | M4a, M4b | verified | `crates/voco-testdata/tests/bundled.rs:20` |
+| Test data | WAV and FLAC readers | M4a | verified | `crates/voco-testdata/tests/wav.rs:60`, `crates/voco-testdata/tests/flac.rs:24` |
+| Test data | Manifest and cache layout, licence allow-list | M4a, M4b | verified | `crates/voco-testdata/tests/manifest.rs:20`, `crates/voco-testdata/tests/store.rs:18`, `crates/voco-testdata/tests/bundled.rs:20` |
 | Test data | Our own download client (redirects, ranges, caps), against a local scripted server and an independent stdlib Python server | M4b | peer-checked | `crates/voco-testdata/tests/http_stdlib_server.rs:168` |
 | Test data | Pinned real clips fetched and matching their checksums (runs only with `VOCO_REAL_DATA=1`, in the nightly job) | M4b | unchecked | `crates/voco-testdata/tests/bundled_real_fetch.rs:32` |
 | Middles | Anthropic streaming middle: request shape, deltas, usage, against a stdlib Python peer that validates the request and replays the vendor-documented stream, never the real API | M5 | peer-checked | `crates/voco-mid-anthropic/tests/stdlib_peer.rs:99` |
