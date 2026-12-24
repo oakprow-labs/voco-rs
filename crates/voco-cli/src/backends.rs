@@ -334,14 +334,16 @@ mod tests {
         assert!(about_stt(None).starts_with("Speech-to-text: a stand-in, "));
 
         assert!(about_middle(&Middle::Echo).starts_with("Middle: scripted, "));
-        let server = Middle::OpenAiCompat {
+        let server = |system: Option<&str>| Middle::OpenAiCompat {
             url: "http://me:secret@localhost".into(),
             model: "small".into(),
-            system: Some("Be brief.".into()),
+            system: system.map(Into::into),
         };
+        let small = "Middle: the language model small on an OpenAI-compatible server";
+        assert_eq!(about_middle(&server(None)), small);
         assert_eq!(
-            about_middle(&server),
-            "Middle: the language model small on an OpenAI-compatible server"
+            about_middle(&server(Some("Be brief."))),
+            format!("{small}, with instructions")
         );
 
         assert!(about_tts(false, Some(2)).starts_with("Text-to-speech: a stand-in, "));

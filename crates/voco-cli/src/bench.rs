@@ -253,10 +253,18 @@ mod tests {
 
     #[test]
     fn the_flags_choose_the_stages() {
-        let (options, stages) = built(&["--llm-url", "http://localhost", "--llm-model", "small"]);
-        let header = header(&options, &stages.unwrap(), &[]);
-        let middle = "\n- Middle: the language model small on an OpenAI-compatible server\n";
-        assert!(header.contains(middle), "{header}");
+        let server = ["--llm-url", "http://localhost", "--llm-model", "small"];
+        for (more, end) in [
+            (&[][..], ""),
+            (&["--system", "Be brief."], ", with instructions"),
+        ] {
+            let (options, stages) = built(&[&server, more].concat());
+            let header = header(&options, &stages.unwrap(), &[]);
+            let middle = format!(
+                "\n- Middle: the language model small on an OpenAI-compatible server{end}\n"
+            );
+            assert!(header.contains(&middle), "{header}");
+        }
         for (flag, stage) in [
             ("--stt-dir", "speech-to-text"),
             ("--tts-dir", "text-to-speech"),
