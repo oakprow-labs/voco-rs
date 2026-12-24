@@ -7,6 +7,13 @@ use voco_core::{OverlapConfig, OverlapInput};
 use crate::EngineOptions;
 use crate::hearing::Hearing;
 
+/// The settings that the conversation gets. It never reaches a timeout of `u64::MAX`, not even
+/// where [`Overlap::report`] ends every wait.
+pub(crate) fn for_conversation(config: &OverlapConfig) -> OverlapConfig {
+    let timeout = config.resume_timeout_ms().min(u64::MAX / 2);
+    config.clone().with_resume_timeout_ms(timeout)
+}
+
 /// Keeps playback paused until it is dropped.
 pub(crate) struct Pause(PlaybackBuffer);
 

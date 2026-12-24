@@ -17,7 +17,7 @@ use voco_vad::{TurnEndDecision, Vad, VadEvent};
 
 use crate::hearing::{Hearing, stt_failed};
 use crate::microphone::{Echo, Gap, Microphone};
-use crate::overlap::{Overlap, Pause};
+use crate::overlap::{Overlap, Pause, for_conversation};
 use crate::parts::Parts;
 use crate::reply::{Item, Reply};
 use crate::{EngineEvent, EngineStage, TurnOutcome};
@@ -120,7 +120,9 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             playback_rate: audio.playback_sample_rate(),
             full_duplex: echo.is_some(),
             talk: Talk {
-                conversation: Conversation::with_overlap_config(engine.options.overlap.clone()),
+                conversation: Conversation::with_overlap_config(for_conversation(
+                    &engine.options.overlap,
+                )),
                 events: Vec::new(),
                 tracer: LatencyTracer::new(clock.clone(), NonZeroUsize::MIN),
                 clock,
