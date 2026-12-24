@@ -643,10 +643,10 @@ speculative TTS to direct `Speculator` users.
 **Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take the earlier
 turns per request, as `MidInput::History`, but tools only from `tools(..)` on
 their config. A `Mid` is built once, so its tools cannot change from turn to
-turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` sends
-the history; `Conversation` does not add it to the input it returns, so another
-caller has to send it itself. The Anthropic crate does not read
-`cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
+turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` and
+`FullDuplexEngine` send the history; `Conversation` does not add it to the input
+it returns, so another caller has to send it itself. The Anthropic crate does not
+read `cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
 
 **When it matters.** When the tools on offer depend on the conversation. The
 caller must then rebuild the Mid, which is cheap but drops the HTTP client.
@@ -1098,6 +1098,9 @@ audio plays, which needs a WAV writer that fills in the length at the end and a
 **Source.** The pull request that added `voco-cli`.
 
 ## Engine
+
+`HalfDuplexEngine` and `FullDuplexEngine` share their handling of a turn, so an
+entry here that names only the first holds for both.
 
 ### A stage that blocks its poll holds up the engine
 
