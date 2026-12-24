@@ -5,7 +5,8 @@ use voco_vad::{EndpointerConfig, HoldConfig};
 
 const MAX_PRE_ROLL: Duration = Duration::from_secs(5);
 
-/// Settings of a [`HalfDuplexEngine`](crate::HalfDuplexEngine).
+/// Settings of a [`HalfDuplexEngine`](crate::HalfDuplexEngine) or a
+/// [`FullDuplexEngine`](crate::FullDuplexEngine).
 ///
 /// Build one from [`Default`] and the `with_*` setters. The limits are checked every 10 ms and
 /// a wait ends once it has lasted the limit or longer. None of the defaults has been measured

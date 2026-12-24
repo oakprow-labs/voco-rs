@@ -43,7 +43,12 @@ pub enum EngineEvent {
         /// The detector's error.
         error: Error,
     },
-    /// Audio was lost between turns, because the engine was held up for longer than the capture queue lasts. Speech in it was not heard.
+    /// The echo canceller refused audio while the user was not speaking. What was captured just then is not heard, and the canceller starts afresh. Reported once until it cleans audio again.
+    AecFailed {
+        /// The canceller's error.
+        error: Error,
+    },
+    /// Audio was lost between turns, because the engine was held up for longer than the capture queue lasts, or the far-end queue in a [`FullDuplexEngine`](crate::FullDuplexEngine). Speech in it was not heard.
     CaptureLost {
         /// How many samples were not heard, at [`CAPTURE_SAMPLE_RATE`](voco_audio::CAPTURE_SAMPLE_RATE): those the full queue refused and those still in it, which are dropped too.
         samples: u64,
@@ -82,6 +87,8 @@ pub enum TurnOutcome {
 pub enum EngineStage {
     /// The microphone.
     Capture,
+    /// Echo cancellation, in a [`FullDuplexEngine`](crate::FullDuplexEngine).
+    Aec,
     /// Voice activity detection.
     Vad,
     /// Speech to text.

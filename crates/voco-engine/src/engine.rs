@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use voco_aec::PassthroughAec;
 use voco_audio::AudioEngine;
 use voco_core::{CancelToken, Error, History, Mid, Stt, Tts};
 use voco_vad::Vad;
@@ -67,7 +68,7 @@ impl<V: Vad> HalfDuplexEngine<V> {
         stop: &CancelToken,
         on_event: impl FnMut(EngineEvent),
     ) -> Result<History, Error> {
-        Session::new(&mut self.parts, audio)
+        Session::<V, PassthroughAec>::new(&mut self.parts, audio, None)
             .run(stop, on_event)
             .await
     }

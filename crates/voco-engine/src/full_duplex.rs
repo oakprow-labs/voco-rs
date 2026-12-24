@@ -1,0 +1,75 @@
+use std::sync::Arc;
+
+use voco_aec::Aec;
+use voco_audio::AudioEngine;
+use voco_core::{CancelToken, Error, History, Mid, Stt, Tts};
+use voco_vad::Vad;
+
+use crate::microphone::Echo;
+use crate::parts::Parts;
+use crate::session::Session;
+use crate::{EngineEvent, EngineOptions};
+
+/// Holds a spoken conversation and takes the agent's own voice out of what the microphone hears.
+///
+/// The echo canceller gets everything the speaker plays, silence included, and everything the
+/// microphone captures, for as long as the engine runs. Only what it returns goes to the voice
+/// activity detector and to the speech-to-text stage. With headphones there is no echo, and
+/// [`PassthroughAec`](voco_aec::PassthroughAec) leaves the capture as it is.
+///
+/// **The user cannot interrupt yet.** What the canceller returns is ignored from the end of the
+/// user's turn until [`EngineOptions::listen_delay`] after the reply, so apart from the
+/// canceller this engine behaves like [`HalfDuplexEngine`](crate::HalfDuplexEngine).
+pub struct FullDuplexEngine<V: Vad, A: Aec> {
+    parts: Parts<V>,
+    echo: Echo<A>,
+}
+
+impl<V: Vad, A: Aec> FullDuplexEngine<V, A> {
+    /// Creates an engine over the three stages, a voice activity detector and an echo canceller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unsupported`] if `aec` does not take
+    /// [`CAPTURE_SAMPLE_RATE`](voco_audio::CAPTURE_SAMPLE_RATE), or frames of a length that
+    /// [`Reframer::new`](voco_aec::Reframer::new) accepts, and for everything that
+    /// [`HalfDuplexEngine::new`](crate::HalfDuplexEngine::new) refuses.
+    pub fn new(
+        stt: Arc<dyn Stt>,
+        mid: Arc<dyn Mid>,
+        tts: Arc<dyn Tts>,
+        vad: V,
+        aec: A,
+        options: EngineOptions,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            parts: Parts::new(stt, mid, tts, vad, options)?,
+            echo: Echo::new(aec)?,
+        })
+    }
+
+    /// Holds a conversation on `audio` until `stop` is cancelled, and returns what was said.
+    ///
+    /// What [`HalfDuplexEngine::run`](crate::HalfDuplexEngine::run) says holds here too. The
+    /// engine also reads the far end of `audio`, which nothing else may read while it runs, and
+    /// runs the canceller on the calling task.
+    ///
+    /// Each call resets the canceller. So does a gap on either side, because the canceller needs
+    /// both without gaps: lost audio, and a frame the canceller refuses. Turns do not. The queued
+    /// audio of both sides is dropped at a gap, and a canceller that has to adapt lets some echo
+    /// through until it has.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only if the engine's own turn state is broken.
+    pub async fn run(
+        &mut self,
+        audio: &mut AudioEngine,
+        stop: &CancelToken,
+        on_event: impl FnMut(EngineEvent),
+    ) -> Result<History, Error> {
+        Session::new(&mut self.parts, audio, Some(&mut self.echo))
+            .run(stop, on_event)
+            .await
+    }
+}
