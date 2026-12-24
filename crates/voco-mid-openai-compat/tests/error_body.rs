@@ -1,5 +1,5 @@
 //! An answer with an error status is reported even if its body never ends.
-#![allow(clippy::panic)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 mod common;
 
