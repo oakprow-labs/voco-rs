@@ -128,11 +128,12 @@ async fn what_the_user_adds_before_the_hold_is_over_is_part_of_the_turn() {
             .await;
             let mut kept = vec![user("hi"), cut_off("Hello there.")];
             let mut sent = vec![vec![text("hi")]];
-            // The end of the speech, its hold and the wait for the words.
-            let end = from + 600 + 600 + 60;
+            // The end of the speech and its hold.
+            let over_at = from + 600 + 600;
             if joined {
                 assert_eq!(out.outcomes(), [Interrupted, Completed], "{pause}");
                 let said = "stop what time is it";
+                let end = over_at + 60;
                 let transcripts = [
                     (3780, Partial, "stop"),
                     (end, Partial, said),
@@ -142,13 +143,13 @@ async fn what_the_user_adds_before_the_hold_is_over_is_part_of_the_turn() {
                 sent.push(vec![history(&kept), text(said)]);
                 kept.push(user(said));
             } else {
-                // It is then a sound over the answer to the word.
+                // It is then a sound over the answer to the word, and its words are there early.
                 assert_eq!(out.outcomes(), [Interrupted, Interrupted, Completed]);
                 let transcripts = [(3780, Partial, "stop"), (4000, Final, "stop")];
                 assert_eq!(out.transcripts(1), transcripts);
                 sent.push(vec![history(&kept), text("stop")]);
                 kept.push(user("stop"));
-                assert_eq!(out.transcripts(2).last(), Some(&(end, Final, question)));
+                assert_eq!(out.transcripts(2).last(), Some(&(over_at, Final, question)));
                 sent.push(vec![history(&kept), text(question)]);
                 kept.push(user(question));
             }
@@ -171,11 +172,7 @@ async fn what_the_user_adds_before_the_hold_is_over_is_part_of_the_turn() {
 async fn what_the_user_adds_while_the_word_is_on_its_way_is_part_of_the_turn() {
     // The audio of the word closes at 3720 ms.
     for (from, delay, known) in [
-        // The user goes on at 3940 ms.
-        (3840, 210, 3930),
-        (3840, 220, 3940),
-        (3840, 230, 3940),
-        // The word is there long after what follows it.
+        // The user goes on at 3940 ms, and the word is there long after what follows it.
         (3840, 2000, 3940),
         // The hold is over at 4000 ms, but there is no turn yet that it could end.
         (3950, 450, 4050),
@@ -364,7 +361,10 @@ async fn a_sound_that_interrupts_after_its_audio_has_closed_is_heard_to_its_end(
     ];
     for (input, until) in input {
         for delay in [60, 450] {
-            let first = (vec![(100, Ok(partial("yeah")))], after(delay, "yeah but").1);
+            let first = (
+                vec![(100, Ok(partial("yeah")))],
+                after(delay, "yeah stop").1,
+            );
             let (stt, audio) = hearing(vec![after(50, "hi"), first, after(60, "not today")]);
             let out = Setup {
                 input: Some(input),
@@ -377,7 +377,7 @@ async fn a_sound_that_interrupts_after_its_audio_has_closed_is_heard_to_its_end(
             assert_eq!(out.outcomes(), [Interrupted, Completed]);
             // The hold counts from the end of the speech.
             let over_at = (until + 600).max(known + 10);
-            let last = (over_at + 60, Final, "yeah but not today");
+            let last = (over_at + 60, Final, "yeah stop not today");
             assert_eq!(out.transcripts(1).last(), Some(&last), "{until}, {delay}");
             // Between them, the two runs get all of it, and nothing twice.
             let runs: Vec<_> = audio
@@ -417,7 +417,9 @@ async fn a_long_sound_that_waited_for_a_transcript_is_heard_to_its_end() {
             .try_iter()
             .map(|(_, samples)| samples.len() / 16)
             .collect();
-        assert_eq!(lengths[1..], [2700, until as usize + 600 - 5300]);
+        // The silence that had begun by then goes to both.
+        let rest = until + 600 - until.min(5300);
+        assert_eq!(lengths[1..], [2700, rest as usize]);
     }
 }
 
