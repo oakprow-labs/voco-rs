@@ -713,6 +713,26 @@ async fn speech_that_begins_as_the_reply_ends_is_the_next_turn() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn speech_that_begins_as_the_turn_ends_is_confirmed_as_soon_as_any_other() {
+    // The turn is over at 2600 ms and answered at once. The words interrupt as soon as the sound
+    // is confirmed, which takes 100 ms.
+    for from in [2510, 2550, 2590, 2600, 2610] {
+        let stt = stt(|run, audio| match run {
+            0 => words(audio, vec![], vec![(0, Ok(heard("hi")))]),
+            _ => words(audio, vec![(0, Ok(partial("wait a second")))], vec![]),
+        });
+        let out = Setup {
+            speech: vec![(1000, 2000), (from, 4000)],
+            ..over(0, stt)
+        }
+        .run(4000)
+        .await;
+        let decided = (from + 100, Interruption);
+        assert_eq!(overlaps(&out, 0), [decided], "{from}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn there_is_no_listen_delay_after_a_reply() {
     let out = Setup {
         options: options().with_listen_delay(Duration::MAX),
