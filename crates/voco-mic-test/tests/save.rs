@@ -116,6 +116,16 @@ fn it_says_where_the_recordings_are_and_how_to_delete_them_first_and_last() {
 }
 
 #[test]
+fn it_says_how_to_delete_the_folder_even_if_nothing_was_read() {
+    let scratch = Scratch::new();
+    let folder = SaveFolder::create(&scratch.0.join("voice")).unwrap();
+    let steps = vec![ENTER, (None, "q")];
+    let (_, printed) = run_and_save(&studio(), &FakeStt::perfect(0), Some(&folder), steps);
+    assert!(!printed.contains("copy from here"));
+    assert!(printed.ends_with(&format!("\n{folder}\n")));
+}
+
+#[test]
 fn without_a_folder_it_promises_that_nothing_is_saved() {
     let steps = [&BEGIN[..], &LINE].concat();
     let (_, printed) = run_test(&studio(), &FakeStt::perfect(1), steps);
@@ -170,6 +180,22 @@ fn a_link_into_a_git_work_tree_is_refused() {
     assert!(refusal(&scratch.0.join("link/new")).contains("git"));
     refusal(&scratch.0.join("broken"));
     assert!(scratch.files("repository/empty").is_empty());
+}
+
+/// A link to itself stands for every `.git` that cannot be examined.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_refused_when_nobody_can_tell_whether_git_has_it() {
+    let scratch = Scratch::new();
+    let git = scratch.0.join(".git");
+    std::os::unix::fs::symlink(&git, &git).unwrap();
+    let why = refusal(&scratch.0.join("voice"));
+    let reason = format!(
+        "cannot be used, because {} cannot be examined",
+        git.display()
+    );
+    assert!(why.contains(&reason), "{why}");
+    assert_eq!(scratch.files(""), [".git"]);
 }
 
 /// The command that deletes it has to work from every other folder too.
