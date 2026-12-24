@@ -147,6 +147,25 @@ async fn a_long_utterance_is_ended_at_the_limit() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn audio_that_comes_late_does_not_move_the_end_of_the_speech() {
+    // The user is silent from 2000 ms on, and the turn should be over at 2600 ms. The audio from
+    // 2500 ms on comes only at `returns`, all at once.
+    for (returns, over_at) in [(2590, 2600), (2600, 2610), (2610, 2620), (2800, 2810)] {
+        let out = Setup {
+            device_dies: 2500,
+            device_returns: returns,
+            burst: Some((returns, returns - 2490)),
+            ..Setup::default()
+        }
+        .run(5000)
+        .await;
+        let trace = out.turns()[0].3;
+        assert_eq!(trace.mark(Mark::SpeechEnd), Some(ms(2000)), "{returns}");
+        assert_eq!(trace.mark(Mark::EndpointDecision), Some(ms(over_at)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_transcript_and_the_hint_set_the_hold() {
     let hinted = |p| {
         vec![

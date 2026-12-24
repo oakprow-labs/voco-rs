@@ -340,6 +340,105 @@ async fn the_new_turn_is_timed_on_its_own() {
     assert_eq!(row(&trace, LatencyRow::Total), Some(890));
 }
 
+/// When the user stopped speaking and when their turn was over, for each turn.
+fn ends(out: &Outcome) -> Vec<(u64, u64)> {
+    let turns = out.turns().into_iter();
+    turns
+        .map(|(.., trace)| {
+            [Mark::SpeechEnd, Mark::EndpointDecision]
+                .map(|mark| trace.mark(mark).unwrap().as_millis() as u64)
+        })
+        .map(Into::into)
+        .collect()
+}
+
+/// Hears nothing in the first utterance, `delay` ms after its audio has closed, and "hi" in the
+/// others.
+fn slow_at_first(delay: u64) -> Arc<FakeStt> {
+    stt(move |n, audio| {
+        let (delay, text) = if n == 0 { (delay, "") } else { (50, "hi") };
+        timed(drained(audio), vec![(delay, Ok(heard(text)))])
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_ended_when_the_user_stopped_speaking() {
+    // The first turn is over at 2100 ms, and its transcript is there at 4100 ms. What the user has
+    // said meanwhile is listened to at 4110 ms. A turn is over after 600 ms of silence.
+    for (until, over_at) in [
+        (2900, 4110),
+        (3490, 4110),
+        (3500, 4110),
+        (3510, 4110),
+        (3520, 4120),
+        (4110, 4710),
+        (4120, 4720),
+        (5000, 5600),
+    ] {
+        let out = Setup {
+            speech: vec![(1000, 1500), (2600, until)],
+            ..over(0, slow_at_first(2000))
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.outcomes(), [NoSpeech, Completed]);
+        assert_eq!(ends(&out), [(1500, 2100), (until, over_at)], "{until}");
+        let trace = out.turns()[1].3;
+        let reply = trace.mark(Mark::FirstSpeakerSample).unwrap();
+        assert_eq!(trace.row(LatencyRow::Total), Some(reply - ms(until)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_of_several_turns_that_waited_has_its_own_end_of_speech() {
+    // Every transcript takes 2 s, and the user says something every second.
+    let stt = stt(|_, audio| timed(drained(audio), vec![(2000, Ok(heard("")))]));
+    let out = Setup {
+        speech: vec![(1000, 1500), (2600, 2900), (3600, 3900), (4600, 4900)],
+        ..over(0, stt)
+    }
+    .run(12_000)
+    .await;
+    let expected = [(1500, 2100), (2900, 4110), (3900, 6120), (4900, 8130)];
+    assert_eq!(ends(&out), expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_ends_where_the_longest_utterance_cuts_it_off() {
+    // The limit ends the first turn too, at 2000 ms.
+    let out = Setup {
+        options: options().with_max_utterance(ms(1000)),
+        speech: vec![(1000, 1500), (2600, 9000)],
+        ..over(0, slow_at_first(2000))
+    }
+    .run(5000)
+    .await;
+    assert_eq!(ends(&out), [(1500, 2000), (3600, 4010)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interruption_that_waited_ended_when_the_user_stopped_speaking() {
+    // The transcript of the first turn comes at 4600 ms, and the reply pauses at 4610 ms. The words
+    // interrupt 50 ms later, and all that still waits is listened to at 4670 ms.
+    for (until, over_at) in [(3400, 4670), (4060, 4670), (4070, 4670), (4080, 4680)] {
+        let stt = stt(move |n, audio| match n {
+            0 => timed(drained(audio), vec![(2000, Ok(heard("hi")))]),
+            _ => {
+                let early = vec![(50, Ok(partial("wait a second")))];
+                words(audio, early, vec![(50, Ok(heard("wait a second")))])
+            }
+        });
+        let out = Setup {
+            speech: vec![(1000, 2000), (3200, until)],
+            ..over(0, stt)
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.outcomes(), [Interrupted, Completed]);
+        assert_eq!(ends(&out), [(2000, 2600), (until, over_at)], "{until}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_reply_to_an_interruption_can_be_interrupted() {
     let (stt, _audio) = hearing(&[HI, WAIT, WAIT, WAIT]);
