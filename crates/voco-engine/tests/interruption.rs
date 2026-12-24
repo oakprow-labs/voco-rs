@@ -11,6 +11,7 @@ use support::*;
 use tokio::time::{Instant, sleep};
 use voco_core::{
     HistoryEntry, LatencyRow, Mark, OverlapClass, OverlapConfig, SttEvent, TextKind, TurnId,
+    TurnTrace,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
@@ -340,15 +341,15 @@ async fn the_new_turn_is_timed_on_its_own() {
     assert_eq!(row(&trace, LatencyRow::Total), Some(890));
 }
 
-/// When the user stopped speaking and when their turn was over, for each turn.
+/// When the user stopped speaking and when their turn was over, for each turn with both marks.
 fn ends(out: &Outcome) -> Vec<(u64, u64)> {
-    let turns = out.turns().into_iter();
-    turns
-        .map(|(.., trace)| {
-            [Mark::SpeechEnd, Mark::EndpointDecision]
-                .map(|mark| trace.mark(mark).unwrap().as_millis() as u64)
-        })
-        .map(Into::into)
+    let ends = |trace: TurnTrace| {
+        let at = |mark| trace.mark(mark).map(|at| at.as_millis() as u64);
+        Some((at(Mark::SpeechEnd)?, at(Mark::EndpointDecision)?))
+    };
+    out.turns()
+        .into_iter()
+        .filter_map(|(.., trace)| ends(trace))
         .collect()
 }
 
