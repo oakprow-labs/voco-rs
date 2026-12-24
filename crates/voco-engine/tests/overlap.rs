@@ -275,9 +275,18 @@ async fn a_long_sound_without_a_transcript_gets_the_longer_wait() {
     let slow = hearing(vec![], vec![(900, Ok(heard("stop")))]);
     let out = over(3800, slow).run(9000).await;
     assert_eq!(overlaps(&out, 0), [(5020, Interruption)]);
-    // Once the stage is done and has heard none, there is nothing more to wait for.
-    let out = over(3800, hears("")).run(9000).await;
-    assert_eq!(overlaps(&out, 0), [(4180, Noise)]);
+    // Once the stage is done and has heard none, there is nothing more to wait for, however long
+    // the timeout is.
+    for timeout in [2000, u64::MAX] {
+        let overlap = OverlapConfig::default().with_resume_timeout_ms(timeout);
+        let out = Setup {
+            options: with_overlap(overlap),
+            ..over(3800, hears(""))
+        }
+        .run(9000)
+        .await;
+        assert_eq!(overlaps(&out, 0), [(4180, Noise)], "{timeout}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
