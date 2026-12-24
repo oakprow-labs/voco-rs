@@ -1,7 +1,7 @@
 //! A talk of two turns with the real speech models and a scripted language model. The questions
 //! are spoken by the text-to-speech model, and what it answered is transcribed back.
 //!
-//! It runs on the real clock, for about 15 s, and only where the model files are:
+//! It runs on the real clock, for about 15 s, and only in a release build where the model files are:
 //!
 //! VOCO_STT_WENET_DIR=<directory> VOCO_PHONON_DIR=<directory> \
 //!   RUSTFLAGS="-C target-cpu=x86-64-v3" \
@@ -87,6 +87,10 @@ async fn two_spoken_questions_get_spoken_answers() {
         println!("skipped: VOCO_STT_WENET_DIR and VOCO_PHONON_DIR are not both set");
         return;
     };
+    if cfg!(debug_assertions) {
+        println!("skipped: a debug build is too slow for the models, run with --release");
+        return;
+    }
     let folder = folder("real-models");
     let recording = folder.join("reply.wav");
     let mut line = vec!["talk".into(), "--out".into(), recording.clone().into()];
