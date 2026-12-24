@@ -1573,6 +1573,25 @@ same for the provider's cache); a summary of the old turns written by the model.
 
 **Source.** The conversation memory pull request.
 
+### A refused question stays in the history
+
+**Limit.** When the model refuses to answer, the turn fails, but the question stays in
+the history that the engines send with every later question. Anthropic
+[says](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/handle-streaming-refusals)
+that later requests to the same model then keep getting refusals, and that the refused
+turn should be taken out of the history. The engines cannot do that, because to them a
+refusal is a `MidOutput::Error` like any other.
+
+**When it matters.** In a conversation that goes on after a refusal: the turns after it
+can fail the same way, whatever the user asks.
+
+**Options.** Leave the refused question out of the history (recommended if refusals
+follow each other in real talks; it goes in `voco-engine`, and needs a way to tell a
+refusal from another error, which is new public API); keep it, as now: the caller can
+stop the engine and call `run` again, which starts with an empty history.
+
+**Source.** PR #PRNUM; `Session::answer` in `crates/voco-engine/src/session.rs`.
+
 ### A stop can miss the last buffer the device took
 
 **Limit.** The device's callback takes samples from the playback queue first and
