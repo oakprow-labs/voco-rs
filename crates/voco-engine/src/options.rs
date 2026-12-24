@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use voco_core::{ChunkerConfig, Error};
+use voco_core::{ChunkerConfig, Error, OverlapConfig};
 use voco_vad::{EndpointerConfig, HoldConfig};
 
 const MAX_PRE_ROLL: Duration = Duration::from_secs(5);
@@ -20,18 +20,22 @@ pub struct EngineOptions {
     pub hold: HoldConfig,
     /// How the reply is cut into phrases for the text-to-speech stage.
     pub chunker: ChunkerConfig,
+    /// What a sound over the reply is taken for in a [`FullDuplexEngine`](crate::FullDuplexEngine). Its times count from the moment the reply pauses, which is when the endpointer has confirmed the sound, not from its beginning.
+    pub overlap: OverlapConfig,
     /// Audio from before the speech began that the speech-to-text stage also gets, at most 5 s. Default 300 ms.
     pub pre_roll: Duration,
     /// Length at which an utterance is ended even if the user is still speaking. Default 60 s.
     pub max_utterance: Duration,
     /// Length at which a reply is cut off, from the request to the middle to the last audio played. It ends a middle or a voice that never stops. Default 5 min.
     pub max_reply: Duration,
-    /// How long the microphone stays ignored after a reply has played, so that the end of it is not heard as speech. Default 200 ms.
+    /// How long the microphone of a [`HalfDuplexEngine`](crate::HalfDuplexEngine) stays ignored after a reply has played, so that the end of it is not heard as speech. Default 200 ms.
     pub listen_delay: Duration,
     /// Longest wait for audio from the microphone while the user speaks. Default 2 s.
     pub capture_limit: Duration,
     /// Longest wait for the whole transcript, which is for the speech-to-text stage to end its stream, once the user's turn is over. Words that came before the limit were reported but are not answered. A stage that starts to compute only when the turn is over needs a limit that suits the longest utterance. Default 5 s.
     pub stt_limit: Duration,
+    /// Longest wait for the whole transcript of a sound over the reply in a [`FullDuplexEngine`](crate::FullDuplexEngine), once the sound has stopped. The reply stands still for that long. A short sound with no words by then is taken for noise. Default 500 ms.
+    pub overlap_stt_limit: Duration,
     /// Longest wait for the next text of the reply. Default 15 s.
     pub mid_limit: Duration,
     /// Longest wait for the next audio once the whole reply has been sent, or while the stage takes no more text. Default 10 s.
@@ -46,12 +50,14 @@ impl Default for EngineOptions {
             endpointer: EndpointerConfig::default(),
             hold: HoldConfig::default(),
             chunker: ChunkerConfig::default(),
+            overlap: OverlapConfig::default(),
             pre_roll: Duration::from_millis(300),
             max_utterance: Duration::from_secs(60),
             max_reply: Duration::from_secs(300),
             listen_delay: Duration::from_millis(200),
             capture_limit: Duration::from_secs(2),
             stt_limit: Duration::from_secs(5),
+            overlap_stt_limit: Duration::from_millis(500),
             mid_limit: Duration::from_secs(15),
             tts_limit: Duration::from_secs(10),
             playback_limit: Duration::from_secs(2),
@@ -75,6 +81,12 @@ impl EngineOptions {
     /// Sets [`EngineOptions::chunker`].
     pub fn with_chunker(mut self, chunker: ChunkerConfig) -> Self {
         self.chunker = chunker;
+        self
+    }
+
+    /// Sets [`EngineOptions::overlap`].
+    pub fn with_overlap(mut self, overlap: OverlapConfig) -> Self {
+        self.overlap = overlap;
         self
     }
 
@@ -114,6 +126,12 @@ impl EngineOptions {
         self
     }
 
+    /// Sets [`EngineOptions::overlap_stt_limit`].
+    pub fn with_overlap_stt_limit(mut self, overlap_stt_limit: Duration) -> Self {
+        self.overlap_stt_limit = overlap_stt_limit;
+        self
+    }
+
     /// Sets [`EngineOptions::mid_limit`].
     pub fn with_mid_limit(mut self, mid_limit: Duration) -> Self {
         self.mid_limit = mid_limit;
@@ -138,6 +156,7 @@ impl EngineOptions {
             ("longest reply", self.max_reply),
             ("capture limit", self.capture_limit),
             ("speech-to-text limit", self.stt_limit),
+            ("speech-to-text limit over a reply", self.overlap_stt_limit),
             ("middle limit", self.mid_limit),
             ("text-to-speech limit", self.tts_limit),
             ("playback limit", self.playback_limit),
