@@ -34,7 +34,7 @@ pub struct EngineOptions {
     pub capture_limit: Duration,
     /// Longest wait for the whole transcript, which is for the speech-to-text stage to end its stream, once the user's turn is over. Words that came before the limit were reported but are not answered. A stage that starts to compute only when the turn is over needs a limit that suits the longest utterance. Default 5 s.
     pub stt_limit: Duration,
-    /// Longest wait for the whole transcript of a sound over the reply in a [`FullDuplexEngine`](crate::FullDuplexEngine), once the sound has stopped. The reply stands still for that long. A short sound with no words by then is taken for noise. Default 500 ms.
+    /// Longest wait for the whole transcript of a sound over the reply in a [`FullDuplexEngine`](crate::FullDuplexEngine), once the endpointer has reported the end of the sound. Default 500 ms. The reply stands still for that long. A short sound, under the minimum speech of [`EngineOptions::overlap`] (500 ms from the pause of the reply on by default), is taken for noise if it has no words by then. A longer sound without words may hold the reply for longer: until the resume timeout has passed too, 2.5 s after the pause by default.
     pub overlap_stt_limit: Duration,
     /// Longest wait for the next text of the reply. Default 15 s.
     pub mid_limit: Duration,
