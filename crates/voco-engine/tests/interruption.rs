@@ -562,8 +562,8 @@ async fn each_sound_is_reported_with_the_counts_so_far() {
     assert_eq!(
         reports(&out),
         [
-            (3680, OverlapClass::Noise, [1, 0, 0], 100),
-            (4480, OverlapClass::Backchannel, [1, 1, 0], 100),
+            (3670, OverlapClass::Noise, [1, 0, 0], 100),
+            (4470, OverlapClass::Backchannel, [1, 1, 0], 100),
             (5000, OverlapClass::Interruption, [1, 1, 1], 100),
         ]
     );
@@ -598,5 +598,26 @@ async fn each_sound_is_reported_with_the_time_until_the_reply_was_silent() {
             .filter(|at| **at >= from as usize * 16)
             .count();
         assert!((since as u128 / 16).abs_diff(silent_after) <= 10, "{from}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pause_does_not_count_as_time_until_the_reply_was_silent() {
+    // The audio of the first sound closes at 3720 ms. The second begins at 3730 ms and pauses the
+    // reply at 3830 ms: after it has gone on, or while it still stands still for the first.
+    for (delay, silent_after) in [(50, 60), (100, 10), (110, 0), (200, 0)] {
+        let good = hearing(&[HI, WAIT]).0;
+        let stt = stt(move |n, audio| match n {
+            1 => timed(drained(audio), vec![(delay, Ok(heard("mm-hm")))]),
+            _ => voco_core::Stt::run(&*good, audio, Default::default()),
+        });
+        let out = Setup {
+            speech: vec![(1000, 2000), (3200, 3400), (3730, 5000)],
+            ..over(0, stt)
+        }
+        .run(9000)
+        .await;
+        let reported: Vec<_> = reports(&out).iter().map(|report| report.3).collect();
+        assert_eq!(reported, [100, silent_after], "{delay}");
     }
 }
