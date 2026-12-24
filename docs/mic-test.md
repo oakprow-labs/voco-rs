@@ -5,7 +5,8 @@ program shows what the speech-to-text model heard, which words were wrong,
 missing or added, and how many words of how many were wrong in each round.
 
 Your voice stays on your Mac. It is kept in memory only, never saved and never
-sent. The program itself does not use the network and writes no files.
+sent. The program itself does not use the network, and it writes no files unless
+you ask it to [keep the recordings](#keep-the-recordings).
 
 **Not tried on a Mac yet.** It was written and tested on Linux, with a stand-in
 for the microphone. The part that talks to the real microphone has only been
@@ -52,7 +53,7 @@ Type each command into the Terminal app and press Enter.
    cd ~
    git clone https://github.com/oakprow-labs/voco-rs.git
    cd voco-rs
-   git switch aws/mic-test-1
+   git switch aws/mic-test-2
    ```
 
    Once that branch has been merged, use `gpullela/dev` in its place.
@@ -63,7 +64,7 @@ Type each command into the Terminal app and press Enter.
    ```bash
    cd ~/voco-rs
    git fetch
-   git switch aws/mic-test-1
+   git switch aws/mic-test-2
    git pull
    ```
 
@@ -109,7 +110,40 @@ Type each command into the Terminal app and press Enter.
    sound and not the microphone's name.
 
 `q` and Enter ends the test early and shows the result so far. Ctrl-C ends it at
-once, without a result. Neither leaves anything behind.
+once, without a result. Neither leaves anything behind, except the folder with the
+recordings if you asked to keep them.
+
+## Keep the recordings
+
+You can leave this out. With recordings we could later try another model on the
+same sound, without you reading everything again. For that, use this command in
+step 5:
+
+```bash
+cargo run --release -p voco-mic-test --features microphone -- --save ~/voco-recordings
+```
+
+This makes the folder `voco-recordings` in your home folder, with one WAV file for
+each line you read: `quiet-01.wav` for the first line of the quiet round,
+`noise-01.wav` for the first of the noise round. They can be played in Finder. The
+sound check and a line you read again are not kept. Twenty lines take about 10 MB.
+
+- **The program sends the files nowhere.** What happens to them after that is up to
+  you. Do not put the folder in Desktop, Documents or iCloud Drive: macOS may copy
+  those to iCloud. Other programs that sync or back up a folder copy them too.
+- The folder must be new or empty, and not inside a folder that belongs to a git
+  repository, such as `~/voco-rs`, because it could be published from there. The
+  program refuses any other.
+
+To try the saved recordings again, without a microphone:
+
+```bash
+cargo run --release -p voco-mic-test --features microphone -- --from ~/voco-recordings
+```
+
+It shows the same comparison and the same summary, for the lines that have a
+recording. With the same model the result should be the same, so this is of use
+only once we have given you a branch with another model.
 
 ## If something goes wrong
 
@@ -123,6 +157,7 @@ once, without a result. Neither leaves anything behind.
 | "The channels are mixed into one" | Nothing, for most microphones. If you use a mixer or an audio interface that has your voice on one channel only, choose the Mac's own microphone |
 | "sent nothing" or "does not open" | The microphone was unplugged or switched off, its battery is empty, or another program, such as a video call, changed its settings. Connect it or close that program, wait a few seconds and press Enter, or type `m` for another one. The test goes on at the same line |
 | "No microphone was found" | Connect one and press Enter |
+| "not empty" or "not a safe place", after `--save` | Name a new folder in your home folder, such as `~/voco-recordings-2`, or [delete the old recordings](#clean-up) first |
 | An error that names `model-streaming.onnx` or `tokens.txt` | The file is missing or damaged. Repeat step 4 |
 
 ## How words are compared
@@ -170,8 +205,15 @@ than the computer voice, and another noise than a hiss to give other numbers.
 
 ## Clean up
 
-Both commands delete at once, without a question and without the Trash. This one
-deletes the model, 145 MB:
+These commands delete at once, without a question and without the Trash. This one
+deletes the recordings, if you kept them:
+
+```bash
+rm -rf ~/voco-recordings
+```
+
+If you named another folder, the program shows the right command at the end of the
+test. This one deletes the model, 145 MB:
 
 ```bash
 rm -rf ~/voco-wenet
