@@ -115,9 +115,9 @@ recordings if you asked to keep them.
 
 ## Keep the recordings
 
-You can leave this out. With recordings we could later try another model on the
-same sound, without you reading everything again. For that, use this command in
-step 5:
+You can leave this out. With the recordings on your Mac you can later try another
+model on the same sound, without reading everything again. To keep them, use this
+command in step 5:
 
 ```bash
 cargo run --release -p voco-mic-test --features microphone -- --save ~/voco-recordings
