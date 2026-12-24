@@ -52,6 +52,11 @@ On Linux, `--all-features` needs the ALSA development package for the optional
 Fedora, `alsa-lib` on Arch. Without it, leave out `--all-features`; only the
 code for real microphones and speakers is then not checked.
 
+The tests also need Python 3 on `PATH` as `python3`. Without it some
+`voco-adapter` tests fail, and the tests that check against a Python program
+skip themselves but still count as passed. `cargo deny` is a separate tool:
+`cargo install --locked cargo-deny` installs it.
+
 ## Code
 
 - Library code returns `Result`. No `unwrap`, `expect` or `panic!` outside
