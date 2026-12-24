@@ -6,8 +6,8 @@ mod sse;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use voco_core::{
-    CancelToken, Capabilities, Error, Event, EventStream, HistoryEntry, Mid, MidInput, MidOutput,
-    Role, Usage,
+    CancelToken, Capabilities, Error, Event, EventStream, History, HistoryEntry, Mid, MidInput,
+    MidOutput, Role, Usage,
 };
 
 use run::{Client, Item, Protocol, Request};
@@ -37,7 +37,7 @@ pub struct AnthropicConfig {
     pub api_version: String,
     /// Whether the [`Mid`] reports that it can handle speculative input, in its [`Capabilities`].
     pub can_speculate: bool,
-    /// Earlier turns sent before the user text, in order. Entries with no text are left out.
+    /// Earlier turns sent before the user text and before any [`MidInput::History`], in order. Entries with no text are left out.
     pub history: Vec<HistoryEntry>,
     /// Tool definitions sent as given, in this order, before the system prompt. Each is a Messages API `tools` entry.
     pub tools: Vec<Value>,
@@ -114,6 +114,8 @@ impl AnthropicConfig {
 }
 
 /// A [`Mid`] that sends each user text to the Anthropic Messages API as a streaming request and yields the reply as text deltas and a final usage count.
+///
+/// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it stay apart, as the API combines them itself.
 pub struct AnthropicMid {
     config: AnthropicConfig,
     client: Client,
@@ -152,17 +154,19 @@ impl Mid for AnthropicMid {
             cancel,
             self.config.can_speculate,
             self.config.max_event_bytes,
-            move |text| build_request(&config, text),
+            move |history, text| build_request(&config, &history, text),
             Events::default(),
         )
     }
 }
 
-fn build_request(config: &AnthropicConfig, text: String) -> Request {
-    let body = if config.tools.is_empty() && config.history.is_empty() {
+fn build_request(config: &AnthropicConfig, history: &History, text: String) -> Request {
+    let history = history.entries();
+    let nothing_before = config.history.is_empty() && spoken(history).next().is_none();
+    let body = if config.tools.is_empty() && nothing_before {
         plain_body(config, text)
     } else {
-        prefix_body(config, &text)
+        prefix_body(config, history, &text)
     };
     let mut headers = vec![
         ("content-type", "application/json".to_owned()),
@@ -191,19 +195,17 @@ fn plain_body(config: &AnthropicConfig, text: String) -> String {
     body.to_string()
 }
 
-/// Lays the body out as options, tools, system, history, then the user text, with the cache breakpoint on the last block before the text.
-fn prefix_body(config: &AnthropicConfig, text: &str) -> String {
+/// Lays the body out as options, tools, system, the config's history, `history`, then the user text, with the cache breakpoint on the last block before the text.
+fn prefix_body(config: &AnthropicConfig, history: &[HistoryEntry], text: &str) -> String {
     let breakpoint = json!({"type": "ephemeral"});
     let mut tools = config.tools.clone();
     let mut system = config
         .system
         .as_ref()
         .map(|s| json!({"type": "text", "text": s}));
-    let mut turns: Vec<(&str, Value)> = config
-        .history
-        .iter()
-        .filter(|entry| !entry.text.is_empty())
-        .map(|entry| (role_name(entry.role), json!(entry.text)))
+    let mut turns: Vec<(&str, Value)> = spoken(&config.history)
+        .chain(spoken(history))
+        .map(|(role, text)| (role, json!(text)))
         .collect();
     if let Some((_, content)) = turns.last_mut() {
         *content = json!([{"type": "text", "text": content.take(), "cache_control": breakpoint}]);
@@ -218,21 +220,29 @@ fn prefix_body(config: &AnthropicConfig, text: &str) -> String {
         .map(|(role, content)| format!(r#"{{"role":{},"content":{}}}"#, json!(role), content))
         .collect();
     let system = system.map_or_else(String::new, |block| format!(r#""system":[{block}],"#));
+    let tools = if tools.is_empty() {
+        String::new()
+    } else {
+        format!(r#""tools":{},"#, Value::Array(tools))
+    };
     format!(
-        r#"{{"model":{},"max_tokens":{},"stream":true,"tools":{},{}"messages":[{}]}}"#,
+        r#"{{"model":{},"max_tokens":{},"stream":true,{tools}{system}"messages":[{}]}}"#,
         json!(config.model),
         config.max_tokens,
-        Value::Array(tools),
-        system,
         messages.join(",")
     )
 }
 
-fn role_name(role: Role) -> &'static str {
-    match role {
-        Role::User => "user",
-        _ => "assistant",
-    }
+/// The role and text of each entry that has text.
+fn spoken(entries: &[HistoryEntry]) -> impl Iterator<Item = (&'static str, &str)> {
+    let spoken = entries.iter().filter(|entry| !entry.text.is_empty());
+    spoken.map(|entry| {
+        let role = match entry.role {
+            Role::User => "user",
+            _ => "assistant",
+        };
+        (role, entry.text.as_str())
+    })
 }
 
 #[derive(Default)]

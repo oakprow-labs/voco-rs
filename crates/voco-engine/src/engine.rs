@@ -14,8 +14,9 @@ use crate::{EngineEvent, EngineOptions};
 /// text-to-speech stage, and the audio is played. The microphone is ignored from the end of the
 /// user's turn until the reply has played: the user cannot interrupt.
 ///
-/// The middle gets the transcript of each turn and nothing else, so one that needs the
-/// conversation so far keeps it itself.
+/// The middle gets the transcript to answer, and before it what was said in earlier turns, if
+/// anything, as [`MidInput::History`](voco_core::MidInput::History). A reply that failed or was
+/// cut short is in there only as far as the user heard it. Nothing limits the history's length.
 pub struct HalfDuplexEngine<V: Vad> {
     pub(crate) stt: Arc<dyn Stt>,
     pub(crate) mid: Arc<dyn Mid>,
@@ -74,8 +75,8 @@ impl<V: Vad> HalfDuplexEngine<V> {
     ///
     /// It must run on a tokio runtime with time enabled. Audio captured before the call is
     /// ignored. A turn that fails is reported in [`EngineEvent::TurnEnded`] and the engine
-    /// listens on. The history has the agent's replies as far as they were heard. Turn ids rise
-    /// from 0 in each call; a reply that was cut short uses up two.
+    /// listens on. The history has the agent's replies as far as they were heard. It starts empty
+    /// in each call. Turn ids rise from 0 in each call; a reply that was cut short uses up two.
     ///
     /// `stop` is noticed within 10 ms. Then, and also when the future is dropped, every
     /// stage's token is cancelled, its stream is dropped and queued audio is flushed. The

@@ -9,8 +9,8 @@ use tokio::task::consume_budget;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval};
 use voco_audio::{AudioEngine, CAPTURE_SAMPLE_RATE, PlaybackBuffer};
 use voco_core::{
-    CancelToken, Conversation, Error, History, LatencyTracer, ManualClock, Mark, MidOutput,
-    SttEvent, TextKind, TtsOutput, TurnId, TurnSignal, TurnState,
+    CancelToken, Conversation, Error, History, LatencyTracer, ManualClock, Mark, MidInput,
+    MidOutput, SttEvent, TextKind, TtsOutput, TurnId, TurnSignal, TurnState,
 };
 use voco_vad::{TurnEndDecision, Vad, VadEvent};
 
@@ -410,6 +410,8 @@ impl<'a, V: Vad> Session<'a, V> {
             kind: TextKind::Final,
             text: text.to_owned(),
         });
+        // The end of the turn adds `text` to the history, and the middle gets it on its own.
+        let earlier = self.talk.conversation.history().clone();
         let step = self
             .talk
             .conversation
@@ -418,10 +420,14 @@ impl<'a, V: Vad> Session<'a, V> {
                 stage: EngineStage::Mid,
                 error,
             })?;
+        let mut request = step.mid_input;
+        if !earlier.is_empty() {
+            request.insert(0, MidInput::History(earlier));
+        }
         self.phase = Phase::Replying(Box::new(Reply::start(
             self.engine,
             turn,
-            step.mid_input,
+            request,
             self.playback.clone(),
             self.audio.playback_sample_rate(),
             &mut self.talk,

@@ -67,7 +67,7 @@ so do not copy it; remove this note with whichever of the two is done.
   [Details](enhancements.md#speculative-tts-is-not-routed-by-conversation).
 - **The Mid crates take history and tools only as a fixed snapshot.** A new
   turn's history needs a rebuilt Mid.
-  [Details](enhancements.md#the-mid-crates-take-history-and-tools-only-as-a-fixed-snapshot).
+  [Details](enhancements.md#the-mid-crates-take-tools-only-as-a-fixed-snapshot).
 - **The WebSocket adapter and host have no TLS.** Only `ws://` works.
 - **The adapter wire format is provisional.**
 - **`read_flac` in `voco-testdata` trusts the frames.** A crafted or damaged

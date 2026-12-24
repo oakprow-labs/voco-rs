@@ -6,8 +6,8 @@ mod sse;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use voco_core::{
-    CancelToken, Capabilities, Error, Event, EventStream, HistoryEntry, Mid, MidInput, MidOutput,
-    Role, Usage,
+    CancelToken, Capabilities, Error, Event, EventStream, History, HistoryEntry, Mid, MidInput,
+    MidOutput, Role, Usage,
 };
 
 use run::{Client, Item, Protocol, Request};
@@ -29,7 +29,7 @@ pub struct OpenAiCompatConfig {
     pub system: Option<String>,
     /// Whether the [`Mid`] reports that it can handle speculative input, in its [`Capabilities`].
     pub can_speculate: bool,
-    /// Earlier turns sent before the user text, in order. Entries with no text are left out.
+    /// Earlier turns sent before the user text and before any [`MidInput::History`], in order. Entries with no text are left out.
     pub history: Vec<HistoryEntry>,
     /// Tool definitions sent as given, in this order, before everything else in the prompt. Each is a chat completions `tools` entry.
     pub tools: Vec<Value>,
@@ -92,6 +92,8 @@ impl OpenAiCompatConfig {
 }
 
 /// A [`Mid`] that sends each user text to an OpenAI-compatible chat completions endpoint as a streaming request and yields the reply as text deltas and a final usage count.
+///
+/// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it are joined with a newline, also with the text to answer, because some models refuse two messages of one role in a row.
 pub struct OpenAiCompatMid {
     config: OpenAiCompatConfig,
     client: Client,
@@ -130,17 +132,19 @@ impl Mid for OpenAiCompatMid {
             cancel,
             self.config.can_speculate,
             self.config.max_event_bytes,
-            move |text| build_request(&config, text),
+            move |history, text| build_request(&config, &history, text),
             Chunks::default(),
         )
     }
 }
 
-fn build_request(config: &OpenAiCompatConfig, text: String) -> Request {
-    let body = if config.tools.is_empty() && config.history.is_empty() {
+fn build_request(config: &OpenAiCompatConfig, history: &History, text: String) -> Request {
+    let history = history.entries();
+    let nothing_before = config.history.is_empty() && spoken(history).next().is_none();
+    let body = if config.tools.is_empty() && nothing_before {
         plain_body(config, text)
     } else {
-        prefix_body(config, &text)
+        prefix_body(config, history, &text)
     };
     let mut headers = vec![("content-type", "application/json".to_owned())];
     if let Some(key) = &config.api_key {
@@ -168,26 +172,47 @@ fn plain_body(config: &OpenAiCompatConfig, text: String) -> String {
     .to_string()
 }
 
-/// Lays the body out as options, tools, system, history, then the user text, so a speculative and a final request share every byte before it.
-fn prefix_body(config: &OpenAiCompatConfig, text: &str) -> String {
+/// Lays the body out as options, tools, system, the config's history, `history`, then the user text, so a speculative and a final request share every byte before it.
+fn prefix_body(config: &OpenAiCompatConfig, history: &[HistoryEntry], text: &str) -> String {
     let mut messages = Vec::new();
     if let Some(system) = &config.system {
         messages.push(message("system", system));
     }
-    for entry in config.history.iter().filter(|e| !e.text.is_empty()) {
+    messages.extend(spoken(&config.history).map(|(role, text)| message(role, text)));
+    let mut turns: Vec<(&str, String)> = Vec::new();
+    for (role, text) in spoken(history).chain([("user", text)]) {
+        match turns.last_mut() {
+            Some((last, joined)) if *last == role => {
+                joined.push('\n');
+                joined.push_str(text);
+            }
+            _ => turns.push((role, text.to_owned())),
+        }
+    }
+    messages.extend(turns.iter().map(|(role, text)| message(role, text)));
+    // Some servers refuse an empty list.
+    let tools = if config.tools.is_empty() {
+        String::new()
+    } else {
+        format!(r#""tools":{},"#, Value::Array(config.tools.clone()))
+    };
+    format!(
+        r#"{{"model":{},"stream":true,"stream_options":{{"include_usage":true}},{tools}"messages":[{}]}}"#,
+        json!(config.model),
+        messages.join(",")
+    )
+}
+
+/// The role and text of each entry that has text.
+fn spoken(entries: &[HistoryEntry]) -> impl Iterator<Item = (&'static str, &str)> {
+    let spoken = entries.iter().filter(|entry| !entry.text.is_empty());
+    spoken.map(|entry| {
         let role = match entry.role {
             Role::User => "user",
             _ => "assistant",
         };
-        messages.push(message(role, &entry.text));
-    }
-    messages.push(message("user", text));
-    format!(
-        r#"{{"model":{},"stream":true,"stream_options":{{"include_usage":true}},"tools":{},"messages":[{}]}}"#,
-        json!(config.model),
-        Value::Array(config.tools.clone()),
-        messages.join(",")
-    )
+        (role, entry.text.as_str())
+    })
 }
 
 fn message(role: &str, text: &str) -> String {
