@@ -284,20 +284,42 @@ async fn a_gap_on_either_side_empties_both_and_starts_the_canceller_afresh() {
     }
 }
 
+/// Counts the samples up to 4096 and around again, and speaks from 700 ms to 1700 ms.
+fn counting(index: u64) -> f32 {
+    let speech = if (700..1700).contains(&(index / 16)) {
+        0.5
+    } else {
+        0.0
+    };
+    speech + (index % 4096) as f32 / 65_536.0
+}
+
 #[tokio::test(start_paused = true)]
-async fn lost_audio_includes_what_waits_for_a_whole_frame() {
+async fn what_waits_for_a_whole_frame_is_lost_with_the_rest() {
     // The engine has read 7840 samples. 46 frames of 160 have been listened to, and the burst
-    // brings 1760 more.
+    // brings 1760 more, up to 610 ms.
+    let (stt, samples) = recording_stt();
     let out = Setup {
         aec: Some(copying().0.with_frames(RATE, 441)),
+        stt,
         queues: small_queues()[0],
         burst: Some((500, 110)),
+        input: Some(counting),
         ..Setup::default()
     }
     .run(5000)
     .await;
-    let samples = 7840 - 46 * 160 + 1760;
-    assert_eq!(reports(&out), [(510, EngineEvent::CaptureLost { samples })]);
+    let lost = 7840 - 46 * 160 + 1760;
+    let report = (510, EngineEvent::CaptureLost { samples: lost });
+    assert_eq!(reports(&out), [report]);
+    let heard = samples.lock().unwrap();
+    let count = |sample: &f32| (sample % 0.5 * 65_536.0) as u64;
+    assert_eq!(count(&heard[0]), 610 * 16 % 4096);
+    assert!(
+        heard
+            .windows(2)
+            .all(|two| (count(&two[0]) + 1) % 4096 == count(&two[1]))
+    );
 }
 
 fn broken(index: u64) -> f32 {

@@ -783,6 +783,22 @@ async fn audio_lost_between_turns_is_reported_and_starts_afresh() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn speech_too_short_to_count_is_not_joined_over_lost_audio() {
+    // It begins 60 ms before the burst and goes on for a while after it. 100 ms count as speech.
+    for (length, turns) in [(90, 0), (100, 1)] {
+        let out = Setup {
+            speech: vec![(440, 500 + TOO_MUCH + length)],
+            burst: Some((500, TOO_MUCH)),
+            ..Setup::default()
+        }
+        .run(4000)
+        .await;
+        assert_eq!(capture_lost(&out).len(), 1);
+        assert_eq!(out.starts().len(), turns, "{length} ms");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_rest_of_an_utterance_is_ignored_after_lost_audio() {
     // Both bursts are shorter than the speech, which goes on until 5 s after they come.
     let failing = stt_first(|_| timed(async { T0 }, vec![(300, Err(backend("x")))]));
