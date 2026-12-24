@@ -102,7 +102,7 @@ on Windows, read 2026-12-24;
 [backends.rs](../../crates/voco-cli/src/backends.rs),
 [cli.md](../cli.md).
 
-Edit (2026-12-24): PR #PRNUM connects the real models. `voco` no longer refuses
+Edit (2026-12-24): PR #152 connects the real models. `voco` no longer refuses
 `--stt-dir`, `--tts-dir`, `--llm-url`, `--llm-model` and `--system`, and a stand-in now
 only takes the place of a speech model that is not given. `voco_cli::run` also takes a
 function that looks up environment variables, which can name the model directories and
