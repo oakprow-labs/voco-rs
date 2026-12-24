@@ -48,6 +48,10 @@ use crate::{EngineEvent, EngineOptions};
 /// - A longer sound with no words yet: until 2.5 s after the pause, as above, or until that limit
 ///   has passed if this is later.
 ///
+/// If the engine has stopped listening to a sound before its end was reported, and the sound has
+/// words or is in a silence, its words are waited for until the first limit has passed from then
+/// on.
+///
 /// With the default settings, a sound holds the reply for 3 s at most.
 ///
 /// Speech that starts before the reply is over but is confirmed only once all of it has played
