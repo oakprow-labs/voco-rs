@@ -406,13 +406,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_body_that_ends_or_is_long_enough_is_not_waited_for() {
+    async fn a_body_that_ends_is_not_waited_for() {
         for wait in [Duration::ZERO, LIMIT - MS] {
             let whole = body(&[(wait, "no key")], true);
             assert_eq!(read(whole).await, ("no key".into(), wait));
         }
-        let long = "x".repeat(ERROR_BODY_LIMIT);
-        let (text, took) = read(body(&[(MS, &long)], false)).await;
-        assert_eq!((text.len(), took), (ERROR_BODY_LIMIT, MS));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_is_read_until_it_has_at_least_4096_bytes() {
+        for (size, wait) in [(4095, LIMIT), (4096, MS), (4097, MS)] {
+            let (text, took) = read(body(&[(MS, &"x".repeat(size))], false)).await;
+            assert_eq!((text.len(), took), (size, wait));
+        }
+        let parts = [(MS, &*"x".repeat(4095)), (MS, "xxx"), (MS, "x")];
+        let (text, took) = read(body(&parts, false)).await;
+        assert_eq!((text.len(), took), (4098, MS * 2));
     }
 }
