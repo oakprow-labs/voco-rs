@@ -19,7 +19,8 @@ use crate::{EngineEvent, EngineOptions};
 ///
 /// **The user cannot interrupt yet.** What the canceller returns is ignored from the end of the
 /// user's turn until [`EngineOptions::listen_delay`] after the reply, so apart from the
-/// canceller this engine behaves like [`HalfDuplexEngine`](crate::HalfDuplexEngine).
+/// canceller this engine behaves like [`HalfDuplexEngine`](crate::HalfDuplexEngine). It
+/// returns whole frames, so up to one frame from before the end of the delay may still be heard.
 pub struct FullDuplexEngine<V: Vad, A: Aec> {
     parts: Parts<V>,
     echo: Echo<A>,

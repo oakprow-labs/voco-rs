@@ -156,8 +156,8 @@ impl<'a, A: Aec> Microphone<'a, A> {
         let mut lost = self.ready.len();
         self.clear();
         if let Some(echo) = &mut self.echo {
-            // The far end goes first, so that nothing is captured from here on whose far end is
-            // thrown away.
+            // The far end goes first, so that as little as possible is captured from here on whose
+            // far end is thrown away.
             read_all(|chunk| self.audio.read_far_end(chunk));
             lost += echo.captured.pending();
             echo.reset();
