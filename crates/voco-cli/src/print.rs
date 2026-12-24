@@ -9,7 +9,7 @@ pub(crate) struct Printer<'a> {
     out: &'a mut dyn Write,
     err: &'a mut dyn Write,
     /// The agent's line has begun and may go on.
-    replying: bool,
+    pub(crate) replying: bool,
 }
 
 impl<'a> Printer<'a> {
@@ -38,10 +38,11 @@ impl<'a> Printer<'a> {
                 }
             }
             EngineEvent::TurnEnded { outcome, .. } => {
-                if std::mem::take(&mut self.replying) {
+                let replied = std::mem::take(&mut self.replying);
+                if replied {
                     writeln!(self.out)?;
                 }
-                self.note(problem(outcome));
+                self.note(problem(outcome, replied));
             }
             EngineEvent::CaptureLost { samples } => {
                 self.note(Some(format!("{samples} samples of audio were lost")));
@@ -67,8 +68,9 @@ fn plain(text: &str) -> String {
     text.replace(char::is_control, " ")
 }
 
-fn problem(outcome: &TurnOutcome) -> Option<String> {
+fn problem(outcome: &TurnOutcome, replied: bool) -> Option<String> {
     match outcome {
+        TurnOutcome::Completed if !replied => Some("the reply was empty".into()),
         TurnOutcome::Completed | TurnOutcome::Stopped => None,
         TurnOutcome::NoSpeech => Some("no words were heard".into()),
         TurnOutcome::Failed { stage, error } => {

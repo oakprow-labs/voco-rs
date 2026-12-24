@@ -56,8 +56,8 @@ fn failed(why: impl Display) -> CliError {
 ///
 /// Returns [`CliError::Usage`] if the output file is one of the recordings, and
 /// [`CliError::Failed`] if a file cannot be used, the engine refuses a stage, `out` cannot be
-/// written, the time limit is reached, a recording gets no whole reply, a turn fails, or audio is
-/// lost.
+/// written, the time limit is reached, a recording gets no whole reply, a turn fails or gets an
+/// empty reply, or audio is lost.
 pub async fn talk<V: Vad>(
     options: &TalkOptions,
     stages: Stages,
@@ -175,18 +175,29 @@ fn audio_failed(error: AudioError) -> CliError {
 
 /// Creates the output file, unless that would empty one of the recordings.
 fn create(path: &Path, inputs: &[PathBuf]) -> Result<File, CliError> {
-    let real = fs::canonicalize(path).ok();
-    if real.is_some()
-        && inputs
-            .iter()
-            .any(|input| fs::canonicalize(input).ok() == real)
-    {
+    let file = identity(path);
+    if file.is_some() && inputs.iter().any(|input| identity(input) == file) {
         return Err(CliError::Usage(format!(
             "--out would overwrite {}, which --in reads",
             path.display()
         )));
     }
     File::create(path).map_err(|e| unwritable(path, &e))
+}
+
+/// The device and inode of a file, which all its names and links share. `None` if there is none.
+#[cfg(unix)]
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+
+    let file = fs::metadata(path).ok()?;
+    Some((file.dev(), file.ino()))
+}
+
+/// The real path of a file, which a hard link does not share. `None` if there is none.
+#[cfg(not(unix))]
+fn identity(path: &Path) -> Option<PathBuf> {
+    fs::canonicalize(path).ok()
 }
 
 fn unwritable(path: &Path, error: &io::Error) -> CliError {
@@ -217,7 +228,7 @@ struct Progress<'a> {
     idle_since: Option<Instant>,
     /// The recording that plays has got a whole reply.
     replied: bool,
-    /// Something failed, took too long or was lost.
+    /// Something failed, took too long or was lost, or a reply was empty.
     trouble: bool,
 }
 
@@ -238,7 +249,7 @@ impl<'a> Progress<'a> {
             EngineEvent::TurnEnded { outcome, .. } => {
                 self.idle_since = Some(Instant::now());
                 match outcome {
-                    TurnOutcome::Completed => self.replied = true,
+                    TurnOutcome::Completed if self.printer.replying => self.replied = true,
                     TurnOutcome::NoSpeech | TurnOutcome::Stopped => {}
                     _ => self.trouble = true,
                 }

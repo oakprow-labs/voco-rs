@@ -34,7 +34,7 @@ The library half: manifest format and parser, licence allow list, cache layout, 
 
 | Item | Choice | Rejected alternative, and why |
 |---|---|---|
-| Where `voco-fetch` lives | In `voco-testdata` behind a cargo feature until `voco-cli` exists, then it moves. Not built in this PR; it comes in M4b on our own HTTPS client (see "hf-hub is blocked") | Creating `voco-cli` now for one binary: a crate with a single binary and no other content |
+| Where `voco-fetch` lives | In `voco-testdata` behind a cargo feature until `voco-cli` exists, then it moves. Not built in this PR; it comes in M4b on our own HTTPS client (see "hf-hub is blocked"). Settled (2026-12-24): `voco-cli` exists and `voco-fetch` stays here, because `voco` downloads nothing; the decision file of the pull request that added `voco-cli` says so | Creating `voco-cli` now for one binary: a crate with a single binary and no other content |
 | Clip format | The fetch step converts each pinned clip once to 16 kHz mono PCM16 WAV; the manifest checksums the converted file, so the loader only reads WAV | Checksumming the source and decoding at load: it puts a decoder in every test run. Decoder crates (fetch feature only) must be MIT, Apache-2.0, BSD, ISC or Zlib; none is added yet |
 | SHA-256 | `sha2` 0.11.3 | A hand-written SHA-256 (about sixty lines): the crate is MIT OR Apache-2.0, small, and its digests are what the checksums in the manifest must match |
 | Invalid synth spec | New variant `Error::InvalidSynth(String)` for a zero rate or a range that breaks `start < end <= total` | Reusing `InvalidManifest`: a generator spec is not a manifest |
