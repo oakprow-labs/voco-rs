@@ -518,9 +518,11 @@ repeats it, as now.
 
 **Limit.** If the user speaks again before the transcript of their last sound over
 the reply is there, the first sound is judged by the words known by then, and its
-run is dropped. The core can count two such sounds as one; the engine does not use
-that. And speech that goes on after its sound has held the reply up for the longest
-time, 2.5 s, is not heard at all until there is a pause in it.
+run is dropped. If those words are an interruption, the second sound is the next
+turn and is heard whole. If not, it is a new sound over the reply. The core can count
+two such sounds as one; the engine does not use that. And speech that goes on after
+its sound has been listened to for the longest time, 2.5 s, is not heard at all until
+there is a pause in it.
 
 **When it matters.** The first with a speech-to-text stage that takes longer to
 finish than the detector takes to confirm a sound, 96 ms by default. WeNet took 55
