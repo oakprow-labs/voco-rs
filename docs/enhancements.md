@@ -704,6 +704,26 @@ pause again when the words are there; keep it.
 
 **Source.** The pull request that made the engine listen during replies.
 
+### Sentences that come faster than their transcripts are answered later and later
+
+**Limit.** What the user says while the transcript of their last turn is on the way waits
+for it. `stt_limit` bounds one such wait, but not their sum. If every sentence interrupts
+and each transcript takes longer than the time from one sentence to the next, the audio
+that waits grows without a limit, and no event tells of it. With a sentence of 1 s every
+1.8 s and transcripts that take 2 s, the delay grew by 0.2 s with each sentence: to 5 s
+after 12 sentences and to 190 s after half an hour. It goes down again once the user is
+quiet for long enough. This is about `FullDuplexEngine`.
+
+**When it matters.** With a speech-to-text stage that gives partials early but takes
+longer to finish than the user takes from one sentence to the next, and a user who hardly
+pauses. WeNet took 55 to 75 ms.
+
+**Options.** Put a limit on the audio that waits, drop it beyond that and report
+`EngineEvent::CaptureLost` (recommended if it is seen in practice; it goes in
+`Session::capture` and `Microphone`); keep it.
+
+**Source.** The stress test of the full-duplex engine; `crates/voco-engine/src/microphone.rs`.
+
 ### An interruption cuts the voice off without a fade
 
 **Limit.** The reply stops between two samples when it pauses, and starts again the
@@ -1391,10 +1411,9 @@ Setting the width of rayon's own pool would not change the threads of the model.
 ### The times of `voco bench` begin and end inside the program
 
 **Limit.** The end of the speech is where the voice detector puts it, counted back
-from the end of the turn by the length of the audio since then. So neither an error of
-the detector nor a hold-up of the whole program before the turn ends shows. The first
-sound counts when the simulated device takes it, which it does every 10 ms. The delay of
-a sound card is not included.
+from the end of the turn by the length of the audio since then. So an error of the
+detector does not show. The first sound counts when the simulated device takes it, which
+it does every 10 ms. The delay of a sound card is not included.
 
 **When it matters.** To compare the total with what a person hears, or with the figures
 of another program.

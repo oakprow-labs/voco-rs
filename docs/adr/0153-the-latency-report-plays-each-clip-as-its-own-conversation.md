@@ -102,3 +102,8 @@ These alternatives are the author's own unless a source is named.
   [rayon-core 1.13.0](https://docs.rs/rayon-core/1.13.0/rayon_core/struct.ThreadPoolBuilder.html#method.num_threads)
   too.
 - [LibriSpeech](https://www.openslr.org/12/), CC BY 4.0.
+
+Edit (2026-12-24): the first point of "Consequences" now holds only for an error of the voice
+detector. If the program is held up at the moment when the turn should end, the audio that has
+waited meanwhile is counted too. The end of the speech is then where it was, and the hold-up is
+part of the total.

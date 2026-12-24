@@ -272,3 +272,13 @@ Some helpers of `interruption.rs` and `overlap.rs` moved to
 `an_unknown_command_or_flag_is_refused_by_name` in `crates/voco-cli/tests/args.rs` expected
 `unknown flag --in=q.wav`. It now expects `unknown flag --in=[hidden]`. `voco` no longer
 repeats what follows an `=`, whatever the name before it, because it may be a key.
+
+## A sound over a reply that fails is the next turn
+
+`a_turn_that_fails_in_a_pause_ends_like_any_other` in `crates/voco-engine/tests/overlap.rs`
+expected that nothing comes of a sound over the reply if the middle or the voice fails before
+it is known what the sound is. This recorded a bug: a finished sentence was lost in the same
+way. The sound is now the next turn, so three of the four cases expect one more outcome. It is
+a timeout of the speech-to-text stage, because the stage of this test never gives a transcript.
+The fourth case, in which the speech-to-text stage itself fails, is unchanged, and so is what
+the test says about the time of the failure, the history and the audio played.
