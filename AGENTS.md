@@ -68,8 +68,10 @@ Everything we depend on must allow commercial use with no royalty and must not
 force source availability or share-alike on voco-rs. This holds for code, model
 weights and training data alike.
 
-- Allowed: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, CC0; CC BY
-  for data and model weights (attribution goes in `NOTICE`).
+- Allowed for dependencies: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
+  Zlib and Unicode-3.0, the list in `deny.toml`.
+- Also allowed for data and model weights: CC0, public domain and CC BY
+  (attribution goes in `NOTICE`).
 - Not allowed: GPL, LGPL, AGPL, MPL, non-commercial (NC), share-alike (SA) and
   custom field-of-use terms.
 - Check the licence before adding anything, and record the licence and its URL.
