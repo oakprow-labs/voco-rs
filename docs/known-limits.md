@@ -5,6 +5,11 @@ section of the release it builds into the changelog and the release
 description. Smaller limits that no milestone covers are in
 [enhancements.md](enhancements.md).
 
+**Before the next release:** `voco-stt-wenet` is held back. Either both checks in
+[stt-wenet.md](stt-wenet.md#temporary-and-held-back-from-releases) are done, or
+the crate is taken out of `gpullela/dev` first. This is not a limit of a release,
+so do not copy it; remove this note with whichever of the two is done.
+
 ## Known limits for 0.2.0
 
 - **VAD training data is undocumented.** 0.2.0 detects speech with the
@@ -27,6 +32,8 @@ description. Smaller limits that no milestone covers are in
   only. The check on real devices is deferred to a validation day (GP,
   2026-12-15), proposed for 2026-12-22; its steps are in
   [manual-validation.md](manual-validation.md).
+  `CpalInput`, a microphone alone, was added after 0.2.0 and has the same
+  limit. The [microphone test](mic-test.md) will be its first run on hardware.
 - **A `Cancel` sent as input to a Mid can be missed for one event.** From a
   busy tokio task, one more text delta can follow it. A `CancelToken` is not
   affected.

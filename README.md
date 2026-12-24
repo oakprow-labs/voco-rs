@@ -38,9 +38,11 @@ The design is in [docs/spec.md](docs/spec.md). What exists today:
 - **Voice activity detection.** A `Vad` trait and a silence endpointer on top.
   The current `earshot` backend's training data is undocumented; releases use
   it until our own VAD replaces it.
-- **A provisional speech-to-text backend.** `voco-stt-wenet` transcribes
+- **A temporary speech-to-text backend.** `voco-stt-wenet` transcribes
   English with WeNet's streaming model on the CPU, from model files you
-  download yourself; see [stt-wenet.md](docs/stt-wenet.md).
+  download yourself. It is not the final pick and is
+  [held back from releases](docs/stt-wenet.md#temporary-and-held-back-from-releases)
+  for now.
 - **A provisional text-to-speech backend.** `voco-tts-phonon` speaks English
   with the Phonon 31m model on the CPU, from model files you download
   yourself; see [tts-phonon.md](docs/tts-phonon.md).
@@ -102,7 +104,7 @@ from 60%, Partial below that, Missing at 0.
 | Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
-| Speech backends | Missing | Not the spec's sherpa-onnx speech-to-text and Kokoro text-to-speech backends (M6). The provisional [WeNet](docs/stt-wenet.md) and [Phonon](docs/tts-phonon.md) backends are not in the score yet |
+| Speech backends | Missing | Not the spec's sherpa-onnx speech-to-text and Kokoro text-to-speech backends (M6). The temporary [WeNet](docs/stt-wenet.md) and the provisional [Phonon](docs/tts-phonon.md) backend are not in the score yet |
 | Demo app | Missing | M6a waits on the first backends |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
@@ -123,13 +125,14 @@ the next release.
 | Crate | Holds |
 |---|---|
 | [`voco-core`](crates/voco-core) | The traits, `Capabilities`, events, the event bus, the turn manager, and the scripted fakes and conversation harness used in tests |
-| [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` behind the experimental `cpal` feature |
+| [`voco-audio`](crates/voco-audio) | The audio engine: `AudioDevice` trait, `FakeDevice`, `PlaybackBuffer` with its played-frame counter, `Resampler` and `AudioEngine`; `CpalDevice` and `CpalInput` (a microphone alone) behind the experimental `cpal` feature |
 | [`voco-vad`](crates/voco-vad) | The `Vad` trait, `EarshotVad`, the silence `Endpointer` and the end-of-turn hold logic |
 | [`voco-engine`](crates/voco-engine) | `HalfDuplexEngine`: a spoken conversation, one side at a time, over any `Stt`, `Mid` and `Tts`; tested on fakes, without barge-in |
 | [`voco-tts-phonon`](crates/voco-tts-phonon) | A text-to-speech stage for the Phonon 31m English model on the CPU; the model files are yours to download, see [tts-phonon.md](docs/tts-phonon.md) |
 | [`voco-testdata`](crates/voco-testdata) | The test-data manifest, checksums, cache and download client, and WAV and FLAC readers |
 | [`voco-aec`](crates/voco-aec) | The `Aec` trait, a pass-through fake, the reframer and the optional `sonora` AEC3 backend |
-| [`voco-stt-wenet`](crates/voco-stt-wenet) | A speech-to-text stage for WeNet's streaming English model on the CPU, and its log-mel features (`Fbank`); the model files are yours to download, see [stt-wenet.md](docs/stt-wenet.md) |
+| [`voco-stt-wenet`](crates/voco-stt-wenet) | A speech-to-text stage for WeNet's streaming English model on the CPU, and its log-mel features (`Fbank`); temporary and [held back from releases](docs/stt-wenet.md#temporary-and-held-back-from-releases); the model files are yours to download, see [stt-wenet.md](docs/stt-wenet.md) |
+| [`voco-mic-test`](crates/voco-mic-test) | A test to run by hand: read ten lines into a real microphone and see which words speech-to-text got wrong; see [mic-test.md](docs/mic-test.md) |
 | [`voco-mid-anthropic`](crates/voco-mid-anthropic), [`voco-mid-openai-compat`](crates/voco-mid-openai-compat) | Streaming `Mid` implementations for the Anthropic Messages and OpenAI-compatible chat completions APIs |
 | [`voco-wire`](crates/voco-wire) | The provisional versioned JSON wire format for events |
 | [`voco-ffi`](crates/voco-ffi) | The safe session facade under the C ABI, over a scripted conversation; meant to be shared by the later bindings |
@@ -163,8 +166,8 @@ flowchart LR
 M1, M2, M3, M4, M4a, M4b, M5 and M8 are done (✅); M3's hardware run is deferred. The bindings
 (M3b), full duplex (M7) and latency (M9) are in progress (🚧), with their first
 parts merged on the fake backends. The first STT and TTS backends of the spec
-(M6) are planned (🔜); the WeNet STT and Phonon TTS backends are provisional
-ones beside them.
+(M6) are planned (🔜); beside them stand the temporary WeNet STT backend and the
+provisional Phonon TTS backend.
 The arrows are a simplified reading of the order, not a checked dependency list; every milestone's acceptance check is in
 section 8 of the [spec](docs/spec.md), and [docs/plan.md](docs/plan.md) lists
 them all.

@@ -225,6 +225,41 @@ Not a milestone yet: it waits on the owner's decision.
 
 ## Speech-to-text
 
+### The microphone test does not see gaps, or distortion of one channel
+
+**Limit.** `CpalInput`, which the [microphone test](mic-test.md) uses, does not
+report errors of a running stream. A moment of sound that the system drops shows
+only as a wrong word. A microphone that is unplugged, or stopped because another
+program changed its rate, shows only when a recording stays empty. The channels
+are averaged before the test looks at them, so a voice that is distorted on one of
+two channels looks like a clean one at half the level.
+
+**When it matters.** If the test finds many wrong words on a busy computer, or
+with an audio interface that has the voice on one channel only. The program and
+the guide warn about the second.
+
+**Options.** Count the errors as `CpalDevice::stream_errors` does, have `CpalInput`
+keep the highest sample of any channel, and show both after the line
+(recommended, once someone has seen it happen); leave it.
+
+**Source.** The microphone test pull request.
+
+### The microphone test cannot tell whether a folder is synced
+
+**Limit.** With `--save`, the [microphone test](mic-test.md) refuses a folder
+inside a git work tree, but not one that iCloud, Dropbox or a backup copies. It
+also does not see a work tree whose repository is elsewhere, as with
+`git --work-tree`. The program and the guide warn about synced folders in words.
+
+**When it matters.** When someone saves recordings of a voice to Desktop or
+Documents on a Mac that keeps those in iCloud.
+
+**Options.** Leave it, since the guide's own command names a folder outside of
+Desktop and Documents (recommended); refuse the folders that are known to be
+synced, a list that would never be complete.
+
+**Source.** The pull request that lets the microphone test save its recordings.
+
 ### WeNet: many errors in noise
 
 **Limit.** The model of `voco-stt-wenet` was trained on read speech without
@@ -235,10 +270,12 @@ knows only English and writes neither punctuation nor capitals.
 
 **When it matters.** In a room with a fan, traffic or other voices.
 
-**Options.** Try recordings from real microphones first, then change the model
-if they are poor (recommended); a streaming Zipformer got 4.5% and 12% wrong in
-the same noise, but music under share-alike terms was in its training data, so
-it needs the owner's decision; clean the audio before the model.
+**Options.** The owner tries it with a real microphone first, which a release
+waits for anyway ([stt-wenet.md](stt-wenet.md#temporary-and-held-back-from-releases)),
+then change the model if that is poor (recommended); a streaming Zipformer got
+4.5% and 12% wrong in the same noise, but music under share-alike terms was in
+its training data, so it needs the owner's decision; clean the audio before the
+model.
 
 **Source.** The WeNet speech-to-text pull requests.
 
@@ -571,12 +608,13 @@ speculative TTS to direct `Speculator` users.
 
 ### The Mid crates take tools only as a fixed snapshot
 
-**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` get the earlier
-turns with each request, as `MidInput::History`, but take tools only from
-`tools(..)` on their config. A `Mid` is built once, so its tools cannot change
-from turn to turn. Up to 0.2.0 this was so for the history as well. The
-Anthropic crate does not read `cache_read_input_tokens`, so the benefit of the
-breakpoint is not measured.
+**Limit.** `voco-mid-openai-compat` and `voco-mid-anthropic` take the earlier
+turns per request, as `MidInput::History`, but tools only from `tools(..)` on
+their config. A `Mid` is built once, so its tools cannot change from turn to
+turn. Up to 0.2.0 this was so for the history as well. `HalfDuplexEngine` sends
+the history; `Conversation` does not add it to the input it returns, so another
+caller has to send it itself. The Anthropic crate does not read
+`cache_read_input_tokens`, so the benefit of the breakpoint is not measured.
 
 **When it matters.** When the tools on offer depend on the conversation. The
 caller must then rebuild the Mid, which is cheap but drops the HTTP client.
