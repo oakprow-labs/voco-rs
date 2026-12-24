@@ -1,10 +1,12 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::VecDeque;
-use std::io;
 use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::{env, fs, io, process};
 
 use futures::StreamExt;
 use futures::executor::block_on;
@@ -13,7 +15,7 @@ use voco_audio::{AudioDevice, AudioError, DeviceConfig, FakeDevice, InputCallbac
 use voco_core::{
     AudioFrame, CancelToken, Capabilities, Error, Event, EventStream, Stt, SttEvent, TurnId,
 };
-use voco_mic_test::{Format, LINES, Microphones, Model, run};
+use voco_mic_test::{Format, LINES, Microphones, Model, SaveFolder, run};
 
 /// A steady tone. Its level in dB is that of `amplitude`, less 3 dB.
 pub fn tone(rate: u32, seconds: f32, amplitude: f32) -> Vec<f32> {
@@ -270,11 +272,22 @@ impl Stt for FakeStt {
 
 /// Runs the whole test and returns how it ended and all it printed.
 pub fn run_test(studio: &Studio, stt: &FakeStt, steps: Vec<Step>) -> (Result<(), String>, String) {
+    run_and_save(studio, stt, None, steps)
+}
+
+/// The same, and saves the recordings if there is a folder for them.
+pub fn run_and_save(
+    studio: &Studio,
+    stt: &FakeStt,
+    save_to: Option<&SaveFolder>,
+    steps: Vec<Step>,
+) -> (Result<(), String>, String) {
     let model = Model::new(stt, "a fake model", "The fake model is never wrong.");
     let mut out = Vec::new();
     let ended = run(
         &mut studio.clone(),
         &model,
+        save_to,
         &mut studio.reader(steps),
         &mut out,
     );
@@ -291,4 +304,34 @@ pub fn summary(printed: &str) -> &str {
 pub fn all() -> Vec<Step> {
     let round = LINE.repeat(LINES.len());
     [&BEGIN[..], &round, &[ENTER], &round].concat()
+}
+
+/// An empty folder outside of every git work tree, which is deleted after the test.
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new() -> Self {
+        static NUMBER: AtomicU32 = AtomicU32::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("voco-mic-test-{}-{number}", process::id());
+        let path = env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    /// The names of the files in one of its folders, in order.
+    pub fn files(&self, folder: &str) -> Vec<String> {
+        let entries = fs::read_dir(self.0.join(folder)).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }

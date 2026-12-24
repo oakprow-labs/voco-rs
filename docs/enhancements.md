@@ -244,6 +244,22 @@ keep the highest sample of any channel, and show both after the line
 
 **Source.** The microphone test pull request.
 
+### The microphone test cannot tell whether a folder is synced
+
+**Limit.** With `--save`, the [microphone test](mic-test.md) refuses a folder
+inside a git work tree, but not one that iCloud, Dropbox or a backup copies. It
+also does not see a work tree whose repository is elsewhere, as with
+`git --work-tree`. The program and the guide warn about synced folders in words.
+
+**When it matters.** When someone saves recordings of a voice to Desktop or
+Documents on a Mac that keeps those in iCloud.
+
+**Options.** Leave it, since the guide's own command names a folder outside of
+Desktop and Documents (recommended); refuse the folders that are known to be
+synced, a list that would never be complete.
+
+**Source.** The pull request that lets the microphone test save its recordings.
+
 ### WeNet: many errors in noise
 
 **Limit.** The model of `voco-stt-wenet` was trained on read speech without

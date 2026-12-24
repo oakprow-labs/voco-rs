@@ -6,7 +6,9 @@ use futures::executor::block_on_stream;
 use futures::{StreamExt, stream};
 use voco_audio::{AudioError, InputCallback, Resampler};
 use voco_core::{AudioFrame, CancelToken, Stt, SttEvent};
+use voco_testdata::Audio;
 
+use crate::recordings::{SaveFolder, SavedRecordings};
 use crate::tape::Tape;
 use crate::{Change, Comparison, LINES, Problem, above_background_db, check, compare};
 
@@ -21,21 +23,29 @@ const USUAL_RATE: u32 = 44_100;
 const INTRO: &str = "\
 Microphone test. You read ten short lines aloud, first in a quiet room and then with noise, and
 see which words speech-to-text got wrong. It takes about ten minutes.
+";
 
-Your voice stays on this computer. It is kept in memory only, never saved and never sent.
+const NOT_SAVED: &str = "\
+Your voice stays on this computer. It is kept in memory only, never saved and never sent.";
+
+const SAVED: &str = "\
+You asked for your recordings to be saved. This program never sends them, but if the folder is
+copied to a service such as iCloud, so are they.";
+
+const KEYS: &str = "\
 Where a letter is offered, type it and press Enter. Ctrl-C ends the test at once.
 ";
 
-/// The name of each round and what to do before it.
-const ROUNDS: [(&str, &str); 2] = [
+/// The name of each round, which is also in the names of its recordings, and what to do before it.
+pub(crate) const ROUNDS: [(&str, &str); 2] = [
     (
-        "quiet round",
+        "quiet",
         "\
 Round 1 of 2: quiet. Switch off music, television and fans, and close the window. Sit where you
 usually sit and speak as you usually speak.",
     ),
     (
-        "noise round",
+        "noise",
         "\
 Round 2 of 2: with noise. Switch on a fan, a running tap, or music without singing on your phone,
 one or two metres away, and leave it on for the whole round. It should be easy to hear, but
@@ -103,33 +113,89 @@ pub type Keyboard<'a> = &'a mut dyn FnMut() -> io::Result<Option<String>>;
 
 /// Runs the whole test: choice of microphone, sound check, both rounds, summary.
 ///
+/// If there is a folder to save to, each reading is saved before the reader is asked whether to
+/// go on, in place of an earlier one of the same line. So the folder has the readings of the
+/// summary, and after Ctrl-C, which leaves no summary, those until then.
+///
 /// # Errors
 ///
-/// Returns a text for the user when the model or the terminal fails. What was read until then is
-/// summed up first. A microphone that fails is no error: the reader can connect it again or
-/// choose another.
+/// Returns a text for the user when the model, the terminal or saving fails. What was read until
+/// then is summed up first, even a reading that could not be saved. A microphone that fails is no
+/// error: the reader can connect it again or choose another.
 pub fn run(
     microphones: &mut dyn Microphones,
     model: &Model,
+    save_to: Option<&SaveFolder>,
     keyboard: Keyboard,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let mut session = Session {
         microphones,
         model,
+        save_to,
         keyboard,
         out,
     };
-    let mut rounds = ROUNDS.map(|(name, instructions)| Round {
-        name,
-        instructions,
-        readings: Vec::new(),
-        read_again: 0,
-    });
+    let mut rounds = ROUNDS.map(Round::new);
     let ended = session.all(&mut rounds);
-    match (session.summary(&rounds), ended) {
-        (_, Err(End::Failed(why))) => Err(why),
-        (written, _) => written.map_err(|e| e.to_string()),
+    finish(&rounds, ended, model, save_to, out)
+}
+
+/// Runs the comparison and the summary on the recordings of an earlier test, without a microphone.
+/// A line without a recording is left out.
+///
+/// # Errors
+///
+/// Returns a text for the user when a recording, the model or the terminal fails. What was heard
+/// until then is summed up first.
+pub fn run_saved(
+    recordings: &SavedRecordings,
+    model: &Model,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let mut rounds = ROUNDS.map(Round::new);
+    let ended = hear_saved(recordings, model, &mut rounds, out);
+    finish(&rounds, ended, model, None, out)
+}
+
+fn hear_saved(
+    recordings: &SavedRecordings,
+    model: &Model,
+    rounds: &mut [Round],
+    out: &mut dyn Write,
+) -> Result<(), End> {
+    let place = recordings.0.display();
+    writeln!(out, "Trying the recordings in {place} again.")?;
+    for round in rounds {
+        for (number, line) in (1..).zip(LINES) {
+            let recorded = recordings.load(round.name, number).map_err(End::Failed)?;
+            if let Some(recorded) = recorded {
+                show_line(round.name, number, line, out)?;
+                let format = format!("saved recordings, {} Hz", recorded.sample_rate);
+                let reading = hear(model, (number, line), &recorded, format, out)?;
+                round.readings.push(reading);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Shows the summary and how to delete what was saved, however the test ended, and turns its end
+/// into the result of the program.
+fn finish(
+    rounds: &[Round],
+    ended: Result<(), End>,
+    model: &Model,
+    save_to: Option<&SaveFolder>,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let mut written = summary(rounds, model, out);
+    if let (Ok(()), Some(folder)) = (&written, save_to) {
+        written = writeln!(out, "\n{folder}");
+    }
+    match ended {
+        Err(End::Failed(why)) => Err(why),
+        _ => written.map_err(|e| e.to_string()),
     }
 }
 
@@ -161,6 +227,7 @@ fn reason(error: AudioError) -> String {
 struct Session<'a> {
     microphones: &'a mut dyn Microphones,
     model: &'a Model<'a>,
+    save_to: Option<&'a SaveFolder>,
     keyboard: Keyboard<'a>,
     out: &'a mut dyn Write,
 }
@@ -178,8 +245,21 @@ struct Round {
     read_again: usize,
 }
 
+impl Round {
+    fn new((name, instructions): (&'static str, &'static str)) -> Self {
+        Self {
+            name,
+            instructions,
+            readings: Vec::new(),
+            read_again: 0,
+        }
+    }
+}
+
 struct Reading {
-    format: Format,
+    /// The number of the line.
+    number: usize,
+    format: String,
     heard: String,
     comparison: Comparison,
     above_background_db: f32,
@@ -188,17 +268,18 @@ struct Reading {
 impl Session<'_> {
     fn all(&mut self, rounds: &mut [Round]) -> Result<(), End> {
         writeln!(self.out, "{INTRO}")?;
+        match self.save_to {
+            Some(folder) => writeln!(self.out, "{SAVED}\n\n{folder}\n")?,
+            None => writeln!(self.out, "{NOT_SAVED}")?,
+        }
+        writeln!(self.out, "{KEYS}")?;
         let mut microphone = self.ready_microphone()?;
         for round in rounds {
             writeln!(self.out, "\n{}", round.instructions)?;
             self.ask("Enter: begin.")?;
             for (number, line) in (1..).zip(LINES) {
-                let (name, lines) = (round.name, LINES.len());
-                writeln!(
-                    self.out,
-                    "\n{name}, line {number} of {lines}\n\n    {line}\n"
-                )?;
-                self.read_aloud(line, &mut microphone, round)?;
+                show_line(round.name, number, line, self.out)?;
+                self.read_aloud((number, line), &mut microphone, round)?;
             }
         }
         Ok(())
@@ -216,7 +297,7 @@ impl Session<'_> {
             let Some(sound) = self.record(&mut microphone)? else {
                 continue;
             };
-            self.show_level(&sound)?;
+            show_level(&for_model(self.model.stt, &sound)?, self.out)?;
             let answer =
                 self.ask("Enter: go on.  r: check again.  m: another microphone.  q: stop.")?;
             if answer.starts_with('m') {
@@ -324,9 +405,9 @@ impl Session<'_> {
         Ok(Some(Open { name, format, tape }))
     }
 
-    /// Records from one Enter to the next, and gives the sound as the model gets it. `None` if
-    /// there is nothing in it to transcribe. Any problem has then been shown.
-    fn record(&mut self, microphone: &mut Open) -> Result<Option<AudioFrame>, End> {
+    /// Records from one Enter to the next. `None` if there is nothing in it to transcribe. Any
+    /// problem has then been shown.
+    fn record(&mut self, microphone: &mut Open) -> Result<Option<Audio>, End> {
         self.ask("Press Enter, wait for NOW, then read it aloud.")?;
         microphone.tape.take();
         self.microphones.wait(BEFORE_NOW);
@@ -357,51 +438,40 @@ impl Session<'_> {
         if problems.iter().any(|problem| problem.is_unusable()) {
             return Ok(None);
         }
-        let (mut resampler, model_rate) = to_accepted_rate(self.model.stt, rate)?;
-        let mut sound = resampler.process(&samples)?;
-        sound.extend(resampler.finish()?);
-        Ok(Some(AudioFrame::new(sound, model_rate)))
+        Ok(Some(Audio {
+            sample_rate: rate,
+            samples,
+        }))
     }
 
-    /// Has one line read until the reader is content with it, and adds it to the round.
+    /// Has one line read until the reader is content with it. Each reading takes the place of the
+    /// one before in the round and in the folder.
     fn read_aloud(
         &mut self,
-        line: &str,
+        line: (usize, &str),
         microphone: &mut Open,
         round: &mut Round,
     ) -> Result<(), End> {
         let lines_before = round.readings.len();
         loop {
-            let Some(sound) = self.record(microphone)? else {
+            let Some(recorded) = self.record(microphone)? else {
                 continue;
             };
-            let heard = transcribe(self.model.stt, &sound)?;
-            let comparison = compare(line, &heard);
-            writeln!(self.out, "Heard: {}", or_nothing(&heard))?;
-            writeln!(self.out, "{}", in_words(&comparison))?;
-            let above_background_db = self.show_level(&sound)?;
+            let format = microphone.format.to_string();
+            let reading = hear(self.model, line, &recorded, format, self.out)?;
             // Only a new reading replaces the one before, so `r` and then `q` loses nothing.
             round.read_again += round.readings.drain(lines_before..).count();
-            round.readings.push(Reading {
-                format: microphone.format,
-                heard,
-                comparison,
-                above_background_db,
-            });
+            round.readings.push(reading);
+            // Before the answer, because the reading counts whatever that is.
+            if let Some(folder) = self.save_to {
+                let saved = folder.save(round.name, line.0, &recorded);
+                saved.map_err(End::Failed)?;
+            }
             let answer = self.ask("Enter: go on.  r: read it again.  q: stop.")?;
             if !answer.starts_with('r') {
                 return Ok(());
             }
         }
-    }
-
-    fn show_level(&mut self, sound: &AudioFrame) -> io::Result<f32> {
-        let above = above_background_db(&sound.samples, sound.sample_rate);
-        writeln!(
-            self.out,
-            "Your voice is about {above:.0} dB above the background."
-        )?;
-        Ok(above)
     }
 
     /// Shows a prompt and returns the answer in lower case.
@@ -414,58 +484,102 @@ impl Session<'_> {
             _ => Err(End::Quit),
         }
     }
+}
 
-    fn summary(&mut self, rounds: &[Round]) -> io::Result<()> {
-        let readings = rounds.iter().flat_map(|round| &round.readings);
-        let mut formats: Vec<_> = readings.map(|r| r.format.to_string()).collect();
-        formats.dedup();
-        if formats.is_empty() {
-            return Ok(());
-        }
-        writeln!(
-            self.out,
-            "\n\nDone. To share the result, copy the part between the marks. It holds counts and \
-             the words\nthat were heard, no sound.\n\n--- copy from here ---\nvoco microphone \
-             test {}, {}, {}",
-            env!("CARGO_PKG_VERSION"),
-            self.model.name,
-            formats.join(", then ")
-        )?;
-        for round in rounds.iter().filter(|round| !round.readings.is_empty()) {
-            let (wrong, said) = wrong_of_said(&round.readings);
-            let count = |kind: fn(&Change) -> bool| {
-                let changes = round.readings.iter().flat_map(|r| &r.comparison.changes);
-                changes.filter(|change| kind(change)).count()
-            };
-            let lines = round.readings.len();
-            let above = round.readings.iter().map(|r| r.above_background_db);
-            writeln!(
-                self.out,
-                "{}: {wrong} of {said} words wrong ({} misheard, {} missing, {} added), {} read \
-                 again, {lines} of {} lines, voice about {:.0} dB above the background",
-                round.name,
-                count(|change| matches!(change, Change::Misheard { .. })),
-                count(|change| matches!(change, Change::Missing(_))),
-                count(|change| matches!(change, Change::Added(_))),
-                round.read_again,
-                LINES.len(),
-                above.sum::<f32>() / lines as f32,
-            )?;
-            for (number, reading) in (1..).zip(&round.readings) {
-                writeln!(self.out, "  {number}. {}", or_nothing(&reading.heard))?;
-            }
-        }
-        if rounds.iter().all(|round| !round.readings.is_empty()) {
-            let (wrong, said) = wrong_of_said(rounds.iter().flat_map(|round| &round.readings));
-            writeln!(self.out, "both rounds: {wrong} of {said} words wrong")?;
-        }
-        writeln!(
-            self.out,
-            "--- to here ---\n\n{}\nTen lines are a rough check and not a benchmark: one word more \
-             or less is already more than\n1% of a round.",
-            self.model.known_errors
-        )
+fn show_line(round: &str, number: usize, line: &str, out: &mut dyn Write) -> io::Result<()> {
+    let lines = LINES.len();
+    writeln!(
+        out,
+        "\n{round} round, line {number} of {lines}\n\n    {line}\n"
+    )
+}
+
+/// Has the model transcribe a recording of a line, and shows and returns what came of it.
+fn hear(
+    model: &Model,
+    (number, line): (usize, &str),
+    recorded: &Audio,
+    format: String,
+    out: &mut dyn Write,
+) -> Result<Reading, End> {
+    let sound = for_model(model.stt, recorded)?;
+    let heard = transcribe(model.stt, &sound)?;
+    let comparison = compare(line, &heard);
+    writeln!(out, "Heard: {}", or_nothing(&heard))?;
+    writeln!(out, "{}", in_words(&comparison))?;
+    let above_background_db = show_level(&sound, out)?;
+    Ok(Reading {
+        number,
+        format,
+        heard,
+        comparison,
+        above_background_db,
+    })
+}
+
+fn show_level(sound: &AudioFrame, out: &mut dyn Write) -> io::Result<f32> {
+    let above = above_background_db(&sound.samples, sound.sample_rate);
+    writeln!(
+        out,
+        "Your voice is about {above:.0} dB above the background."
+    )?;
+    Ok(above)
+}
+
+fn summary(rounds: &[Round], model: &Model, out: &mut dyn Write) -> io::Result<()> {
+    let readings = rounds.iter().flat_map(|round| &round.readings);
+    let mut formats: Vec<_> = readings.map(|r| r.format.as_str()).collect();
+    formats.dedup();
+    if formats.is_empty() {
+        return Ok(());
     }
+    writeln!(
+        out,
+        "\n\nDone. To share the result, copy the part between the marks. It holds counts and \
+         the words\nthat were heard, no sound.\n\n--- copy from here ---\nvoco microphone \
+         test {}, {}, {}",
+        env!("CARGO_PKG_VERSION"),
+        model.name,
+        formats.join(", then ")
+    )?;
+    for round in rounds.iter().filter(|round| !round.readings.is_empty()) {
+        let (wrong, said) = wrong_of_said(&round.readings);
+        let count = |kind: fn(&Change) -> bool| {
+            let changes = round.readings.iter().flat_map(|r| &r.comparison.changes);
+            changes.filter(|change| kind(change)).count()
+        };
+        let lines = round.readings.len();
+        let above = round.readings.iter().map(|r| r.above_background_db);
+        // Zero is left out: a saved recording does not tell.
+        let read_again = match round.read_again {
+            0 => String::new(),
+            times => format!(" {times} read again,"),
+        };
+        writeln!(
+            out,
+            "{} round: {wrong} of {said} words wrong ({} misheard, {} missing, {} \
+             added),{read_again} {lines} of {} lines, voice about {:.0} dB above the background",
+            round.name,
+            count(|change| matches!(change, Change::Misheard { .. })),
+            count(|change| matches!(change, Change::Missing(_))),
+            count(|change| matches!(change, Change::Added(_))),
+            LINES.len(),
+            above.sum::<f32>() / lines as f32,
+        )?;
+        for reading in &round.readings {
+            writeln!(out, "  {}. {}", reading.number, or_nothing(&reading.heard))?;
+        }
+    }
+    if rounds.iter().all(|round| !round.readings.is_empty()) {
+        let (wrong, said) = wrong_of_said(rounds.iter().flat_map(|round| &round.readings));
+        writeln!(out, "both rounds: {wrong} of {said} words wrong")?;
+    }
+    writeln!(
+        out,
+        "--- to here ---\n\n{}\nTen lines are a rough check and not a benchmark: one word more \
+         or less is already more than\n1% of a round.",
+        model.known_errors
+    )
 }
 
 fn wrong_of_said<'a>(readings: impl IntoIterator<Item = &'a Reading>) -> (usize, usize) {
@@ -499,6 +613,14 @@ fn to_accepted_rate(stt: &dyn Stt, rate: u32) -> Result<(Resampler, u32), AudioE
         _ => rate,
     };
     Ok((Resampler::new(rate, wanted)?, wanted))
+}
+
+/// A recording as the model gets it.
+fn for_model(stt: &dyn Stt, recorded: &Audio) -> Result<AudioFrame, AudioError> {
+    let (mut resampler, rate) = to_accepted_rate(stt, recorded.sample_rate)?;
+    let mut sound = resampler.process(&recorded.samples)?;
+    sound.extend(resampler.finish()?);
+    Ok(AudioFrame::new(sound, rate))
 }
 
 /// Everything the stage hears in one recording.

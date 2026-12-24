@@ -1,19 +1,24 @@
 //! The microphone test on the real microphone, with the WeNet model.
 
 use std::io;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use voco_audio::{AudioError, CpalInput, InputCallback};
-use voco_mic_test::{Format, Microphones, Model, run};
+use voco_mic_test::{
+    Format, Microphones, Model, Options, SaveFolder, SavedRecordings, run, run_saved,
+};
 use voco_stt_wenet::{WenetOptions, WenetStt};
 
 const USAGE: &str = "\
-usage: voco-mic-test [--model DIRECTORY]
+usage: voco-mic-test [--model DIRECTORY] [--save DIRECTORY | --from DIRECTORY]
 
-DIRECTORY holds the two files of the speech-to-text model. Default: voco-wenet in your home
-directory. docs/mic-test.md has every step.";
+  --model  where the two files of the speech-to-text model are, if not in voco-wenet in your
+           home directory
+  --save   save what you read in this directory, which has to be new or empty
+  --from   try the recordings saved in this directory again, without a microphone
+
+docs/mic-test.md has every step.";
 
 /// The sources are in `docs/mic-test.md`.
 const KNOWN_ERRORS: &str = "\
@@ -34,7 +39,14 @@ fn main() -> ExitCode {
 }
 
 fn test() -> Result<(), String> {
-    let directory = model_directory()?;
+    let options = Options::parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
+    let in_home = || std::env::home_dir().map(|home| home.join("voco-wenet"));
+    let directory = options.model.or_else(in_home).ok_or(USAGE)?;
+    // Both before the model, which takes a moment to load.
+    let save_to = options.save.as_deref().map(SaveFolder::create);
+    let save_to = save_to.transpose()?;
+    let recordings = options.from.as_deref().map(SavedRecordings::find);
+    let recordings = recordings.transpose()?;
     if cfg!(debug_assertions) {
         println!("This is a slow build. Stop it with Ctrl-C and add --release to the command.");
     }
@@ -42,24 +54,17 @@ fn test() -> Result<(), String> {
     let stt = WenetStt::load(&directory, WenetOptions::default())
         .map_err(|e| format!("{e}\n\ndocs/mic-test.md says how to get the model."))?;
     let model = Model::new(&stt, "WeNet U2++ (32-bit)", KNOWN_ERRORS);
+    if let Some(recordings) = recordings {
+        return run_saved(&recordings, &model, &mut io::stdout());
+    }
     let mut lines = io::stdin().lines();
     run(
         &mut SystemMicrophones::default(),
         &model,
+        save_to.as_ref(),
         &mut || lines.next().transpose(),
         &mut io::stdout(),
     )
-}
-
-fn model_directory() -> Result<PathBuf, String> {
-    let mut arguments = std::env::args_os().skip(1);
-    match (arguments.next(), arguments.next(), arguments.next()) {
-        (None, ..) => std::env::home_dir()
-            .map(|home| home.join("voco-wenet"))
-            .ok_or_else(|| USAGE.into()),
-        (Some(option), Some(directory), None) if option == "--model" => Ok(directory.into()),
-        _ => Err(USAGE.into()),
-    }
 }
 
 #[derive(Default)]
