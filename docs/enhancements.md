@@ -847,6 +847,28 @@ known to.
 
 **Source.** 0.2.0 freeze checks; `src/sse.rs` in both Mid crates.
 
+### A reply that reached its length limit ends like a whole one
+
+**Limit.** A model stops at a length limit, often in the middle of a sentence. The
+server says so: `stop_reason` is `max_tokens` or `model_context_window_exceeded`, or
+`finish_reason` is `length`. Both Mid crates then end the reply with a plain
+`MidOutput::Done`. So the engines keep the cut-off text as the whole reply, the next
+request repeats it to the model as such, and `voco` ends with exit code 0.
+
+**When it matters.** With long replies: `AnthropicConfig::max_tokens` is 1024 unless
+it is set, and a server can have a limit of its own. Also in a conversation that
+fills the context window.
+
+**Options.** A new field on `Usage`, which `Done` carries, that says how the reply
+ended, passed on by the engines and shown by `voco` (recommended; it is new public
+API and has to go into the wire format too, but `Usage` is `#[non_exhaustive]`, so it
+breaks no caller); a new variant of `MidOutput` that comes before `Done`, which makes
+two events of one end; `MidOutput::Error`, which needs no new API, but an engine then
+drops the speech that has not been played, so the user hears less than now.
+
+**Source.** The stress test before the release after 0.2.0; `Protocol::handle` in
+`crates/voco-mid-anthropic/src/lib.rs` and `crates/voco-mid-openai-compat/src/lib.rs`.
+
 ## Agent integrations
 
 ### An out-of-order event ends an MCP turn silently

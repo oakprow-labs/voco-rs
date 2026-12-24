@@ -389,7 +389,7 @@ pub enum MidOutput {
     },
     /// The model asks for a tool to be run.
     ToolCall(ToolCall),
-    /// The reply is complete; `usage` counts its tokens.
+    /// The reply ended without an error; `usage` counts its tokens. It may still lack its end: nothing here tells if the model stopped at its length limit.
     Done {
         /// Token counts for the reply.
         usage: Usage,
