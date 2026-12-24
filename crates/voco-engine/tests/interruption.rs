@@ -9,8 +9,8 @@ use futures::{StreamExt, stream};
 use support::*;
 use tokio::time::{Instant, sleep};
 use voco_core::{
-    History, HistoryEntry, LatencyRow, Mark, MidInput, MidOutput, OverlapClass, TextKind,
-    TtsOutput, TurnId,
+    History, HistoryEntry, LatencyRow, Mark, MidInput, MidOutput, OverlapClass, OverlapConfig,
+    TextKind, TtsOutput, TurnId,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
@@ -321,7 +321,7 @@ async fn the_stages_are_cancelled_within_100_ms_of_the_interruption() {
     let runs = [mid.runs.clone(), voice.runs.clone()];
     let let_go = tokio::spawn(async move {
         let gone = |runs: &Runs| runs.started() > 0 && runs.live() == 0 && runs.all_cancelled();
-        while !runs.iter().all(gone) {
+        while !runs.iter().all(gone) && start.elapsed() < ms(5000) {
             sleep(ms(1)).await;
         }
         start.elapsed()
@@ -458,6 +458,23 @@ async fn the_next_sound_gets_none_of_the_audio_of_the_interruption() {
     let lengths: Vec<_> = audio.try_iter().map(|samples| samples.len() / 16).collect();
     // The last one with the 320 ms of silence that ended the sound.
     assert_eq!(lengths[2], 4720 - 4200);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sound_may_interrupt_before_there_are_any_words() {
+    let (stt, _audio) = hearing(&[HI, WAIT]);
+    let out = Setup {
+        options: options().with_overlap(OverlapConfig::default().with_min_words(0)),
+        ..over(4500, stt)
+    }
+    .run(9000)
+    .await;
+    assert_eq!(out.outcomes(), [Interrupted, Completed]);
+    assert_eq!(out.starts(), [1100, 3300]);
+    // There is no transcript without words.
+    let first = (3500, TextKind::Partial, "wait a second");
+    assert_eq!(out.transcripts(1)[0], first);
+    assert_eq!(out.history.entries()[1], cut_off("Hello there."));
 }
 
 #[tokio::test(start_paused = true)]
@@ -620,4 +637,15 @@ async fn a_pause_does_not_count_as_time_until_the_reply_was_silent() {
         let reported: Vec<_> = reports(&out).iter().map(|report| report.3).collect();
         assert_eq!(reported, [100, silent_after], "{delay}");
     }
+    // The first pause is over at 3170 ms, and the reply is heard from 4785 ms on, which is noticed
+    // at 4790 ms.
+    let out = Setup {
+        mid: answering(2000).0,
+        speech: vec![(1000, 2000), (2700, 2800), (4700, 6000)],
+        ..over(0, hearing(&[HI, (&[], "mm-hm"), WAIT]).0)
+    }
+    .run(9000)
+    .await;
+    let reported: Vec<_> = reports(&out).iter().map(|report| report.3).collect();
+    assert_eq!(reported, [0, 10]);
 }
