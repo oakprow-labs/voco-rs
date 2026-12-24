@@ -6,6 +6,9 @@
 
 mod args;
 mod error;
+mod print;
+mod run;
 
 pub use args::{Command, Middle, TalkOptions, parse};
 pub use error::CliError;
+pub use run::{Stages, talk};
