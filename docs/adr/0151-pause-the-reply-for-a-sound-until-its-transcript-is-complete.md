@@ -132,3 +132,11 @@ speech-to-text run that heard it is still getting audio when that is decided. "T
 words are not answered yet" and "the user has to repeat what they said" now hold only for
 an interruption whose run is closed by then, such as a short "stop". See the decisions
 entry of PR #154 and [api-m7.md](../api-m7.md), "Part 5".
+
+Edit (2026-12-24): since PR #157, a short interruption such as "stop" is the next turn too,
+so neither of the two sentences quoted above holds any more. "Rejected" says that joining the
+texts of two sounds in a row comes with that change. It came only in part. Two sounds are one
+turn if the words of the first that are known when the second is confirmed are an
+interruption. If there are none yet, or only a backchannel, the first is dropped and the second
+is judged on its own. See the decisions entry of PR #157 and
+[enhancements.md](../enhancements.md), "Some words over a reply are not heard".

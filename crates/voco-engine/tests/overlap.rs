@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
+use support::interrupting::*;
 use support::*;
 use tokio::time::{sleep, timeout};
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
 use voco_core::{
     AudioFrame, CancelToken, Error, EventStream, MidOutput, OverlapClass, OverlapConfig, Stt,
-    SttEvent, TtsOutput, TurnId,
+    SttEvent, TextKind, TtsOutput, TurnId,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
@@ -40,24 +41,6 @@ fn counted_tts(last_phrase: usize) -> Arc<FakeTts> {
             })
             .boxed()
     })
-}
-
-type Words = Vec<(u64, Result<SttEvent, Error>)>;
-
-/// Gives `early` from now on and `late` once the audio has closed.
-fn words(
-    audio: BoxStream<'static, AudioFrame>,
-    early: Words,
-    late: Words,
-) -> EventStream<SttEvent> {
-    let early = timed(async { TurnId(0) }, early);
-    let late = timed(drained(audio), late).map(|event| {
-        event.map(|mut event| {
-            event.seq += 100;
-            event
-        })
-    });
-    early.chain(late).boxed()
 }
 
 /// Hears "hi" in every utterance but the second, which gets `early` and `late` as [`words`] does.
@@ -221,16 +204,15 @@ async fn three_words_interrupt_at_once_and_two_when_they_have_lasted() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_the_user_says_after_an_interruption_and_a_pause_is_the_next_turn() {
+async fn what_the_user_says_after_an_interruption_and_a_short_pause_is_part_of_the_next_turn() {
     // The audio of "stop" closes at 3820 ms. The next sound is confirmed at 3940 ms, when the
-    // transcript of the first is there or still on the way.
+    // transcript of the first is there or still on the way. The hold would be over at 4100 ms.
     for (delay, decided) in [(110, 3930), (120, 3940), (130, 3940), (480, 3940)] {
         let (others, lengths) = measuring_stt(50, "what time is it");
         let stt = stt(move |n, audio| match n {
             1 => {
-                let early = timed(async { TurnId(0) }, vec![(50, Ok(partial("stop")))]);
-                let late = timed(drained(audio), vec![(delay, Ok(heard("stop")))]);
-                early.chain(late).boxed()
+                let early = vec![(50, Ok(partial("stop")))];
+                words(audio, early, vec![(delay, Ok(heard("stop")))])
             }
             _ => Stt::run(&*others, audio, CancelToken::new()),
         });
@@ -241,12 +223,12 @@ async fn what_the_user_says_after_an_interruption_and_a_pause_is_the_next_turn()
         .run(9000)
         .await;
         assert_eq!(overlaps(&out, 0), [(decided, Interruption)], "{delay}");
-        assert_eq!(out.starts(), [1100, 3940], "{delay}");
+        assert_eq!(out.starts(), [1100, decided], "{delay}");
         let turns = out.turns();
-        assert_eq!((turns[0].0, turns[1].1), (decided, 2));
+        assert_eq!((turns[0].0, turns[1].1), (decided, 1));
         let outcomes = [TurnOutcome::Interrupted, TurnOutcome::Completed];
         assert_eq!(out.outcomes(), outcomes);
-        let next = [("hi", false), ("what time is it", false), WHOLE[1]];
+        let next = [("hi", false), ("stop what time is it", false), WHOLE[1]];
         assert_eq!(out.history(), next);
         // It is heard whole: 300 ms from before it, all of it and the silence that ends the turn.
         assert_eq!(lengths.lock().unwrap()[1], (1660, 760));
@@ -265,8 +247,10 @@ async fn an_interrupted_reply_is_kept_as_far_as_it_was_heard() {
         }
         .run(9000)
         .await;
-        assert_eq!(out.outcomes(), [TurnOutcome::Interrupted]);
-        let expected: Vec<_> = [("hi", false)].into_iter().chain(heard).collect();
+        let outcomes = [TurnOutcome::Interrupted, TurnOutcome::Completed];
+        assert_eq!(out.outcomes(), outcomes);
+        let kept = [("hi", false)].into_iter().chain(heard);
+        let expected: Vec<_> = kept.chain([("stop", false), WHOLE[1]]).collect();
         assert_eq!(out.history(), expected, "{from}");
     }
 }
@@ -637,7 +621,10 @@ async fn speech_that_waited_for_the_transcript_of_the_turn_can_interrupt() {
         for text in ["wait a second", "stop"] {
             let out = waited(2700, until, unfinished(text)).run(12_000).await;
             assert_eq!(overlaps(&out, 0), [(6310, Interruption)], "{until}");
-            assert_eq!(out.outcomes(), [TurnOutcome::Interrupted]);
+            assert_eq!(out.outcomes()[0], TurnOutcome::Interrupted);
+            // What it said is the next turn.
+            assert_eq!(out.starts(), [1100, 6310]);
+            assert_eq!(out.transcripts(1)[0], (6310, TextKind::Partial, text));
         }
         for delay in [0, 60, 600, 2490] {
             let out = waited(2700, until, late(delay)).run(12_000).await;
@@ -718,10 +705,11 @@ async fn a_second_sound_that_waited_leaves_the_stage_the_time_between_the_two() 
         .await;
         assert_eq!(overlaps(&out, 0)[0], decided, "{delay}");
         if decided.1 == Interruption {
-            // The second is the next turn, from the next look at the microphone on.
-            assert_eq!(out.starts(), [1100, decided.0 + 10]);
+            // Both sounds are the next turn, as there are 400 ms between them.
+            assert_eq!(out.starts(), [1100, decided.0]);
             let outcomes = [TurnOutcome::Interrupted, TurnOutcome::Completed];
             assert_eq!(out.outcomes(), outcomes);
+            assert_eq!(out.history()[1], ("please stop talking now hi", false));
         }
     }
 }
@@ -746,6 +734,26 @@ async fn speech_that_begins_as_the_reply_ends_is_the_next_turn() {
             assert_eq!(ended, 4880);
             assert_eq!(out.history()[2], ("mm-hm", false));
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_begins_as_the_turn_ends_is_confirmed_as_soon_as_any_other() {
+    // The turn is over at 2600 ms and answered at once. The words interrupt as soon as the sound
+    // is confirmed, which takes 100 ms.
+    for from in [2510, 2550, 2590, 2600, 2610] {
+        let stt = stt(|run, audio| match run {
+            0 => words(audio, vec![], vec![(0, Ok(heard("hi")))]),
+            _ => words(audio, vec![(0, Ok(partial("wait a second")))], vec![]),
+        });
+        let out = Setup {
+            speech: vec![(1000, 2000), (from, 4000)],
+            ..over(0, stt)
+        }
+        .run(4000)
+        .await;
+        let decided = (from + 100, Interruption);
+        assert_eq!(overlaps(&out, 0), [decided], "{from}");
     }
 }
 

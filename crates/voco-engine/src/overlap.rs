@@ -67,14 +67,13 @@ impl Overlap {
         }
     }
 
-    /// Notes that at stream time `heard`, which is now, the sound was last heard `silence` ago,
-    /// and whether it has `stopped`. One that nothing explains for as long as `config` allows is
-    /// not listened to any longer. That time runs on in the silence.
+    /// Notes that at stream time `heard`, which is now, the sound was last heard `silence` ago.
+    /// If it has stopped, its hearing knows since when. One that nothing explains for as long as
+    /// `config` allows is not listened to any longer. That time runs on in the silence.
     pub(crate) fn heard(
         &mut self,
         heard: Duration,
         silence: Duration,
-        stopped: bool,
         config: &OverlapConfig,
         now: Instant,
     ) {
@@ -83,14 +82,18 @@ impl Overlap {
         let longest = config
             .min_speech_ms()
             .saturating_add(config.resume_timeout_ms());
+        let stopped = self.hearing.silence_from.is_some();
         if stopped || millis(since) >= longest {
             self.hearing.close(now.max(self.paused_at + since));
+            self.hearing.unheard = !stopped;
         }
     }
 
-    /// Goes on with playback, and gives the run if the user is still being listened to.
-    pub(crate) fn into_open_hearing(self) -> Option<Hearing> {
-        Some(self.hearing).filter(|hearing| hearing.closed_at.is_none())
+    /// Goes on with playback, and gives what was heard as the beginning of a turn, which is not
+    /// over though the audio of the run may be closed.
+    pub(crate) fn into_hearing(mut self) -> Hearing {
+        self.hearing.closed_at = None;
+        self.hearing
     }
 
     /// Whether audio up to stream time `until` may be listened to at `now`. What follows this
@@ -114,7 +117,7 @@ impl Overlap {
         now: Instant,
         last_call: bool,
     ) -> Vec<(u64, OverlapInput)> {
-        let complete = self.hearing.events.is_none();
+        let complete = self.hearing.is_complete();
         let mut text = self.hearing.text();
         if !complete && begins_backchannel(&text, &options.overlap) {
             text.clear();

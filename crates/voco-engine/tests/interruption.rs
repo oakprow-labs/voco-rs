@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use futures::{StreamExt, stream};
+use support::interrupting::*;
 use support::*;
 use tokio::time::{Instant, sleep};
 use voco_core::{
-    History, HistoryEntry, LatencyRow, Mark, MidInput, MidOutput, OverlapClass, OverlapConfig,
-    SttEvent, TextKind, TtsOutput, TurnId,
+    HistoryEntry, LatencyRow, Mark, OverlapClass, OverlapConfig, SttEvent, TextKind, TurnId,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
@@ -48,30 +48,6 @@ fn hearing(runs: &'static [Said]) -> (Arc<FakeStt>, Receiver<Vec<f32>>) {
     (stt, audio)
 }
 
-/// Answers every request with "Hello there. Bye." after `delay` ms, and gives what it was sent.
-fn answering(delay: u64) -> (Arc<FakeMid>, Receiver<Vec<MidInput>>) {
-    let (sender, requests) = channel();
-    let mid = mid(move |_, input| {
-        let sender = sender.clone();
-        let asked = async move {
-            let events: Vec<_> = input.collect().await;
-            let turn = events[0].turn_id;
-            _ = sender.send(events.into_iter().map(|event| event.kind).collect());
-            turn
-        };
-        let reply = [delta("Hello there. "), delta("Bye."), done()];
-        timed(
-            asked,
-            reply.into_iter().zip([delay, 50, 10]).map(swap).collect(),
-        )
-    });
-    (mid, requests)
-}
-
-fn swap<E>((event, delay): (MidOutput, u64)) -> (u64, Result<MidOutput, E>) {
-    (delay, Ok(event))
-}
-
 /// Never stops talking in its first reply. The others are "Hello there. Bye.".
 fn talkative() -> Arc<FakeMid> {
     let good = replying_mid();
@@ -84,29 +60,6 @@ fn talkative() -> Arc<FakeMid> {
             Ok(voco_core::Event::new(TurnId(0), seq, delta("word ")))
         });
         words.boxed()
-    })
-}
-
-/// How loud the voice is in its run number `run`.
-fn loudness(run: usize) -> f32 {
-    0.2 + run as f32 / 10.0
-}
-
-/// Speaks phrase number `phrase` of run number `run` as `length(run, phrase)` samples, 80 ms
-/// after it arrives.
-fn speaking(length: impl Fn(usize, usize) -> usize + Copy + Send + Sync + 'static) -> Arc<FakeTts> {
-    tts(move |run, input| {
-        voice(input, 80, 0, RATE)
-            .enumerate()
-            .map(move |(phrase, event)| {
-                event.map(|mut event| {
-                    if let TtsOutput::Audio { frame, .. } = &mut event.kind {
-                        frame.samples = vec![loudness(run); length(run, phrase)];
-                    }
-                    event
-                })
-            })
-            .boxed()
     })
 }
 
@@ -125,31 +78,6 @@ fn over(until: u64, stt: Arc<FakeStt>) -> Setup {
         speech: vec![(1000, 2000), (3200, until)],
         ..talking()
     }
-}
-
-fn text(text: &str) -> MidInput {
-    MidInput::UserText {
-        kind: TextKind::Final,
-        text: text.into(),
-        speculative: false,
-    }
-}
-
-fn history(entries: &[HistoryEntry]) -> MidInput {
-    let mut history = History::new();
-    entries
-        .iter()
-        .cloned()
-        .for_each(|entry| history.push(entry));
-    MidInput::History(history)
-}
-
-fn user(text: &str) -> HistoryEntry {
-    HistoryEntry::user(text)
-}
-
-fn cut_off(text: &str) -> HistoryEntry {
-    HistoryEntry::interrupted_agent(text)
 }
 
 /// The microphone at sample `index`, loud from 1000 to 2000 ms and from 3200 to 4500 ms.
