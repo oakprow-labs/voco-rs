@@ -192,16 +192,40 @@ mod tests {
     use super::*;
     use crate::{Command, parse};
 
-    /// Only the program builds stages that describe themselves, and it reports on nothing but the
-    /// real clips. So where those are missing, this is the only test of these lines.
-    #[test]
-    fn the_report_tells_what_the_program_built() {
-        let line = ["bench", "--mid", "echo", "--hardware", "my desk"];
-        let Command::Bench(options) = parse(line).unwrap() else {
+    // The program builds no stage where the real clips are missing, so only these tests show
+    // everywhere what it makes of its flags.
+
+    /// The options in `flags`, and the stages that the program builds from them.
+    fn built(flags: &[&str]) -> (BenchOptions, Result<Stages, CliError>) {
+        let Command::Bench(options) = parse([&["bench"], flags].concat()).unwrap() else {
             panic!("not a bench")
         };
-        let stages = stages(&options, &|_| None, &mut Vec::new()).unwrap();
-        let header = header(&options, &stages, &[]);
+        let stages = stages(&options, &|_| None, &mut Vec::new());
+        (options, stages)
+    }
+
+    #[test]
+    fn the_flags_choose_the_stages() {
+        let (options, stages) = built(&["--llm-url", "http://localhost", "--llm-model", "small"]);
+        let header = header(&options, &stages.unwrap(), &[]);
+        let middle = "\n- Middle: the language model small on an OpenAI-compatible server\n";
+        assert!(header.contains(middle), "{header}");
+        for (flag, stage) in [
+            ("--stt-dir", "speech-to-text"),
+            ("--tts-dir", "text-to-speech"),
+        ] {
+            let (_, stages) = built(&["--mid", "echo", flag, "no-such-dir"]);
+            let error = stages.err().unwrap().to_string();
+            let start = format!("{stage} cannot start: ");
+            assert!(error.starts_with(&start), "{error}");
+            assert!(error.contains("no-such-dir"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_report_tells_what_the_program_built() {
+        let (options, stages) = built(&["--mid", "echo", "--hardware", "my desk"]);
+        let header = header(&options, &stages.unwrap(), &[]);
         let expected = "\n- Hardware: my desk\n\
              - Speech-to-text: a stand-in, so its row is not that of a model\n\
              - Middle: scripted, it repeats the words at once, so its row is not that of a \
