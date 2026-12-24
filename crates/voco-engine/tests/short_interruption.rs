@@ -107,16 +107,18 @@ async fn a_word_that_interrupts_is_answered_once_its_hold_is_over() {
 async fn what_the_user_adds_before_the_hold_is_over_is_part_of_the_turn() {
     // The hold is over at 4000 ms. What the user adds takes 100 ms to confirm.
     for pre_roll in [0, 300, 1000] {
-        for (pause, joined) in [
-            (330, true),
-            (400, true),
-            (490, true),
-            (500, true),
-            (510, false),
+        for (word, pause, answered) in [
+            ("stop", 330, None),
+            ("stop", 400, None),
+            ("stop", 490, None),
+            ("stop", 500, None),
+            ("stop", 510, Some(4000)),
+            // The hold of a whole sentence is over before the word is there.
+            ("Stop.", 400, Some(3790)),
         ] {
             let from = 3400 + pause;
             let question = "what time is it";
-            let runs = vec![after(50, "hi"), after(60, "stop"), after(60, question)];
+            let runs = vec![after(50, "hi"), after(60, word), after(60, question)];
             let (stt, audio) = hearing(runs);
             let (mid, requests) = answering(100);
             let out = Setup {
@@ -130,28 +132,28 @@ async fn what_the_user_adds_before_the_hold_is_over_is_part_of_the_turn() {
             let mut sent = vec![vec![text("hi")]];
             // The end of the speech and its hold.
             let over_at = from + 600 + 600;
-            if joined {
+            if let Some(answered) = answered {
+                // It is then a sound over the answer to the word, and its words are there early.
+                assert_eq!(out.outcomes(), [Interrupted, Interrupted, Completed]);
+                let transcripts = [(3780, Partial, word), (answered, Final, word)];
+                assert_eq!(out.transcripts(1), transcripts);
+                sent.push(vec![history(&kept), text(word)]);
+                kept.push(user(word));
+                assert_eq!(out.transcripts(2).last(), Some(&(over_at, Final, question)));
+                sent.push(vec![history(&kept), text(question)]);
+                kept.push(user(question));
+            } else {
                 assert_eq!(out.outcomes(), [Interrupted, Completed], "{pause}");
                 let said = "stop what time is it";
                 let end = over_at + 60;
                 let transcripts = [
-                    (3780, Partial, "stop"),
+                    (3780, Partial, word),
                     (end, Partial, said),
                     (end, Final, said),
                 ];
                 assert_eq!(out.transcripts(1), transcripts);
                 sent.push(vec![history(&kept), text(said)]);
                 kept.push(user(said));
-            } else {
-                // It is then a sound over the answer to the word, and its words are there early.
-                assert_eq!(out.outcomes(), [Interrupted, Interrupted, Completed]);
-                let transcripts = [(3780, Partial, "stop"), (4000, Final, "stop")];
-                assert_eq!(out.transcripts(1), transcripts);
-                sent.push(vec![history(&kept), text("stop")]);
-                kept.push(user("stop"));
-                assert_eq!(out.transcripts(2).last(), Some(&(over_at, Final, question)));
-                sent.push(vec![history(&kept), text(question)]);
-                kept.push(user(question));
             }
             kept.push(agent(REPLY));
             assert_eq!(out.history.entries(), kept);
