@@ -1,0 +1,222 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use voco_cli::{CliError, Command, Middle, TalkOptions, parse};
+
+fn talk(line: &[&str]) -> Result<TalkOptions, CliError> {
+    match parse(["talk"].iter().chain(line))? {
+        Command::Talk(options) => Ok(options),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The message for a command line that is refused, which always gives exit code 2.
+fn refused(line: &[&str]) -> String {
+    let error = parse(line).expect_err(&format!("{line:?}"));
+    assert_eq!(error.exit_code(), 2, "{error}");
+    error.to_string()
+}
+
+#[test]
+fn a_talk_line_with_every_flag_of_the_echo() {
+    let options = talk(&[
+        "--in",
+        "q1.wav",
+        "--out",
+        "reply.wav",
+        "--in",
+        "q2.flac",
+        "--mid",
+        "echo",
+        "--stt-dir",
+        "wenet",
+        "--tts-dir",
+        "phonon",
+        "--time-limit",
+        "90",
+    ])
+    .unwrap();
+    assert_eq!(
+        options.inputs,
+        [PathBuf::from("q1.wav"), PathBuf::from("q2.flac")]
+    );
+    assert_eq!(options.output.as_deref(), Some(Path::new("reply.wav")));
+    assert_eq!(options.middle, Middle::Echo);
+    assert_eq!(options.stt_dir.as_deref(), Some(Path::new("wenet")));
+    assert_eq!(options.tts_dir.as_deref(), Some(Path::new("phonon")));
+    assert_eq!(options.time_limit, Duration::from_secs(90));
+}
+
+#[test]
+fn what_is_left_out_has_its_default() {
+    let options = talk(&["--in", "q.wav", "--mid", "echo"]).unwrap();
+    assert_eq!(options.output, None);
+    assert_eq!(options.stt_dir, None);
+    assert_eq!(options.tts_dir, None);
+    assert_eq!(options.time_limit, Duration::from_secs(600));
+}
+
+#[test]
+fn a_language_model_has_an_address_a_name_and_instructions() {
+    let line = [
+        "--in",
+        "q.wav",
+        "--llm-url",
+        "http://localhost:8080/v1",
+        "--llm-model",
+        "small",
+    ];
+    for (more, expected) in [
+        (vec![], None),
+        (vec!["--system", "Be brief."], Some("Be brief.")),
+    ] {
+        match talk(&[&line[..], &more].concat()).unwrap().middle {
+            Middle::OpenAiCompat {
+                url, model, system, ..
+            } => {
+                assert_eq!(url, "http://localhost:8080/v1");
+                assert_eq!(model, "small");
+                assert_eq!(system.as_deref(), expected);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_flag_without_its_value_is_refused() {
+    for flag in [
+        "--in",
+        "--out",
+        "--mid",
+        "--stt-dir",
+        "--tts-dir",
+        "--llm-url",
+        "--llm-model",
+        "--system",
+        "--time-limit",
+    ] {
+        let expected = format!("{flag} needs a value");
+        assert_eq!(refused(&["talk", flag]), expected);
+        assert_eq!(refused(&["talk", flag, "--mid", "echo"]), expected);
+    }
+}
+
+#[test]
+fn only_in_may_be_given_twice() {
+    for flag in [
+        "--out",
+        "--mid",
+        "--stt-dir",
+        "--tts-dir",
+        "--llm-url",
+        "--llm-model",
+        "--system",
+        "--time-limit",
+    ] {
+        let message = refused(&["talk", "--in", "q.wav", flag, "1", flag, "2"]);
+        assert_eq!(message, format!("{flag} was given twice"));
+    }
+}
+
+#[test]
+fn an_unknown_command_or_flag_is_refused_by_name() {
+    assert_eq!(refused(&["sing"]), "unknown command sing");
+    assert_eq!(refused(&["--in", "q.wav"]), "unknown command --in");
+    for flag in ["--loud", "-o", "q.wav", "--in=q.wav", ""] {
+        assert_eq!(
+            refused(&["talk", flag, "x"]),
+            format!("unknown flag {flag}")
+        );
+    }
+    assert_eq!(refused(&["credits", "x"]), "credits takes no more: x");
+    assert!(refused(&[]).contains("no command"));
+}
+
+#[test]
+fn the_time_limit_is_1_to_3600_whole_seconds() {
+    let line = ["--in", "q.wav", "--mid", "echo", "--time-limit"];
+    for (value, seconds) in [("1", 1), ("2", 2), ("3599", 3599), ("3600", 3600)] {
+        let options = talk(&[&line[..], &[value]].concat()).unwrap();
+        assert_eq!(options.time_limit, Duration::from_secs(seconds));
+    }
+    for value in ["0", "3601", "-1", "1.5", "1s", "", "99999999999999999999"] {
+        let message = refused(&[&["talk"], &line[..], &[value]].concat());
+        assert_eq!(
+            message,
+            format!("--time-limit takes 1 to 3600 whole seconds, not {value:?}")
+        );
+    }
+}
+
+#[test]
+fn a_middle_has_to_be_chosen() {
+    let message = refused(&["talk", "--in", "q.wav"]);
+    assert!(message.contains("--llm-url"), "{message}");
+    assert!(message.contains("--mid echo"), "{message}");
+}
+
+#[test]
+fn flags_that_contradict_each_other_are_refused() {
+    let url = ["talk", "--in", "q.wav", "--llm-url", "http://localhost"];
+    assert_eq!(refused(&url), "--llm-url needs --llm-model");
+    assert_eq!(
+        refused(&[&url[..], &["--mid", "echo"]].concat()),
+        "--mid echo and --llm-url exclude each other"
+    );
+    for flag in ["--llm-model", "--system"] {
+        let echo = ["talk", "--in", "q.wav", "--mid", "echo", flag, "x"];
+        assert_eq!(refused(&echo), format!("{flag} needs --llm-url"));
+    }
+    assert_eq!(
+        refused(&["talk", "--in", "q.wav", "--mid", "parrot"]),
+        "--mid takes echo, not \"parrot\""
+    );
+}
+
+#[test]
+fn a_talk_without_files_says_that_there_is_no_microphone_yet() {
+    let message = refused(&["talk", "--mid", "echo"]);
+    assert!(message.contains("--in"), "{message}");
+    assert!(message.contains("microphone"), "{message}");
+}
+
+#[test]
+fn the_short_commands() {
+    assert_eq!(parse(["credits"]).unwrap(), Command::Credits);
+    for help in [
+        &["help"][..],
+        &["--help"],
+        &["-h"],
+        &["talk", "--in", "--help"],
+        &["credits", "-h"],
+    ] {
+        assert_eq!(parse(help).unwrap(), Command::Help, "{help:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_need_not_be_text_but_an_address_must() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let odd = || OsString::from_vec(vec![b'q', 0xff]);
+    let line = |flag: &str, value| {
+        let mut line = ["talk", "--mid", "echo", "--in", "q.wav"]
+            .map(OsString::from)
+            .to_vec();
+        line.extend([flag.into(), value]);
+        parse(line)
+    };
+    match line("--in", odd()).unwrap() {
+        Command::Talk(options) => assert_eq!(options.inputs[1], PathBuf::from(odd())),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        line("--llm-url", odd()).unwrap_err().to_string(),
+        "--llm-url takes text in UTF-8"
+    );
+}
