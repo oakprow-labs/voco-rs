@@ -160,9 +160,18 @@ than the computer voice, and another noise than a hiss to give other numbers.
 
 ## Clean up
 
+Both commands delete at once, without a question and without the Trash. This one
+deletes the model, 145 MB:
+
 ```bash
-rm -r ~/voco-wenet   # the model, 145 MB
-rm -r ~/voco-rs      # the code and the build, if you cloned it only for this
+rm -rf ~/voco-wenet
+```
+
+This one deletes the code and the build. Leave it out if you had the folder
+`voco-rs` before this test:
+
+```bash
+rm -rf ~/voco-rs
 ```
 
 If you installed Rust only for this, `rustup self uninstall` removes it, with the
