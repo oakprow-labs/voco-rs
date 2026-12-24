@@ -636,6 +636,36 @@ async fn speech_that_waited_gives_the_stage_as_much_time_as_any_other() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_second_sound_that_waited_leaves_the_stage_the_time_between_the_two() {
+    // The transcript of the turn comes at 4600 ms, and the reply pauses at 4610 ms. The first
+    // sound was confirmed at 2800 ms and the second at 3900 ms.
+    for (delay, decided) in [
+        (60, (4670, Interruption)),
+        (1090, (5700, Interruption)),
+        (1100, (5710, Noise)),
+        (1110, (5710, Noise)),
+    ] {
+        let late = move |audio| {
+            let text = "please stop talking now";
+            words(audio, vec![], vec![(delay, Ok(heard(text)))])
+        };
+        let out = Setup {
+            speech: vec![(1000, 2000), (2700, 3400), (3800, 3950)],
+            ..over(0, second_after(2000, late))
+        }
+        .run(12_000)
+        .await;
+        assert_eq!(overlaps(&out, 0)[0], decided, "{delay}");
+        if decided.1 == Interruption {
+            // The second is the next turn, from the next look at the microphone on.
+            assert_eq!(out.starts(), [1100, decided.0 + 10]);
+            let outcomes = [TurnOutcome::Interrupted, TurnOutcome::Completed];
+            assert_eq!(out.outcomes(), outcomes);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn speech_that_begins_as_the_reply_ends_is_the_next_turn() {
     // The device takes the last whole period at 4875 ms. The sound is confirmed at 4880 ms.
     for (last_phrase, starts) in [(PHRASE, vec![1100, 4880]), (PHRASE + 1, vec![1100])] {
