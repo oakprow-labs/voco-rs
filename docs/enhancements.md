@@ -1022,16 +1022,32 @@ a table of our own).
 ### Speech in a file during a reply is lost without a word
 
 **Limit.** `voco talk` plays each file to its end, and the engine does not listen
-during a reply. After a pause that is long enough to end the turn, the rest of the
-file is not heard while the reply plays, and nothing says so.
+during a reply. Once a pause or the 60 s limit on one utterance has ended the turn,
+the file is not heard while the reply plays, and nothing says so.
 
-**When it matters.** With a recording of someone who pauses for 600 ms or more, or
-of several questions.
+**When it matters.** With a recording of someone who pauses for about half a second
+or more, or speaks for over a minute, or asks several questions.
 
 **Options.** One question per file (the documented rule, recommended); hold the
 file back while a turn is being answered, which needs an engine event for the end
 of the user's turn; warn when the file is not silent during a reply, which needs a
 level that tells speech from noise.
+
+**Source.** The pull request that added `voco-cli`.
+
+### On Windows `--out` can overwrite a question through a hard link
+
+**Limit.** `voco talk` refuses an `--out` that is one of the `--in` files. On Unix it
+compares device and inode numbers. Elsewhere it compares the full paths, which two
+hard links to one file do not share, so the recording is overwritten.
+
+**When it matters.** On Windows, for someone who keeps hard links to recordings.
+
+**Options.** Leave it, as [cli.md](cli.md) says so (recommended); compare
+[`file_index`](https://doc.rust-lang.org/std/os/windows/fs/trait.MetadataExt.html#tymethod.file_index)
+and the volume number once Rust has them outside nightly; the
+[same-file](https://crates.io/crates/same-file/1.0.6) crate (Unlicense or MIT), a new
+dependency for one check.
 
 **Source.** The pull request that added `voco-cli`.
 

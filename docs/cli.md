@@ -48,8 +48,9 @@ real models. They are read already, but `voco` refuses to run with them.
 - **Input files** are mono 16-bit WAV (PCM) or mono 16-bit FLAC, at any common
   sample rate. Anything else is refused before the talk starts.
 - **One file is one turn.** The microphone is off while a reply plays, as it will
-  be in a live talk. A pause of 600 ms or more in a file ends the turn, and what
-  comes after it is lost if the reply is still playing. Put each question in a
+  be in a live talk. A pause of about half a second or more in a file ends the
+  turn, and so do 60 s of speech without such a pause. What comes after that is
+  lost while the reply plays, and `voco` does not say so. Put each question in a
   file of its own.
 - **Files play in real time.** The next one starts when the reply to the last one
   has ended and more than 3 s have passed since the end of the last file. The talk
@@ -57,7 +58,12 @@ real models. They are read already, but `voco` refuses to run with them.
 - **The output file covers the whole talk,** so it starts with the silence before
   the first reply. It has only the replies, not your files. It is emptied at the
   start and written at the end, so a talk that you stop with Ctrl-C leaves it
-  empty. It may not be one of the input files.
+  empty.
+- **The output file may not be one of the input files.** On Linux, macOS and other
+  Unix systems `voco` compares the device and inode numbers, so it also finds
+  another spelling of the path, a symbolic link and a hard link. Elsewhere, as on
+  Windows, it compares the full paths with symbolic links followed. It does not
+  find a hard link there, and would overwrite the recording.
 - **What was said** goes to the standard output, one line for each side of a turn.
   What went wrong goes to the standard error output, on lines that start with
   `voco: `.
@@ -74,5 +80,9 @@ the models and the test data.
 | Code | Meaning |
 |---|---|
 | 0 | Every file got a whole reply. |
-| 1 | The run failed: a file cannot be read or got no reply, a turn failed, audio was lost, the time limit was reached, or the output cannot be written. |
-| 2 | The command line is wrong. |
+| 1 | The run failed: a file cannot be read or got no reply, a turn failed, a reply was empty, audio was lost, the time limit was reached, or the output cannot be written. |
+| 2 | The command line is wrong, or `--out` is one of the input files. |
+
+A reply without words is not a reply: the code is 1, also if the file got another
+reply that was whole. A sound in which no words were heard needs no reply, so it is
+reported but does not change the code if the file got a whole reply.
