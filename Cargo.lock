@@ -2678,6 +2678,7 @@ name = "voco-aec"
 version = "0.2.0"
 dependencies = [
  "sonora",
+ "voco-aec",
 ]
 
 [[package]]
@@ -2843,6 +2844,7 @@ dependencies = [
  "sha2",
  "tokio",
  "toml",
+ "voco-testdata",
 ]
 
 [[package]]
