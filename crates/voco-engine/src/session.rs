@@ -561,12 +561,11 @@ impl<'a, V: Vad, A: Aec> Session<'a, V, A> {
             drop(pause);
             return self.start_next_turn(TurnOutcome::Completed, began, heard, now);
         }
-        let playing = reply.playing_since.map_or(Duration::ZERO, |at| now - at);
+        let silent_after = reply.heard_in_last(since_began, now);
         self.talk
             .conversation
             .handle(TurnSignal::SpeechStarted)
             .map_err(stt_failed)?;
-        let silent_after = playing.min(since_began);
         let hearing = Hearing::new(turn, began, self.start_run(began, heard)?);
         if let Phase::Replying(reply) = &mut self.phase {
             reply.overlap = Some(Overlap::new(hearing, pause, silent_after, heard, now));
