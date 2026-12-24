@@ -10,8 +10,9 @@ use voco_core::{
 };
 use voco_vad::Vad;
 
+use crate::parts::Parts;
 use crate::session::{CancelOnDrop, Talk};
-use crate::{EngineEvent, EngineOptions, EngineStage, HalfDuplexEngine, TurnOutcome};
+use crate::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
 /// Phrases the text-to-speech stage may leave unread before the middle is held back.
 const PHRASES_AHEAD: usize = 8;
@@ -64,7 +65,7 @@ pub(crate) type Item<T> = Option<Result<Event<T>, Error>>;
 
 impl Reply {
     pub(crate) fn start<V: Vad>(
-        engine: &HalfDuplexEngine<V>,
+        engine: &Parts<V>,
         turn: TurnId,
         request: Vec<MidInput>,
         playback: PlaybackBuffer,

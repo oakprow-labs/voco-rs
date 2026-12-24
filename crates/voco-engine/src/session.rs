@@ -15,8 +15,9 @@ use voco_core::{
 use voco_vad::{TurnEndDecision, Vad, VadEvent};
 
 use crate::hearing::Hearing;
+use crate::parts::Parts;
 use crate::reply::{Item, Reply};
-use crate::{EngineEvent, EngineStage, HalfDuplexEngine, TurnOutcome};
+use crate::{EngineEvent, EngineStage, TurnOutcome};
 
 /// How often the microphone, the speaker, the limits and the stop token are looked at.
 const TICK: Duration = Duration::from_millis(10);
@@ -72,12 +73,12 @@ enum Input {
     Tts(Item<TtsOutput>),
 }
 
-/// One call of [`HalfDuplexEngine::run`]. Dropping it leaves nothing running or queued.
+/// One call of an engine's `run`. Dropping it leaves nothing running or queued.
 ///
 /// A step's `Err` ends the turn, well or badly.
 pub(crate) struct Session<'a, V: Vad> {
     phase: Phase,
-    engine: &'a mut HalfDuplexEngine<V>,
+    engine: &'a mut Parts<V>,
     audio: &'a mut AudioEngine,
     playback: PlaybackBuffer,
     talk: Talk,
@@ -104,7 +105,7 @@ impl<V: Vad> Drop for Session<'_, V> {
 }
 
 impl<'a, V: Vad> Session<'a, V> {
-    pub(crate) fn new(engine: &'a mut HalfDuplexEngine<V>, audio: &'a mut AudioEngine) -> Self {
+    pub(crate) fn new(engine: &'a mut Parts<V>, audio: &'a mut AudioEngine) -> Self {
         let now = Instant::now();
         let clock = ManualClock::new();
         let mut session = Self {

@@ -37,6 +37,7 @@ mod engine;
 mod event;
 mod hearing;
 mod options;
+mod parts;
 mod reply;
 mod session;
 
