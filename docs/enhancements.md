@@ -1082,6 +1082,19 @@ it may be the start of the key.
 
 **Source.** The pull request that gave `voco` its models.
 
+### The language model server has 15 s for its first text
+
+**Limit.** `voco` ends a turn when the server of `--llm-url` sends no text for 15 s, the
+default of the engine's `mid_limit`. No flag changes it.
+
+**When it matters.** With a server on the user's own machine that loads its model at the
+first request, or a model that thinks for long before it answers.
+
+**Options.** Ask the server something before the talk (the documented way, recommended);
+a flag for the limit; a longer limit for the first turn only.
+
+**Source.** The pull request that gave `voco` its models.
+
 ### `voco` cannot set the threads of the text-to-speech model
 
 **Limit.** Phonon computes on [rayon](https://docs.rs/rayon)'s pool, as wide as the
