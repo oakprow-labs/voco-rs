@@ -5,10 +5,11 @@
 
 use std::process::Command;
 
+const MUTANTS_TOML: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.cargo/mutants.toml");
+
 /// The value after `--config` in `additional_cargo_args`.
 fn cargo_config() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.cargo/mutants.toml");
-    let file = std::fs::read_to_string(path).unwrap();
+    let file = std::fs::read_to_string(MUTANTS_TOML).unwrap();
     let mut lines = file.lines().map(str::trim);
     assert!(lines.any(|line| line == "additional_cargo_args = ["));
     assert_eq!(lines.next(), Some(r#""--config","#));
@@ -16,10 +17,12 @@ fn cargo_config() -> String {
     config.unwrap().strip_suffix("''',").unwrap().into()
 }
 
+/// The file itself goes to cargo too, which refuses it when it is no longer valid TOML.
 #[test]
 fn cargo_accepts_the_config() {
     let cargo = Command::new(env!("CARGO"))
-        .args(["locate-project", "--config", &cargo_config()])
+        .args(["locate-project", "--config", MUTANTS_TOML])
+        .args(["--config", &cargo_config()])
         .output()
         .unwrap();
     let errors = String::from_utf8_lossy(&cargo.stderr);
