@@ -43,7 +43,7 @@ pub enum EngineEvent {
         /// The detector's error.
         error: Error,
     },
-    /// The echo canceller refused audio while the user was not speaking. What was captured just then is not heard, and the canceller starts afresh. Reported once until it cleans audio again.
+    /// The echo canceller refused audio while the user was not speaking. What was captured just then is not heard, and the canceller starts afresh. Reported once in each run until it cleans audio again.
     AecFailed {
         /// The canceller's error.
         error: Error,

@@ -12,7 +12,7 @@ pub(crate) enum Gap {
     /// The echo canceller refused a frame.
     Refused {
         error: Error,
-        /// It has cleaned nothing since it last refused one.
+        /// It has cleaned nothing since it last refused one in this run.
         repeated: bool,
     },
 }
@@ -22,7 +22,6 @@ pub(crate) struct Echo<A: Aec> {
     aec: A,
     far_end: Reframer,
     captured: Reframer,
-    failing: bool,
 }
 
 impl<A: Aec> Echo<A> {
@@ -39,7 +38,6 @@ impl<A: Aec> Echo<A> {
             aec,
             far_end: reframer.clone(),
             captured: reframer,
-            failing: false,
         })
     }
 
@@ -74,7 +72,6 @@ impl<A: Aec> Echo<A> {
                 self.aec.push_far_end(&played)?;
             }
             self.aec.process(frame, &mut out)?;
-            self.failing = false;
             cleaned.extend(&out);
             Ok(())
         })?;
@@ -89,6 +86,8 @@ pub(crate) struct Microphone<'a, A: Aec> {
     echo: Option<&'a mut Echo<A>>,
     /// Audio to listen to.
     ready: VecDeque<f32>,
+    /// The echo canceller has cleaned nothing since it last refused a frame.
+    failing: bool,
     /// What [`Microphone::dropped`] returned when it was last looked at.
     dropped: [u64; 2],
 }
@@ -100,6 +99,7 @@ impl<'a, A: Aec> Microphone<'a, A> {
             audio,
             echo,
             ready: VecDeque::new(),
+            failing: false,
             dropped: [0; 2],
         };
         microphone.restart();
@@ -125,8 +125,11 @@ impl<'a, A: Aec> Microphone<'a, A> {
             self.ready.extend(&captured);
             return Ok(captured.len());
         };
-        if let Err(error) = echo.clean(&far_end, &captured, &mut self.ready) {
-            let repeated = std::mem::replace(&mut echo.failing, true);
+        let waiting = self.ready.len();
+        let result = echo.clean(&far_end, &captured, &mut self.ready);
+        self.failing &= self.ready.len() == waiting;
+        if let Err(error) = result {
+            let repeated = std::mem::replace(&mut self.failing, true);
             self.restart();
             return Err(Gap::Refused {
                 error: Error::Backend(error.to_string()),
