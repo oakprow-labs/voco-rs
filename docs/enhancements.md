@@ -1045,6 +1045,48 @@ Ctrl-C and the exit code to pass on.
 
 **Source.** The pull request that gave `voco` its models.
 
+### The times of `voco bench` begin and end inside the program
+
+**Limit.** The end of the speech is where the voice detector puts it, counted back
+from the end of the turn by the length of the audio since then. So neither an error of
+the detector nor a hold-up of the whole program before the turn ends shows. The first
+sound counts when the simulated device takes it, which it does every 10 ms. The delay of
+a sound card is not included.
+
+**When it matters.** To compare the total with what a person hears, or with the figures
+of another program.
+
+**Options.** Leave it and say so in the report (recommended until `voco` works with a
+microphone); record both sides of a live talk and measure the gap between the two
+voices; mark the true end of the speech in each clip and report the detector's error.
+
+**Source.** The pull request that added `voco bench`.
+
+### `voco bench` cannot compare with and without speculation
+
+**Limit.** The report says "Speculation: off", because `HalfDuplexEngine` asks the
+middle only when the turn is over. Milestone M9 asks for both.
+
+**When it matters.** For the M9 acceptance check.
+
+**Options.** A flag of `voco bench`, once the engine can speculate (recommended); the
+replay benchmark of `voco-core`, which has speculation but no real models.
+
+**Source.** The pull request that added `voco bench`.
+
+### `voco bench` hears only sentences that are read aloud
+
+**Limit.** The ten clips are read from books, 3 to 23 s long, in English. The questions
+people put to an assistant are shorter, and they hesitate more.
+
+**When it matters.** To judge the row "VAD and endpointing" and the number of turns per
+clip. The other rows depend less on what is said.
+
+**Options.** Add clips of short spoken questions under a licence that allows it
+(recommended); let the user name files, whose results nobody else can then repeat.
+
+**Source.** The pull request that added `voco bench`.
+
 ## Engine
 
 ### A stage that blocks its poll holds up the engine
