@@ -305,6 +305,46 @@ async fn a_sound_that_never_ends_holds_the_reply_for_the_timeout() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_silence_after_a_long_sound_does_not_hold_the_reply_for_longer() {
+    // The reply pauses at 3300 ms. The audio closes at 5800 ms at the latest, though the detector
+    // may still wait for the end of the silence, and then the stage has 500 ms at most.
+    let yeah = |delay| {
+        hearing(
+            vec![(100, Ok(partial("yeah")))],
+            vec![(delay, Ok(heard("yeah")))],
+        )
+    };
+    for (until, closed) in [(5470, 5790), (5480, 5800), (5490, 5800), (5790, 5800)] {
+        for (stt, waited) in [
+            (hears(""), 60),
+            (yeah(60), 60),
+            (hears_forever(), 500),
+            (yeah(5000), 500),
+        ] {
+            let out = over(until, stt).run(12_000).await;
+            let decided = overlaps(&out, 0);
+            assert_eq!(decided.len(), 1);
+            assert_eq!(decided[0].0, closed + waited, "{until}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sound_after_one_that_lasted_too_long_gets_none_of_its_audio() {
+    // The audio of the first closes at 5800 ms. It goes on for 100 ms, which nobody has heard.
+    let (stt, lengths) = measuring_stt(60, "mm-hm");
+    let out = Setup {
+        speech: vec![(1000, 2000), (3200, 5900), (6300, 6500)],
+        options: options().with_pre_roll(ms(1000)),
+        ..over(0, stt)
+    }
+    .run(12_000)
+    .await;
+    assert_eq!(overlaps(&out, 0), [(5800, Noise), (6880, Backchannel)]);
+    assert_eq!(lengths.lock().unwrap().last(), Some(&(1020, 300)));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_pause_does_not_count_towards_the_limits_of_the_reply() {
     // The reply starts at 2650 ms, is over at 4880 ms and stands still for 380 ms.
     for (max_reply, ok) in [(2240, true), (2230, true), (2220, false)] {
