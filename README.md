@@ -101,12 +101,12 @@ from 60%, Partial below that, Missing at 0.
 | Audio engine | Mostly works | Playback counter, resampling and a ten-minute loopback on the fake device. The `cpal` backend has not run on hardware |
 | VAD | Mostly works | Silence endpointing and `earshot`. Its training data is undocumented, and loud hiss scores as speech |
 | Test data | Works | Manifest, checksums, readers and our own download client. The real clips are fetched only in the nightly job |
-| Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
+| Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API. Earlier turns, and refused or filtered replies, were tested only against scripted servers |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
 | Speech backends | Partial | The temporary [WeNet](docs/stt-wenet.md) speech-to-text, held back from releases, and the provisional [Phonon](docs/tts-phonon.md) text-to-speech, not the spec's sherpa-onnx and Kokoro (M6). CI does not run the real models |
 | Command line | Partial | [`voco talk`](docs/cli.md) over recorded files, with stand-ins or the two speech models. No live microphone, and no real language model tried yet |
-| Demo app | Missing | M6a waits on the first backends |
+| Demo app | Missing | M6a comes after M6 |
 | Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, an engine that listens during replies and answers what interrupts, on scripted transcripts, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
 | Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and only rough figures from one cloud machine, without a language model |
 | Adapter and transport | Mostly works | Python sample STT, TTS and Mid run as child processes with cancel, and a WebSocket transport and host work on loopback against scripted peers. No client-facing WebSocket, Opus or speech-to-speech crate yet |
