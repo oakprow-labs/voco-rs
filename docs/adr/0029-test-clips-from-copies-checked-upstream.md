@@ -24,6 +24,6 @@ Sources:
 
 Edit (2026-12-26): "CC BY 4.0" for MUSAN is what [its page](https://www.openslr.org/17/) says
 for the corpus as a whole. It is not true of the music: the `LICENSE` files of the music
-folders in `musan.tar.gz` give a licence for each track, and some are CC BY-SA (share-alike)
-or CC BY-ND (no derivatives). No music file is pinned or fetched here, so the clips of this
+folders in `musan.tar.gz`, `musan/music/fma/LICENSE` for one, give a licence for each track,
+and some are CC BY-SA (share-alike) or CC BY-ND (no derivatives). No music file is pinned or fetched here, so the clips of this
 decision are not affected.

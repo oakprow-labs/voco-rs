@@ -33,8 +33,8 @@ The first, the fourth and the last were considered in the review of the finding.
 - [Decision 151](0151-pause-the-reply-for-a-sound-until-its-transcript-is-complete.md), [153](0153-the-latency-report-plays-each-clip-as-its-own-conversation.md), [154](0154-words-that-interrupt-are-the-next-turn.md) and [157](0157-a-short-interruption-is-answered.md).
 - [session.rs](../../crates/voco-engine/src/session.rs), [reply.rs](../../crates/voco-engine/src/reply.rs), and the tests [overlap.rs](../../crates/voco-engine/tests/overlap.rs), [interruption.rs](../../crates/voco-engine/tests/interruption.rs) and [listening.rs](../../crates/voco-engine/tests/listening.rs).
 
-Edit (2026-12-26): a sound that has been judged, as noise for example, is no longer kept,
-even if it still goes on. The reply goes on, the speech-to-text run of the sound is dropped,
+Edit (2026-12-26): a sound that has been judged as anything but an interruption, as
+noise for example, is no longer kept, even if it still goes on. The reply goes on, the speech-to-text run of the sound is dropped,
 and the rest of the sound starts nothing until there is a pause in it, because the voice
 detector still takes it for the same speech. So if the reply fails after that, the rest is not
 the next turn ([session.rs](../../crates/voco-engine/src/session.rs), `judge_overlap`).

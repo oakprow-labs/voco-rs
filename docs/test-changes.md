@@ -302,3 +302,11 @@ in `crates/voco-cli/tests/bench.rs` expect the new text:
 `turns_that_were_not_completed_are_counted_and_named`,
 `an_empty_reply_is_counted_as_not_completed_and_named` and `a_clip_without_speech_has_no_turn`.
 The numbers in the message, the exit code and the rest of each test are unchanged.
+
+## What `HttpFetcher` shows of an address with a broken server name
+
+`an_error_without_an_answer_hides_the_secrets_of_the_base_address` in
+`crates/voco-testdata/tests/fetch_secrets.rs` expected `bad URL "https://[hidden]@a b/datasets/`
+for the address `https://me:secret@a b`. It now expects `bad URL "https://[hidden]"`: what
+follows the last `@` is shown only if it is written as a server, because it may be a password
+when two parts of an address have been swapped.
