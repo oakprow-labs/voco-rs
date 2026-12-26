@@ -53,9 +53,10 @@ type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 /// spaced at least 5 s apart within a process.
 ///
 /// `Debug` shows whether there is a token, but not the token. It and the errors
-/// hide what stands before an `@` and after a `?` in an address, such as a
-/// password or a signature. Of an address without an `@` whose server is not
-/// written as `host` or `host:port`, they show the scheme at most.
+/// hide what stands before an `@` and after a `?` or a `#` in an address, such as
+/// a password or a signature. Of an address whose server is not written as `host`
+/// or `host:port`, they show the scheme at most. Of a plain-http address to
+/// another host than this one, which is always refused, they show no path.
 #[derive(Clone)]
 pub struct HttpFetcher {
     base_url: String,
@@ -679,21 +680,50 @@ fn client() -> Result<HttpClient, Error> {
     Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
-/// `address` as it may be shown. If it has no `@` and its server is not written as one is, a
-/// user name and a password may stand anywhere in it.
+/// `address` as it may be shown. What follows a `#` is hidden. If the server is not written as
+/// one is, a user name and a password may stand anywhere. A plain-http address that is never
+/// requested is shown up to its server.
 fn shown_address(address: &str) -> String {
-    if address.contains('@') {
-        return hidden::address(address);
-    }
     let is_scheme = |text: &str| text.bytes().all(|b| b.is_ascii_alphanumeric());
-    match address
-        .split_once("://")
-        .filter(|(start, _)| is_scheme(start))
-    {
-        Some((scheme, rest)) if !names_a_server(rest) => format!("{scheme}://{HIDDEN}"),
-        None if address.contains(':') => HIDDEN.to_string(),
-        _ => hidden::address(address),
+    let (scheme, rest) = match address.find("://") {
+        Some(end) if is_scheme(&address[..end]) => address.split_at(end + "://".len()),
+        _ => ("", address),
+    };
+    let (rest, fragment) = match rest.split_once('#') {
+        // The `@` may belong to the fragment, so what follows it is not the server.
+        Some((_, fragment)) if fragment.contains('@') => return format!("{scheme}{HIDDEN}"),
+        Some((rest, _)) => (rest, "#[hidden]"),
+        None => (rest, ""),
+    };
+    let (server, has_at) = match rest.rsplit_once('@') {
+        Some((_, server)) => (server, true),
+        None => (rest, false),
+    };
+    let may_be_secret = match (scheme, has_at) {
+        ("", false) => rest.contains(':'),
+        _ => !names_a_server(server),
+    };
+    if may_be_secret {
+        return format!("{scheme}{HIDDEN}");
     }
+    let mut shown = hidden::address(&format!("{scheme}{rest}"));
+    let host = server.split(['/', '?']).next().unwrap_or_default();
+    if scheme.eq_ignore_ascii_case("http://") && !is_loopback(without_port(host)) {
+        let path = shown[scheme.len()..].find(['/', '?']);
+        shown.truncate(path.map_or(shown.len(), |at| scheme.len() + at));
+        return shown;
+    }
+    shown + fragment
+}
+
+/// The host of `server`, which is `host`, `host:port` or a bracketed IPv6 address with or
+/// without a port.
+fn without_port(server: &str) -> &str {
+    let end = match server.find(']') {
+        Some(bracket) => Some(bracket + 1),
+        None => server.find(':'),
+    };
+    end.and_then(|end| server.get(..end)).unwrap_or(server)
 }
 
 /// Whether `rest`, what follows `://`, begins with `host`, `host:port` or an IPv6 address.
