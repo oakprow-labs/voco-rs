@@ -111,10 +111,7 @@ fn an_error_without_an_answer_hides_the_secrets_of_the_base_address() {
             "http://me:secret@127.0.0.1:1",
             "GET http://[hidden]@127.0.0.1:1/datasets/",
         ),
-        (
-            "https://me:secret@a b",
-            "bad URL \"https://[hidden]@a b/datasets/",
-        ),
+        ("https://me:secret@a b", "bad URL \"https://[hidden]\""),
         (
             "ftp://me:secret@hub.test",
             "unsupported URL scheme in \"ftp://[hidden]@hub.test/datasets/",
@@ -195,30 +192,114 @@ fn a_mistyped_address_shows_neither_user_name_nor_password() {
     }
 }
 
+/// The error of fetching a clip from the base address `address`, checked to have no `secret` in
+/// it or in the `Debug` text of the fetcher.
+fn keeps_secret(address: &str) -> (String, String) {
+    let manifest = good_manifest();
+    let (dataset, clip) = manifest.clip("burst-a").expect("clip");
+    let fetcher = HttpFetcher::new()
+        .with_base_url(address)
+        .with_timeout(HUNDRED_MS);
+    let debug = format!("{fetcher:?}");
+    let message = message(fetcher.fetch(dataset, clip));
+    for text in [&debug, &message] {
+        assert!(!text.contains("secret"), "{address}: {text}");
+    }
+    (debug, message)
+}
+
+#[test]
+fn what_follows_a_hash_is_hidden_after_an_answer() {
+    let server = Server::start(|_| Reply::Status(404));
+    let address = format!("{}/a#access_token=secret", server.url());
+    let message = error(HttpFetcher::new(), &address, false);
+    let expected = format!("GET {}/a#[hidden]: status 404", server.url());
+    assert_eq!(message, expected);
+}
+
+#[test]
+fn what_follows_a_hash_is_hidden_in_a_redirect_that_is_refused() {
+    let server =
+        Server::start(|_| Reply::Redirect(302, "http://cdn.test/b#access_token=secret".into()));
+    let message = error(HttpFetcher::new(), &format!("{}/a", server.url()), false);
+    let expected = "refusing plain http to http://cdn.test: only loopback may use http";
+    assert_eq!(message, expected);
+}
+
+#[test]
+fn what_follows_a_hash_is_hidden_in_the_base_address() {
+    let (debug, message) = keeps_secret("http://alice#secret");
+    assert!(debug.contains("\"http://alice\""), "{debug}");
+    let expected = "refusing plain http to http://alice: only loopback may use http";
+    assert_eq!(message, expected);
+    let debug = format!(
+        "{:?}",
+        HttpFetcher::new().with_base_url("https://hub.test?a=b#secret")
+    );
+    assert!(
+        debug.contains("\"https://hub.test?[hidden]#[hidden]\""),
+        "{debug}"
+    );
+}
+
+/// The `@` may belong to what follows the `#`, so what follows the `@` is not the server.
+#[test]
+fn an_at_after_a_hash_hides_all_but_the_scheme() {
+    let debug = format!(
+        "{:?}",
+        HttpFetcher::new().with_base_url("https://hub.test/a#token=abc@secret")
+    );
+    assert!(debug.contains("\"https://[hidden]\""), "{debug}");
+}
+
+#[test]
+fn a_refusal_of_plain_http_shows_no_more_than_the_server() {
+    let (debug, message) = keeps_secret("http://alice:12/secret.hub.test");
+    assert!(debug.contains("\"http://alice:12\""), "{debug}");
+    let expected = "refusing plain http to http://alice:12: only loopback may use http";
+    assert_eq!(message, expected);
+}
+
+#[test]
+fn what_follows_the_last_at_is_shown_only_if_it_is_written_as_a_server() {
+    for address in [
+        "http://hub.test@alice:secret/x",
+        "https://hub.test@alice:secret/x",
+        "http://hub.test@alice;secret",
+        "hub.test@alice:secret",
+    ] {
+        let (debug, message) = keeps_secret(address);
+        assert!(!debug.contains("alice"), "{address}: {debug}");
+        assert!(!message.contains("alice"), "{address}: {message}");
+    }
+}
+
+/// A redirect makes the new address the one that the error names.
+#[test]
+fn an_error_after_a_redirect_names_the_new_address() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/a" => Reply::Redirect(302, "/b?signature=secret".into()),
+        _ => Reply::Status(403),
+    });
+    let message = error(HttpFetcher::new(), &format!("{}/a", server.url()), false);
+    let expected = format!("GET {}/b?[hidden]: status 403", server.url());
+    assert_eq!(message, expected);
+}
+
 #[test]
 fn a_refusal_of_plain_http_still_shows_an_address_that_can_hold_no_secret() {
     for (address, shown) in [
-        ("http://hub.test", "http://hub.test/datasets/"),
-        ("http://hub.test:8080", "http://hub.test:8080/datasets/"),
-        (
-            "http://[2001:db8::1]:80",
-            "http://[2001:db8::1]:80/datasets/",
-        ),
-        (
-            "http://me:secret@hub.test",
-            "http://[hidden]@hub.test/datasets/",
-        ),
+        ("http://hub.test", "http://hub.test"),
+        ("http://hub.test:8080", "http://hub.test:8080"),
+        ("http://[2001:db8::1]:80", "http://[2001:db8::1]:80"),
+        ("http://me:secret@hub.test", "http://[hidden]@hub.test"),
     ] {
         let manifest = good_manifest();
         let (dataset, clip) = manifest.clip("burst-a").expect("clip");
         let fetcher = HttpFetcher::new().with_base_url(address);
         let message = message(fetcher.fetch(dataset, clip));
-        let start = format!("refusing plain http to {shown}");
-        assert!(message.starts_with(&start), "{message}");
-        assert!(
-            message.ends_with(": only loopback may use http"),
-            "{message}"
-        );
+        let expected = format!("refusing plain http to {shown}: only loopback may use http");
+        assert_eq!(message, expected);
     }
 }
 
@@ -229,7 +310,5 @@ fn an_error_of_a_download_hides_what_stands_before_an_at_after_a_hash() {
     let port = server.port().to_string();
     let address = format!("http://localhost:{port}#secret@hub.test");
     let message = keeps_from(&port, "secret", &address);
-    let start = "GET http://[hidden]@hub.test/datasets/";
-    assert!(message.starts_with(start), "{message}");
-    assert!(message.ends_with(": status 404"), "{message}");
+    assert_eq!(message, "GET http://[hidden]: status 404");
 }
