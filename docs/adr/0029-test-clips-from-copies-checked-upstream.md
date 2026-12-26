@@ -21,3 +21,9 @@ Revisit: if a copy disappears or its commit is rewritten, the fetch fails on sta
 Sources:
 - licences: https://www.openslr.org/12/ (LibriSpeech, "License: CC BY 4.0"), https://keithito.com/LJ-Speech-Dataset/ ("License: Public Domain"), https://www.openslr.org/17/ (MUSAN, "Attribution 4.0 International (CC BY 4.0)"), and MUSAN's `noise/free-sound/LICENSE`;
 - copies: https://huggingface.co/datasets/JinchuanTian/librispeech-test-clean-plain-tts (4ce3c2c3), https://huggingface.co/datasets/flexthink/ljspeech (7367bcc3), https://huggingface.co/datasets/0x3/musan-noise (5a3a0ec8).
+
+Edit (2026-12-26): "CC BY 4.0" for MUSAN is what [its page](https://www.openslr.org/17/) says
+for the corpus as a whole. It is not true of the music: the `LICENSE` files of the music
+folders in `musan.tar.gz` give a licence for each track, and some are CC BY-SA (share-alike)
+or CC BY-ND (no derivatives). No music file is pinned or fetched here, so the clips of this
+decision are not affected.
