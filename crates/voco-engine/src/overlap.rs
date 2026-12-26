@@ -39,7 +39,8 @@ pub(crate) struct Overlap {
     /// Its audio is closed once the sound has stopped.
     pub(crate) hearing: Hearing,
     pub(crate) paused_at: Instant,
-    /// How long the reply went on after the sound had begun.
+    /// For how long the reply was heard after the sound had begun, without its silences, until
+    /// it paused for this sound.
     pub(crate) silent_after: Duration,
     /// Stream time of the pause.
     from: Duration,
