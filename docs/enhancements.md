@@ -1660,27 +1660,30 @@ up); or run them on every PR again.
 
 **Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.
 
-### Old build caches on `main` slow the merge queue
+### Old or missing build caches on `main` slow the merge queue
 
-**Limit.** A merge-queue run can restore only `main`'s build caches. When the
-dependencies on `gpullela/dev` differ from `main`'s, rust-cache first deletes
-every build file older than a week, and the run builds those crates again. A
-release within a week of the last one does not reset the age: the release of
-2026-12-23 saved most crates as they were built on 2026-12-16, with their old
-dates.
+**Limit.** A merge-queue run can restore only `main`'s build caches. When a
+cache does not match exactly, for example after any change to a crate's
+`Cargo.toml` or to the outside packages in `Cargo.lock`, rust-cache first
+deletes every build file older than a week, and the run builds those crates
+again. A release within a week of the last one does not reset the age: the
+release of 2026-12-23 saved most crates as they were built on 2026-12-16, with
+their old dates. GitHub also removes caches when the store is over its 10 GB
+limit: the queue runs read on 2026-12-24 (from 14:39 UTC) and 2026-12-25 found
+none on `main`, and built everything.
 
-**When it matters.** On merges into `gpullela/dev`, as soon as part of `main`'s
-cache is over a week old or new dependencies have arrived since the release.
-From the evening of 2026-12-23 to the next morning, in 14 pairs of runs on the
-same commit, the dev gate finished about 200 s later (median) in the queue than
-on the push.
+**When it matters.** On merges into `gpullela/dev`, once part of `main`'s cache
+is over a week old, new dependencies have arrived since the release, or the
+cache is gone. From the evening of 2026-12-23 to the next morning, in 14 pairs
+of runs on the same commit, the dev gate finished about 200 s later (median) in
+the queue than on the push.
 
-**Options.** Wait for the next release, which builds these caches afresh, and
-compare the two runs again a week after it (recommended); or, if the queue is
-slow again, rebuild `main`'s caches on a schedule without restoring the old
-ones. GitHub does not let a saved cache be changed, so that needs permission to
-delete it, or a new cache key. It cures age only: crates that `main` does not
-use yet are still built in the queue.
+**Options.** The release of 2026-12-26 built these caches afresh, so compare the
+two runs again a week after it (recommended); or, if the queue is slow again,
+rebuild `main`'s caches on a schedule without restoring the old ones. GitHub
+does not let a saved cache be changed, so that needs permission to delete it, or
+a new cache key. It cures age and removal, but not crates that `main` does not
+use yet, which are still built in the queue.
 
 **Source.** The PR that stopped the merge queue from saving caches, 2026-12-24;
 [rust-cache's cleanup](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/cleanup.ts).
