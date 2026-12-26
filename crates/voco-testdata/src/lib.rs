@@ -11,6 +11,8 @@ mod error;
 mod flac;
 mod hash;
 #[cfg(feature = "fetch")]
+mod hidden;
+#[cfg(feature = "fetch")]
 mod http;
 mod license;
 mod manifest;

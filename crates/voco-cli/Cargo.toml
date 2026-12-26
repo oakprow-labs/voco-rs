@@ -1,0 +1,34 @@
+[package]
+name = "voco-cli"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "The voco command: a half-duplex spoken conversation from the command line, over recorded files for now"
+keywords = ["voice", "audio", "ai", "cli", "agents"]
+categories = ["command-line-utilities", "multimedia::audio"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "voco"
+path = "src/main.rs"
+
+[dependencies]
+voco-audio = { version = "0.2.0", path = "../voco-audio" }
+voco-core = { version = "0.2.0", path = "../voco-core" }
+voco-engine = { version = "0.2.0", path = "../voco-engine" }
+voco-mid-openai-compat = { version = "0.2.0", path = "../voco-mid-openai-compat" }
+voco-stt-wenet = { version = "0.2.0", path = "../voco-stt-wenet" }
+voco-testdata = { version = "0.2.0", path = "../voco-testdata" }
+voco-tts-phonon = { version = "0.2.0", path = "../voco-tts-phonon" }
+voco-vad = { version = "0.2.0", path = "../voco-vad" }
+futures = "0.3.34"
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "time"] }
+
+[dev-dependencies]
+voco-test-sse = { version = "0.2.0", path = "../voco-test-sse" }
+tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "macros", "time", "test-util"] }

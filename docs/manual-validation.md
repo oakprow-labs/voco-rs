@@ -4,11 +4,12 @@ Checks that need real sound hardware or a person, run by hand on GP's Mac on a
 validation day. GP deferred M3's hardware check to such a day on 2026-12-15:
 "push for later - do what you can with what is there, any manual testing and
 stuff, plan for a set day to validate stuff, maybe hold feature from dev or
-main". The proposed day is **2026-12-22**; GP sets the final date.
+main". The check is **not done yet and no date is set**; GP sets the date.
 
 The hardware loopback test itself is still tentative: on 2026-12-15 GP noted
-on #25 that the real test and this plan are still to be decided, so the date
-and the steps below may change. 0.1.0 ships with the hardware check deferred.
+on #25 that the real test and this plan are still to be decided, so the steps
+below may change. 0.1.0 and 0.2.0 were released with the hardware check
+deferred.
 
 Until the day, the automated fake-device tests stand in for the hardware
 check, and the `cpal` feature stays off by default and marked experimental
@@ -138,7 +139,8 @@ lands; until then each line only says what the day will need.
   plays an answer.
 - **M7, full duplex.** Barge-in with speakers rather than headphones, to hear
   the echo canceller at work.
-- **M9, latency.** p50 and p90 of the section 4 stages on named hardware.
+- **M9, latency.** p50 and p90 of the section 4 stages on named hardware, from
+  [`voco bench`](cli.md#measure-how-fast-it-answers).
 - **M10, WebSocket.** A browser or script client holds a conversation.
 
 ## Reporting the results
@@ -150,7 +152,7 @@ session, or leave the files in the checkout and say where); nothing needs to be
 formatted. The agent opens the follow-up PR with them.
 
 - All of step 1 and step 3 pass: M3's hardware check is met. A follow-up PR
-  records the results in `docs/decisions/`, ticks M3 in `docs/plan.md`, and
+  records the results in `docs/adr/`, ticks M3 in `docs/plan.md`, and
   drops "experimental" from the `cpal` feature. Whether `cpal` then becomes a
   default feature is GP's call.
 - Any of them fails: M3 stays open, `cpal` stays experimental and off by

@@ -5,6 +5,11 @@ section of the release it builds into the changelog and the release
 description. Smaller limits that no milestone covers are in
 [enhancements.md](enhancements.md).
 
+**Before the next release:** `voco-stt-wenet` is held back. Either both checks in
+[stt-wenet.md](stt-wenet.md#temporary-and-held-back-from-releases) are done, or
+the crate is taken out of `gpullela/dev` first. This is not a limit of a release,
+so do not copy it; remove this note with whichever of the two is done.
+
 ## Known limits for 0.2.0
 
 - **VAD training data is undocumented.** 0.2.0 detects speech with the
@@ -19,14 +24,16 @@ description. Smaller limits that no milestone covers are in
   so a burst of hiss can start a short false turn. The M4 acceptance test for
   this case, `earshot_reports_no_speech_in_the_hiss_clip` in
   `crates/voco-vad/tests/acceptance.rs`, is `#[ignore]`d with that reason until
-  earshot is improved or replaced; see [decisions/PR-23.md](decisions/PR-23.md).
+  earshot is improved or replaced; see [ADR 0023](adr/0023-vad-test-allows-a-later-stop.md).
 - **The `cpal` device backend is not yet validated on hardware.** `CpalDevice`
   sits behind the `cpal` feature, off by default, and is experimental. M3's
   acceptance check ("loopback recording shows no underruns over 10 minutes;
   counter matches samples played within one buffer") passes on the fake device
   only. The check on real devices is deferred to a validation day (GP,
-  2026-12-15), proposed for 2026-12-22; its steps are in
+  2026-12-15). It is not done yet and no date is set; its steps are in
   [manual-validation.md](manual-validation.md).
+  `CpalInput`, a microphone alone, was added after 0.2.0 and has the same
+  limit. The [microphone test](mic-test.md) will be its first run on hardware.
 - **A `Cancel` sent as input to a Mid can be missed for one event.** From a
   busy tokio task, one more text delta can follow it. A `CancelToken` is not
   affected.
@@ -60,7 +67,7 @@ description. Smaller limits that no milestone covers are in
   [Details](enhancements.md#speculative-tts-is-not-routed-by-conversation).
 - **The Mid crates take history and tools only as a fixed snapshot.** A new
   turn's history needs a rebuilt Mid.
-  [Details](enhancements.md#the-mid-crates-take-history-and-tools-only-as-a-fixed-snapshot).
+  [Details](enhancements.md#the-mid-crates-take-tools-only-as-a-fixed-snapshot).
 - **The WebSocket adapter and host have no TLS.** Only `ws://` works.
 - **The adapter wire format is provisional.**
 - **`read_flac` in `voco-testdata` trusts the frames.** A crafted or damaged
@@ -85,7 +92,7 @@ description. Smaller limits that no milestone covers are in
   so a burst of hiss can start a short false turn. The M4 acceptance test for
   this case, `earshot_reports_no_speech_in_the_hiss_clip` in
   `crates/voco-vad/tests/acceptance.rs`, is `#[ignore]`d with that reason until
-  earshot is improved or replaced; see [decisions/PR-23.md](decisions/PR-23.md).
+  earshot is improved or replaced; see [ADR 0023](adr/0023-vad-test-allows-a-later-stop.md).
 - **The `cpal` device backend is not yet validated on hardware.** `CpalDevice`
   sits behind the `cpal` feature, off by default, and is experimental. M3's
   acceptance check ("loopback recording shows no underruns over 10 minutes;

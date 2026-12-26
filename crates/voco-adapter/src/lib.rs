@@ -8,6 +8,7 @@
 //! `docs/api-m9a.md`. [`WebSocketLaunch`] carries the same messages over a
 //! WebSocket instead.
 
+mod hidden;
 mod host;
 mod launch;
 mod options;

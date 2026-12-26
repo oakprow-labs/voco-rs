@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     # Bot branches get a reduced run on push (check, release, deny), skipped
-    # once the branch has an open PR, which runs it all.
+    # once the branch has an open PR, whose run covers it.
     branches: [gpullela/dev, main, 'work/**']
 
 concurrency:
@@ -96,6 +96,43 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --all-features
 
+  # Linux on Arm. It runs when windows runs. No gate needs it yet, so a failure
+  # here does not stop a merge.
+  linux-arm:
+    needs: gate
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ALSA headers
+        run: |
+          # apt-get update exits 0 when some index files fail to download, so
+          # its W: and E: lines count as a failed attempt too (on the last
+          # attempt only E: does; what matters then is that the install works).
+          set -o pipefail
+          { sudo grep -rlsZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f
+          log=$RUNNER_TEMP/apt-update.log
+          for attempt in 1 2 3; do
+            if sudo apt-get update 2>&1 | tee "$log"; then
+              if [ "$attempt" -lt 3 ]; then pat='^(W|E):'; else pat='^E:'; fi
+              if ! grep -qE "$pat" "$log" && sudo apt-get install -y libasound2-dev; then
+                exit 0
+              fi
+            fi
+            echo "::warning::apt attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::libasound2-dev could not be installed after 3 attempts"
+          exit 1
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace --all-features
+      - run: sh crates/voco-capi/tests/c/run.sh
+
   test-release:
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.run == 'true') }}
@@ -159,11 +196,11 @@ jobs:
       - run: cargo clippy -p voco-audio --all-targets --features cpal -- -D warnings
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
-  # macOS and Windows run on every PR but are required on main only (main
-  # gate), not by the dev gate: a failure there does not block the dev queue.
+  # macOS runners are scarce, so the macOS jobs run only for changes going into
+  # main: a PR into main, a push to main, and main's merge queue if it gets one.
   cpal-macos:
     needs: gate
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
+    if: ${{ !cancelled() && (github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' || github.ref == 'refs/heads/main') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -186,7 +223,7 @@ jobs:
 
   c-abi-macos:
     needs: gate
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
+    if: ${{ !cancelled() && (github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' || github.ref == 'refs/heads/main') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -252,11 +289,15 @@ jobs:
   # the PR into main (a pull_request run reads it from the event; a merge_group
   # run takes the PR number from the queue branch name and reads the PR's head
   # from the API). The Windows and macOS jobs and the nightly are not required by
-  # the dev gate. Pushes and PRs into other branches skip the nightly check.
+  # the dev gate. A push to main skips the nightly check.
+  # It runs only for changes going into main. A dev queue commit becomes the
+  # head of the PR into main, so no other run may leave a check of this name; a
+  # skipped job counts as passed, so its name must differ too, whether GitHub
+  # evaluates it or not.
   main-gate:
-    name: ${{ github.event_name == 'push' && 'push main gate' || 'main gate' }}
+    name: ${{ github.event_name == 'push' && 'push main gate' || (github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main gate' || 'no main gate' }}
     needs: [gate, dev-gate, windows, cpal-macos, c-abi-macos]
-    if: always()
+    if: ${{ always() && (github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -266,18 +307,11 @@ jobs:
       - env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          FULL: ${{ needs.gate.outputs.full }}
           GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          MQ_BASE: ${{ github.event.merge_group.base_ref }}
           MQ_HEAD_REF: ${{ github.event.merge_group.head_ref }}
         run: |
           expected="gate dev-gate windows cpal-macos c-abi-macos"
-          allowed=""
-          if [ "$EVENT" = push ] && [ "$FULL" != true ]; then
-            allowed="windows cpal-macos c-abi-macos"
-          fi
           want=$(set -- $expected; echo $#)
           have=$(jq -er 'keys | length' <<<"$NEEDS") \
             || { echo "::error::needs is not valid JSON"; exit 1; }
@@ -289,17 +323,14 @@ jobs:
             result=$(jq -er --arg j "$job" '.[$j].result' <<<"$NEEDS") \
               || { echo "::error::no result for $job"; bad=1; continue; }
             if [ "$result" = success ]; then echo "ok: $job"; continue; fi
-            if [ "$result" = skipped ]; then
-              case " $allowed " in *" $job "*) echo "skipped by design: $job"; continue;; esac
-            fi
             echo "::error::$job finished as $result"; bad=1
           done
           # A green nightly on the exact commit: a nightly-good-* tag whose
           # target is the PR head. A tag on another commit does not count.
           head=""
-          if [ "$EVENT" = pull_request ] && [ "$PR_BASE" = main ]; then
+          if [ "$EVENT" = pull_request ]; then
             head=$PR_HEAD
-          elif [ "$EVENT" = merge_group ] && [ "$MQ_BASE" = refs/heads/main ]; then
+          elif [ "$EVENT" = merge_group ]; then
             # head_ref is refs/heads/gh-readonly-queue/main/pr-<number>-<sha>
             n=${MQ_HEAD_REF##*/pr-}; n=${n%%-*}
             case $n in ''|*[!0-9]*) echo "::error::no PR number in $MQ_HEAD_REF"; bad=1;; *)
@@ -307,7 +338,7 @@ jobs:
                 || { echo "::error::cannot read the head of PR #$n"; bad=1; head=""; };;
             esac
           else
-            echo "not a merge into main: nightly tag not required"
+            echo "push to main: nightly tag not required"
           fi
           if [ -n "$head" ]; then
             case $head in *[!0-9a-f]*|'') echo "::error::bad head sha"; exit 1;; esac

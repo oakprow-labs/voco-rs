@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::stream::BoxStream;
 
+use crate::history::History;
 use crate::latency::TraceError;
 
 /// Identifier of one user turn and the agent's reply to it.
@@ -345,6 +346,8 @@ impl Usage {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum MidInput {
+    /// What was said before the user's text, oldest first. It is sent before the text it belongs to and does not contain it, and only when something was said before. A second one in the same run replaces the first. An agent reply that was cut short is in it only as far as the user heard it.
+    History(History),
     /// Text the user said.
     UserText {
         /// Whether the text is partial or final.
@@ -386,7 +389,7 @@ pub enum MidOutput {
     },
     /// The model asks for a tool to be run.
     ToolCall(ToolCall),
-    /// The reply is complete; `usage` counts its tokens.
+    /// The reply ended without an error; `usage` counts its tokens. It may still lack its end: nothing here tells if the model stopped at its length limit.
     Done {
         /// Token counts for the reply.
         usage: Usage,

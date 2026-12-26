@@ -20,3 +20,8 @@ panic = "deny"
 
 [profile.dev.package.voco-audio]
 opt-level = 3
+
+# xn-gemm-common 0.20.2 does not mark four half-precision helpers for fp16, so an
+# unoptimised build fails on Arm Linux. Remove this once a release marks them.
+[profile.dev.package.xn-gemm-f16]
+opt-level = 1

@@ -1,5 +1,6 @@
 #![allow(dead_code, clippy::expect_used)]
 
+pub mod history;
 pub mod prefix;
 pub mod spec;
 

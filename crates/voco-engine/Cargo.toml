@@ -1,0 +1,25 @@
+[package]
+name = "voco-engine"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+readme.workspace = true
+repository.workspace = true
+description = "Runs a spoken conversation over any speech-to-text, middle and text-to-speech backend of the voco-rs voice pipeline"
+keywords = ["voice", "audio", "ai", "agents", "streaming"]
+categories = ["multimedia::audio"]
+
+[lints]
+workspace = true
+
+[dependencies]
+voco-aec = { version = "0.2.0", path = "../voco-aec" }
+voco-audio = { version = "0.2.0", path = "../voco-audio" }
+voco-core = { version = "0.2.0", path = "../voco-core" }
+voco-vad = { version = "0.2.0", path = "../voco-vad" }
+futures = "0.3.34"
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "macros", "time", "test-util"] }

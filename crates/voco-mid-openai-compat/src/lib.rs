@@ -1,22 +1,29 @@
 //! OpenAI-compatible chat completions streaming as a voco `Mid`.
 
+mod address;
+mod hidden;
 mod run;
 mod sse;
+
+use std::fmt;
 
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use voco_core::{
-    CancelToken, Capabilities, Error, Event, EventStream, HistoryEntry, Mid, MidInput, MidOutput,
-    Role, Usage,
+    CancelToken, Capabilities, Error, Event, EventStream, History, HistoryEntry, Mid, MidInput,
+    MidOutput, Role, Usage,
 };
 
+use hidden::HIDDEN;
 use run::{Client, Item, Protocol, Request};
 
 /// The `max_event_bytes` value used unless [`OpenAiCompatConfig::max_event_bytes`] sets another: 1 MiB.
 pub const DEFAULT_MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// Settings for an [`OpenAiCompatMid`]. Start from [`OpenAiCompatConfig::new`] and chain the setters.
-#[derive(Clone, Debug)]
+///
+/// `Debug` shows whether there is an [`api_key`](Self::api_key), but not the key. In [`base_url`](Self::base_url) it hides what stands before an `@` and after a `?`.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct OpenAiCompatConfig {
     /// The server address without the `/chat/completions` path, such as `https://api.openai.com/v1`. An `http://` address skips TLS.
@@ -29,7 +36,7 @@ pub struct OpenAiCompatConfig {
     pub system: Option<String>,
     /// Whether the [`Mid`] reports that it can handle speculative input, in its [`Capabilities`].
     pub can_speculate: bool,
-    /// Earlier turns sent before the user text, in order. Entries with no text are left out.
+    /// Earlier turns sent before the user text and before any [`MidInput::History`], in order. Entries with no text are left out.
     pub history: Vec<HistoryEntry>,
     /// Tool definitions sent as given, in this order, before everything else in the prompt. Each is a chat completions `tools` entry.
     pub tools: Vec<Value>,
@@ -91,15 +98,47 @@ impl OpenAiCompatConfig {
     }
 }
 
+impl fmt::Debug for OpenAiCompatConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            base_url,
+            model,
+            api_key,
+            system,
+            can_speculate,
+            history,
+            tools,
+            max_event_bytes,
+        } = self;
+        f.debug_struct("OpenAiCompatConfig")
+            .field("base_url", &hidden::address(base_url))
+            .field("model", model)
+            .field("api_key", &api_key.as_ref().map(|_| HIDDEN))
+            .field("system", system)
+            .field("can_speculate", can_speculate)
+            .field("history", history)
+            .field("tools", tools)
+            .field("max_event_bytes", max_event_bytes)
+            .finish()
+    }
+}
+
 /// A [`Mid`] that sends each user text to an OpenAI-compatible chat completions endpoint as a streaming request and yields the reply as text deltas and a final usage count.
+///
+/// A [`MidInput::History`] before the text is sent as messages before it. Neighbours of one role in it are joined with a newline, also with the text to answer, because some models refuse two messages of one role in a row.
+///
+/// A reply that the content filter of the server stopped (`finish_reason` `content_filter`) ends in [`MidOutput::Error`], which names the reason. Text that came before it is not an answer. A reply that reached a length limit (`length`) ends in [`MidOutput::Done`] like a whole one.
+///
+/// A run has no time limit of its own, because a model may think for long: it waits for as long as the server keeps the connection open. The caller must set a limit, and end the run with its [`CancelToken`] or drop the stream. Only the body of an answer with an error status is read for no longer than 1 s.
 pub struct OpenAiCompatMid {
     config: OpenAiCompatConfig,
     client: Client,
 }
 
 impl OpenAiCompatMid {
-    /// Builds a mid for `config`. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
+    /// Builds a mid for `config`. Fails with [`Error::Unsupported`] if no request can be sent to its `base_url`, such as without the name of a server or with a port above 65535, and if that address has a user name, a password, a query or a fragment in it. The error does not repeat the address. Fails with [`Error::Backend`] if the HTTP client cannot be set up, such as when the system root certificates cannot be loaded for an `https://` address.
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, Error> {
+        address::check(&endpoint(&config))?;
         let client = run::client(&config.base_url)?;
         Ok(Self { config, client })
     }
@@ -130,24 +169,30 @@ impl Mid for OpenAiCompatMid {
             cancel,
             self.config.can_speculate,
             self.config.max_event_bytes,
-            move |text| build_request(&config, text),
+            move |history, text| build_request(&config, &history, text),
             Chunks::default(),
         )
     }
 }
 
-fn build_request(config: &OpenAiCompatConfig, text: String) -> Request {
-    let body = if config.tools.is_empty() && config.history.is_empty() {
+fn endpoint(config: &OpenAiCompatConfig) -> String {
+    format!("{}/chat/completions", config.base_url.trim_end_matches('/'))
+}
+
+fn build_request(config: &OpenAiCompatConfig, history: &History, text: String) -> Request {
+    let history = history.entries();
+    let nothing_before = config.history.is_empty() && spoken(history).next().is_none();
+    let body = if config.tools.is_empty() && nothing_before {
         plain_body(config, text)
     } else {
-        prefix_body(config, &text)
+        prefix_body(config, history, &text)
     };
     let mut headers = vec![("content-type", "application/json".to_owned())];
     if let Some(key) = &config.api_key {
         headers.push(("authorization", format!("Bearer {key}")));
     }
     Request {
-        uri: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
+        uri: endpoint(config),
         headers,
         body,
     }
@@ -168,31 +213,55 @@ fn plain_body(config: &OpenAiCompatConfig, text: String) -> String {
     .to_string()
 }
 
-/// Lays the body out as options, tools, system, history, then the user text, so a speculative and a final request share every byte before it.
-fn prefix_body(config: &OpenAiCompatConfig, text: &str) -> String {
+/// Lays the body out as options, tools, system, the config's history, `history`, then the user text, so a speculative and a final request share every byte before it.
+fn prefix_body(config: &OpenAiCompatConfig, history: &[HistoryEntry], text: &str) -> String {
     let mut messages = Vec::new();
     if let Some(system) = &config.system {
         messages.push(message("system", system));
     }
-    for entry in config.history.iter().filter(|e| !e.text.is_empty()) {
+    messages.extend(spoken(&config.history).map(|(role, text)| message(role, text)));
+    let mut turns: Vec<(&str, String)> = Vec::new();
+    for (role, text) in spoken(history).chain([("user", text)]) {
+        match turns.last_mut() {
+            Some((last, joined)) if *last == role => {
+                joined.push('\n');
+                joined.push_str(text);
+            }
+            _ => turns.push((role, text.to_owned())),
+        }
+    }
+    messages.extend(turns.iter().map(|(role, text)| message(role, text)));
+    // Some servers refuse an empty list.
+    let tools = if config.tools.is_empty() {
+        String::new()
+    } else {
+        format!(r#""tools":{},"#, Value::Array(config.tools.clone()))
+    };
+    format!(
+        r#"{{"model":{},"stream":true,"stream_options":{{"include_usage":true}},{tools}"messages":[{}]}}"#,
+        json!(config.model),
+        messages.join(",")
+    )
+}
+
+/// The role and text of each entry that has text.
+fn spoken(entries: &[HistoryEntry]) -> impl Iterator<Item = (&'static str, &str)> {
+    let spoken = entries.iter().filter(|entry| !entry.text.is_empty());
+    spoken.map(|entry| {
         let role = match entry.role {
             Role::User => "user",
             _ => "assistant",
         };
-        messages.push(message(role, &entry.text));
-    }
-    messages.push(message("user", text));
-    format!(
-        r#"{{"model":{},"stream":true,"stream_options":{{"include_usage":true}},"tools":{},"messages":[{}]}}"#,
-        json!(config.model),
-        Value::Array(config.tools.clone()),
-        messages.join(",")
-    )
+        (role, entry.text.as_str())
+    })
 }
 
 fn message(role: &str, text: &str) -> String {
     format!(r#"{{"role":{},"content":{}}}"#, json!(role), json!(text))
 }
+
+const FILTERED: &str =
+    "the server's content filter stopped the reply (finish_reason content_filter)";
 
 #[derive(Default)]
 struct Chunks {
@@ -217,7 +286,11 @@ impl Protocol for Chunks {
                 usage["completion_tokens"].as_u64().unwrap_or(0),
             );
         }
-        match chunk["choices"][0]["delta"]["content"].as_str() {
+        let choice = &chunk["choices"][0];
+        if choice["finish_reason"] == "content_filter" {
+            return Item::Fail(FILTERED.into());
+        }
+        match choice["delta"]["content"].as_str() {
             Some(text) if !text.is_empty() => Item::Text(text.to_owned()),
             _ => Item::Skip,
         }

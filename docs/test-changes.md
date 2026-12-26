@@ -144,3 +144,153 @@ pass `TurnId(0)` except three in `barge_in.rs`, in
 `the_next_turn_starts_with_a_fresh_tracker`, which pass `TurnId(1)`: they report
 a position in turn 1, and with `TurnId(0)` they would be the stale report that is
 now dropped. New cases for the turn id are in `tests/played_turn.rs`.
+
+## The engine's reply half: when a long talker's next turn starts
+
+`speech_past_the_longest_utterance_goes_on_in_new_turns` in
+`crates/voco-engine/tests/listening.rs` listed the start times of four turns. A
+turn now has a middle and ends when its answer is over, up to one 10 ms tick
+after the transcript, so those times moved. The test now checks the time of the
+first transcript, which did not move, and that every turn starts 100 ms after
+the one before it ended. The four turns and their outcomes are checked as before.
+
+For the same reason, `speech_past_the_longest_utterance_goes_on_after_lost_audio`
+in that file moved by one tick. Its first turn ends at 3050 ms, not at 3042 ms, so
+the burst that loses audio before the engine looks again comes at 3055 ms (it was
+3045 ms), and the next turn starts at 3160 ms (it was 3150 ms). At 3045 ms the
+microphone would still be ignored and nothing would be lost. What the test checks
+is unchanged: one `CaptureLost`, and the speech goes on in a new turn.
+
+## The `voco` command: real models are no longer refused
+
+`crates/voco-cli/tests/program.rs` lost
+`real_models_are_refused_until_they_are_built_in`, which checked that `--stt-dir`,
+`--tts-dir` and `--llm-url` ended the program. They work now; what they do is in
+`tests/backends.rs` and `tests/real_models.rs`.
+
+`voco_cli::run` takes a function that looks up environment variables, so the calls in
+that file pass one. The help must also name the three variables. No other
+expected value changed. The helpers `voco`, `binary` and `write_speech` moved to
+`tests/support/mod.rs`; the first two now take the variables to set, so that those of
+the person who runs the tests change nothing.
+
+## The microphone test's guide deletes a third folder
+
+`only_the_folders_of_the_test_are_deleted_and_without_a_question` in
+`crates/voco-mic-test/tests/guide.rs` lists every command of `docs/mic-test.md`
+that deletes something. The guide now also deletes `~/voco-recordings`, which its
+new command with `--save` makes, so the list has that line too. It is still the
+whole list, so any other such command fails the test.
+
+## The full-duplex engine: the harness builds either engine
+
+`Setup`, `build`, `a_middle_or_voice_that_does_not_fit_is_refused` in
+`crates/voco-engine/tests/replying.rs` and
+`a_new_call_starts_without_the_turns_of_the_last_one` in `tests/memory.rs` now
+make their engine with `Engine::new` of `tests/support`, not with
+`HalfDuplexEngine::new`. In every existing test file it still makes a
+`HalfDuplexEngine`. The new `tests/full_duplex.rs` has those files as modules and
+runs all their tests again on a `FullDuplexEngine`. No expected value changed and
+no case was removed.
+
+## The full-duplex engine listens during replies
+
+Eight tests hold only for an engine that ignores the microphone during replies, so
+they moved from the files that `crates/voco-engine/tests/full_duplex.rs` runs again to
+the new `tests/half_duplex.rs`. They still run on the half-duplex engine:
+
+- from `replying.rs`: `the_microphone_is_ignored_until_the_listen_delay_after_the_reply`,
+  `an_endless_listen_delay_hears_one_turn` and
+  `talk_during_a_reply_is_not_part_of_the_next_utterance`;
+- from `failures.rs`: `the_microphone_is_ignored_after_a_failed_reply_that_was_heard`;
+- from `listening.rs`: `talk_during_a_slow_transcript_is_ignored`,
+  `talk_not_yet_read_when_the_transcript_comes_is_ignored`,
+  `audio_lost_while_the_microphone_is_ignored_does_not_matter` and
+  `speech_past_the_longest_utterance_goes_on_in_new_turns`.
+
+Seven of them are unchanged. `audio_lost_while_the_microphone_is_ignored_does_not_matter`
+differs in one line: it calls `out.capture_lost()` instead of `capture_lost(&out)`. The two
+helpers `fails_late` and `capture_lost` moved to `tests/support/mod.rs`, as more than one
+file uses them now. `fails_late` has shorter paths there and `capture_lost` is now a method.
+Both do the same as before. Four tests that stayed in `listening.rs` have the same change of
+call. None of these tests has a new expected value.
+
+What the full-duplex engine does instead is in `tests/overlap.rs`.
+
+Three cases of `tests/echo.rs` changed, as this engine now listens during replies:
+
+- `a_gap_on_either_side_empties_both_and_starts_the_canceller_afresh`: audio lost during
+  a reply is now reported, at 2960 ms. It was lost without a report.
+- `a_refusal_once_the_user_is_done_harms_no_turn`: the refusal at the end of the reply is
+  reported at 6650 ms, not at 6647 ms, because the microphone is read once every 10 ms
+  and no longer also at the end of a turn.
+- `the_agents_own_voice_is_taken_out`: with the canceller that takes nothing out, the
+  engine would stop for its own voice. That case now asks for 300 ms of sound, more than
+  the voice lasts. Its expected values are the same.
+
+## An interruption becomes the next turn
+
+`three_words_interrupt_at_once_and_two_when_they_have_lasted` in
+`crates/voco-engine/tests/overlap.rs` expected the rest of the interrupting speech to be
+ignored. It is now the next turn, so the test expects one more start, at the time of the
+interruption, and one more outcome. That outcome is a failure of the speech-to-text stage,
+because the stage of this test never gives a final. What it says about the interruption, the
+history and the audio played is unchanged.
+
+`overlaps`, a helper in that file, ignores the new fields of `EngineEvent::Overlap`.
+
+## A short interruption is the next turn too
+
+Four tests in `crates/voco-engine/tests/overlap.rs` expected that nobody answers an
+interruption that is over by the time it is known to be one. It is now the next turn:
+
+- `an_interrupted_reply_is_kept_as_far_as_it_was_heard`: one more outcome, `Completed`,
+  and "stop" with its answer at the end of the history.
+- `speech_that_waited_for_the_transcript_of_the_turn_can_interrupt`: it checked that
+  `Interrupted` is the only outcome. It now checks that this is the first one, and when the
+  next turn starts and with which words. How that turn ends is left out: the stage of this
+  test never does.
+- `a_second_sound_that_waited_leaves_the_stage_the_time_between_the_two`: the next turn starts
+  with the interruption, 10 ms earlier than the second sound alone did, and has the words of
+  both sounds.
+- `what_the_user_says_after_an_interruption_and_a_pause_is_the_next_turn` has a pause of
+  340 ms, which is shorter than the hold. "stop" and what follows are now one turn, with the
+  id 1 and not 2, that starts with the interruption. The test is now called
+  `what_the_user_says_after_an_interruption_and_a_short_pause_is_part_of_the_next_turn`. Its
+  scripted stage gave the final the same number as the partial, so the engine refused it. That
+  did not matter while the run was dropped; the test now uses the helper `words`, which numbers
+  them right.
+
+What these tests say about when and how a sound is judged, and about the audio of the first
+reply, is unchanged.
+
+Some helpers of `interruption.rs` and `overlap.rs` moved to
+`crates/voco-engine/tests/support/interrupting.rs`, as `short_interruption.rs` uses them too.
+
+## A refused command line hides what follows an `=`
+
+`an_unknown_command_or_flag_is_refused_by_name` in `crates/voco-cli/tests/args.rs` expected
+`unknown flag --in=q.wav`. It now expects `unknown flag --in=[hidden]`. `voco` no longer
+repeats what follows an `=`, whatever the name before it, because it may be a key.
+
+## A sound over a reply that fails is the next turn
+
+`a_turn_that_fails_in_a_pause_ends_like_any_other` in `crates/voco-engine/tests/overlap.rs`
+expected that nothing comes of a sound over the reply if the middle or the voice fails before
+it is known what the sound is. This recorded a bug: a finished sentence was lost in the same
+way. The sound is now the next turn, so three of the four cases expect one more outcome. It is
+a timeout of the speech-to-text stage, because the stage of this test never gives a transcript.
+The fourth case, in which the speech-to-text stage itself fails, is unchanged, and so is what
+the test says about the time of the failure, the history and the audio played.
+
+## A server address with a user name or a password is refused
+
+Two tests had such an address as one that is accepted. The HTTP client leaves both out of
+the request and writes them to its debug log, so the address is now refused.
+
+- `an_address_that_names_a_server_is_taken` in
+  `crates/voco-mid-openai-compat/tests/address.rs`: its two addresses with `me:secret@`
+  are now in the new test `a_user_name_or_a_password_is_refused`.
+- `an_address_that_is_not_valid_is_refused_before_the_talk` in
+  `crates/voco-cli/tests/backends.rs`: the accepted address with the highest port, 65535,
+  no longer has `me:secret@` in it. What the test says about the port is unchanged.

@@ -35,8 +35,18 @@ LibriSpeech ASR corpus
   Source: https://www.openslr.org/12/
   Paper: Panayotov et al., "LibriSpeech: an ASR corpus based on public domain audio books", ICASSP 2015.
   Changes: none. Ten FLAC files of test-clean (dataset librispeech in crates/voco-testdata/data/manifest.toml) are fetched at test time, from a Hugging Face copy whose bytes were checked against test-clean.tar.gz from OpenSLR, and used unchanged. The audio is not included in this repository and is not redistributed.
+  The WeNet model credited below was trained on LibriSpeech.
   The LibriTTS corpus credited above is derived from LibriSpeech.
   The LibriSpeech material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
+
+WeNet U2++ conformer for LibriSpeech
+  The WeNet project and its contributors.
+  Licence: WeNet states that its pretrained LibriSpeech model follows CC BY 4.0, the licence of the LibriSpeech corpus credited above: https://creativecommons.org/licenses/by/4.0/legalcode
+  The converted files that crates/voco-stt-wenet uses state no licence of their own, so CC BY 4.0 is inferred for them and not confirmed.
+  Source: https://github.com/wenet-e2e/wenet (licence statement: docs/pretrained_models.md)
+  Changes: converted to ONNX, and in one file rounded to 8 bits, by the Hugging Face user csukuangfj: https://huggingface.co/csukuangfj/sherpa-onnx-en-wenet-librispeech
+  The model files are listed in crates/voco-stt-wenet/src/files.rs. They are not included in this repository and are not redistributed; whoever uses the crate downloads them from the address above.
+  The model is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
 
 MUSAN: A Music, Speech, and Noise Corpus
   David Snyder, Guoguo Chen and Daniel Povey.
@@ -45,3 +55,10 @@ MUSAN: A Music, Speech, and Noise Corpus
   Paper: Snyder, Chen and Povey, "MUSAN: A Music, Speech, and Noise Corpus", arXiv, 2015, arXiv:1510.08484.
   Changes: none. Ten WAV files of the noise/free-sound folder (dataset musan in crates/voco-testdata/data/manifest.toml) are fetched at test time, from a Hugging Face copy whose bytes were checked against musan.tar.gz from OpenSLR, and used unchanged. MUSAN's noise/free-sound/LICENSE says these recordings were marked as in the public domain on Freesound (https://freesound.org/). The audio is not included in this repository and is not redistributed.
   The MUSAN material is provided as is, with no warranties of any kind (see CC BY 4.0 section 5).
+
+Phonon 31m English
+  Gradium.
+  Licensed under Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
+  Source: https://huggingface.co/gradium/phonon-31m-en at revision a924866d9e6e2ad91fc3c797d3ef28587f021026 (licence file: https://huggingface.co/gradium/phonon-31m-en/blob/a924866d9e6e2ad91fc3c797d3ef28587f021026/LICENSE)
+  Phonon builds on Pocket TTS (https://github.com/kyutai-labs/pocket-tts) and the Mimi codec, developed by Kyutai.
+  Changes: none. crates/voco-tts-phonon reads the model, its tokenizer and its default voice from a directory the user names. The files are not included in this repository, and it neither downloads nor redistributes them.

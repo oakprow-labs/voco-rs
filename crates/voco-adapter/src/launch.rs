@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::process::Stdio;
 
 use futures::FutureExt;
@@ -7,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::{Child, Command};
 use voco_core::Error;
 
+use crate::hidden::HIDDEN;
 use crate::websocket::Boundaries;
 
 pub(crate) type BoxReader = Box<dyn AsyncRead + Send + Unpin>;
@@ -66,7 +68,10 @@ pub trait Launch: Send + Sync + 'static {
 /// Each launch spawns a new process with piped stdin and stdout, stderr
 /// inherited from this process, and `kill_on_drop` set, so a child that is
 /// dropped without a clean exit is killed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` hides the values of [`envs`](Self::envs), which may be keys. It shows
+/// [`args`](Self::args) as they are.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ChildCommand {
     /// The program to run, looked up on `PATH` if it has no directory part.
@@ -128,6 +133,22 @@ impl ChildCommand {
             line_limited: true,
             boundaries: None,
         })
+    }
+}
+
+impl fmt::Debug for ChildCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            program,
+            args,
+            envs,
+        } = self;
+        let envs: Vec<_> = envs.iter().map(|(name, _)| (name, HIDDEN)).collect();
+        f.debug_struct("ChildCommand")
+            .field("program", program)
+            .field("args", args)
+            .field("envs", &envs)
+            .finish()
     }
 }
 
