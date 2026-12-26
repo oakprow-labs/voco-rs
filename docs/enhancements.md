@@ -1667,7 +1667,7 @@ saves them only in its own CI runs. A new stable Rust, about every six weeks,
 starts a new cache key, so `main` has no usable cache until its next CI run.
 That happened on 24 December 2026 with Rust 1.101: queue runs built everything.
 When the key is the same but a cache does not match exactly, for example after
-any change to a crate's `Cargo.toml` or to the outside packages in
+almost any change to a crate's `Cargo.toml` or to the outside packages in
 `Cargo.lock`, rust-cache first deletes every build file older than a week, and
 the run builds those crates again. A merge into `main` within a week of the
 last one does not reset the age: the release of 2026-12-23 saved most crates as
