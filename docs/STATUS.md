@@ -10,7 +10,8 @@ commit fc70c18 and the fixes from its freeze checks (#128, #129,
 #130). 0.1.0 came
 from 26498d3.
 
-Licence: PolyForm Shield 1.0.0, source available (#127). 0.1.0 was Apache-2.0.
+Licence: Apache-2.0 since #166. 0.2.0 was published under PolyForm Shield 1.0.0,
+0.1.0 under Apache-2.0.
 
 Freeze checks: see the pull request into main.
 
