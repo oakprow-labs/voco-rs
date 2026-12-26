@@ -274,6 +274,20 @@ fn what_follows_the_last_at_is_shown_only_if_it_is_written_as_a_server() {
     }
 }
 
+#[test]
+fn a_scheme_in_capitals_is_refused_without_its_path_too() {
+    let (debug, message) = keeps_secret("HTTP://alice:12/secret.hub.test");
+    assert!(debug.contains("\"HTTP://alice:12\""), "{debug}");
+    let expected = "refusing plain http to HTTP://alice:12: only loopback may use http";
+    assert_eq!(message, expected);
+}
+
+#[test]
+fn a_server_without_a_host_name_is_hidden() {
+    let (debug, _) = keeps_secret("https://:12/secret.hub.test");
+    assert!(debug.contains("\"https://[hidden]\""), "{debug}");
+}
+
 /// A redirect makes the new address the one that the error names.
 #[test]
 fn an_error_after_a_redirect_names_the_new_address() {
