@@ -12,6 +12,14 @@ at the top by every PR would make every PR in flight conflict. PRs into
 
 ## Unreleased
 
+### Changed
+
+- The licence is now the Apache License 2.0, for every crate; the manifests
+  declare `license = "Apache-2.0"`. It covers the code only: speech models and
+  test data keep their own terms. Versions published earlier keep the licence
+  they were published under: 0.2.0 stays under PolyForm Shield 1.0.0, 0.1.0
+  under Apache-2.0 (#166).
+
 ## 0.2.0
 
 The second release from `gpullela/dev` into `main`: the pull requests merged
