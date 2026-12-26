@@ -310,3 +310,11 @@ The numbers in the message, the exit code and the rest of each test are unchange
 for the address `https://me:secret@a b`. It now expects `bad URL "https://[hidden]"`: what
 follows the last `@` is shown only if it is written as a server, because it may be a password
 when two parts of an address have been swapped.
+
+## The credits name the Apache License 2.0
+
+The project's licence changed from the PolyForm Shield License 1.0.0 to the Apache License 2.0.
+`the_built_program_prints_the_credits` in `crates/voco-cli/tests/program.rs` asserted that
+`NOTICE` holds the `Required Notice:` line, which only the earlier licence asks for. It now
+asserts that `NOTICE` names the Apache License, Version 2.0 and says that it covers the code
+only. The assertion that the program prints `NOTICE` unchanged is as it was.
