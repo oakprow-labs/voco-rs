@@ -486,6 +486,23 @@ unpublished is cheap); document the limit and leave it.
 **Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
 `crates/voco-testdata/src/audio.rs`.
 
+### A mistyped address without an `@` can still show a password
+
+**Limit.** `HttpFetcher` shows at most the scheme of an address without an `@` whose server is
+not written as `host` or `host:port`. An address that looks like that, such as
+`http://name:1234` with a password of digits, or a key typed where the server name belongs, is
+shown. The other crates that hide secrets in addresses (the two Mid crates, `voco-adapter` and
+`voco-cli`) still hide only what stands before an `@` and after a `?`, so
+`http://name:password.hub.test` is shown there.
+
+**When it matters.** When the `@` of an address with a password is left out or mistyped and the
+log or the error is shared.
+
+**Options.** Move the rule of `HttpFetcher` into the shared `hidden.rs`, so that all five crates
+follow it (recommended); keep it.
+
+**Source.** The PR that hid such addresses in `HttpFetcher`, 2026-12-26.
+
 ### Retry-After in the obsolete date forms
 
 **Limit.** `HttpFetcher` reads `Retry-After` as delay-seconds or as an IMF-fixdate. The obsolete RFC 850 and asctime forms are not read and fall back to the doubling delay. The weekday name is not checked against the date. RFC 9110 section 5.6.7 says a recipient "MUST accept all three HTTP-date formats".
