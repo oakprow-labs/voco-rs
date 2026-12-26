@@ -150,3 +150,86 @@ fn an_error_after_a_redirect_hides_the_secrets_of_the_new_address() {
         assert!(!message.contains("secret"), "{message}");
     }
 }
+
+/// The error of fetching from the base address `address`, checked to have neither the user name
+/// nor the password in it, and the `Debug` text of the fetcher, checked the same way.
+fn keeps_from(user: &str, password: &str, address: &str) -> String {
+    let manifest = good_manifest();
+    let (dataset, clip) = manifest.clip("burst-a").expect("clip");
+    let fetcher = HttpFetcher::new().with_base_url(address);
+    let debug = format!("{fetcher:?}");
+    let message = message(fetcher.fetch(dataset, clip));
+    for text in [&debug, &message] {
+        assert!(!text.contains(user), "{address}: {text}");
+        assert!(!text.contains(password), "{address}: {text}");
+    }
+    message
+}
+
+/// None of these reaches the network: each is refused as it stands.
+#[test]
+fn a_mistyped_address_shows_neither_user_name_nor_password() {
+    for address in [
+        "http://alice/secret@hub.test",
+        "http://alice?secret@hub.test",
+        "http://alice#secret@hub.test",
+        "http://alice:12/secret@hub.test",
+        "http://alice:secret.hub.test",
+        "http://alice:secret",
+        "http://alice:secret/path",
+        "http://alice:secret#hub.test",
+        "http://hub.test:alice:secret",
+        "http://:alice:secret",
+        "http://[alice:secret]",
+        "http://alice%3Asecret%40hub.test",
+        "http://alice;secret",
+        "http:// alice:secret",
+        "http:///alice:secret",
+        "http:/alice:secret.hub.test",
+        "http//alice:secret.hub.test",
+        "http:\\\\alice:secret.hub.test",
+        "alice:secret.hub.test",
+        "alice:secret://hub.test",
+    ] {
+        keeps_from("alice", "secret", address);
+    }
+}
+
+#[test]
+fn a_refusal_of_plain_http_still_shows_an_address_that_can_hold_no_secret() {
+    for (address, shown) in [
+        ("http://hub.test", "http://hub.test/datasets/"),
+        ("http://hub.test:8080", "http://hub.test:8080/datasets/"),
+        (
+            "http://[2001:db8::1]:80",
+            "http://[2001:db8::1]:80/datasets/",
+        ),
+        (
+            "http://me:secret@hub.test",
+            "http://[hidden]@hub.test/datasets/",
+        ),
+    ] {
+        let manifest = good_manifest();
+        let (dataset, clip) = manifest.clip("burst-a").expect("clip");
+        let fetcher = HttpFetcher::new().with_base_url(address);
+        let message = message(fetcher.fetch(dataset, clip));
+        let start = format!("refusing plain http to {shown}");
+        assert!(message.starts_with(&start), "{message}");
+        assert!(
+            message.ends_with(": only loopback may use http"),
+            "{message}"
+        );
+    }
+}
+
+/// The address is read without what follows a `#`, which here is where the `@` stands.
+#[test]
+fn an_error_of_a_download_hides_what_stands_before_an_at_after_a_hash() {
+    let server = Server::start(|_| Reply::Status(404));
+    let port = server.port().to_string();
+    let address = format!("http://localhost:{port}#secret@hub.test");
+    let message = keeps_from(&port, "secret", &address);
+    let start = "GET http://[hidden]@hub.test/datasets/";
+    assert!(message.starts_with(start), "{message}");
+    assert!(message.ends_with(": status 404"), "{message}");
+}
