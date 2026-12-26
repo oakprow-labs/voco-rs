@@ -1,6 +1,6 @@
 use std::fmt;
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -54,7 +54,8 @@ type HttpClient = Client<HttpsConnector<HttpConnector>, Empty<Bytes>>;
 ///
 /// `Debug` shows whether there is a token, but not the token. It and the errors
 /// hide what stands before an `@` and after a `?` in an address, such as a
-/// password or a signature.
+/// password or a signature. Of an address without an `@` whose server is not
+/// written as `host` or `host:port`, they show the scheme at most.
 #[derive(Clone)]
 pub struct HttpFetcher {
     base_url: String,
@@ -84,7 +85,7 @@ impl fmt::Debug for HttpFetcher {
             max_retry_after,
         } = self;
         f.debug_struct("HttpFetcher")
-            .field("base_url", &hidden::address(base_url))
+            .field("base_url", &shown_address(base_url))
             .field("token", &token.as_ref().map(|_| HIDDEN))
             .field("max_bytes", max_bytes)
             .field("max_redirects", max_redirects)
@@ -267,8 +268,9 @@ impl HttpFetcher {
         let token_origin = parse(&self.base_url).ok();
         let client = client()?;
         let mut current = parse(url)?;
+        // Not from `current`, which has lost what follows a `#`.
+        let mut shown = shown_address(url);
         for hop in 0..=self.max_redirects {
-            let shown = shown(&current);
             let turn = match prefix {
                 Some(_) => Some(ARCHIVE_HOSTS.turn(&host_key(&current)).await),
                 None => None,
@@ -289,7 +291,7 @@ impl HttpFetcher {
                 if hop == self.max_redirects {
                     return Err(Failure::permanent(format!(
                         "GET {}: more than {} redirects",
-                        hidden::address(url),
+                        shown_address(url),
                         self.max_redirects
                     )));
                 }
@@ -301,6 +303,7 @@ impl HttpFetcher {
                         Failure::permanent(format!("GET {shown}: redirect without Location"))
                     })?;
                 current = resolve(&current, location)?;
+                shown = shown_address(&current.to_string());
                 continue;
             }
             let expected = match (prefix, status) {
@@ -319,7 +322,7 @@ impl HttpFetcher {
                         "GET {shown}: status 200 to a Range request; the whole file is not read"
                     )));
                 }
-                _ => return Err(self.status_failure(&current, status, &response)),
+                _ => return Err(self.status_failure(&shown, status, &response)),
             };
             let max = expected.map_or(self.max_bytes, |len| len.min(self.max_bytes));
             let bytes = self.read_body(response, max).await?;
@@ -333,17 +336,17 @@ impl HttpFetcher {
             }
             return Ok(bytes);
         }
-        let url = hidden::address(url);
+        let url = shown_address(url);
         Err(Failure::permanent(format!("GET {url}: too many redirects")))
     }
 
     fn status_failure(
         &self,
-        current: &Uri,
+        shown: &str,
         status: u16,
         response: &hyper::Response<hyper::body::Incoming>,
     ) -> Failure {
-        let message = format!("GET {}: status {status}", shown(current));
+        let message = format!("GET {shown}: status {status}");
         if !TRANSIENT.contains(&status) {
             return Failure::permanent(message);
         }
@@ -363,7 +366,7 @@ impl HttpFetcher {
         tokio::time::timeout(self.timeout, self.get(url, prefix))
             .await
             .unwrap_or_else(|_| {
-                let url = hidden::address(url);
+                let url = shown_address(url);
                 Err(Failure::transient(format!("GET {url}: timed out")))
             })
     }
@@ -476,7 +479,7 @@ impl Fetcher for HttpFetcher {
                 Err(failure) => return Err(failure.error),
             }
         }
-        let url = hidden::address(&url);
+        let url = shown_address(&url);
         Err(fetch_error(format!("GET {url}: no attempt made")))
     }
 }
@@ -676,12 +679,42 @@ fn client() -> Result<HttpClient, Error> {
     Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
-fn shown(address: &Uri) -> String {
-    hidden::address(&address.to_string())
+/// `address` as it may be shown. If it has no `@` and its server is not written as one is, a
+/// user name and a password may stand anywhere in it.
+fn shown_address(address: &str) -> String {
+    if address.contains('@') {
+        return hidden::address(address);
+    }
+    let is_scheme = |text: &str| text.bytes().all(|b| b.is_ascii_alphanumeric());
+    match address
+        .split_once("://")
+        .filter(|(start, _)| is_scheme(start))
+    {
+        Some((scheme, rest)) if !names_a_server(rest) => format!("{scheme}://{HIDDEN}"),
+        None if address.contains(':') => HIDDEN.to_string(),
+        _ => hidden::address(address),
+    }
+}
+
+/// Whether `rest`, what follows `://`, begins with `host`, `host:port` or an IPv6 address.
+fn names_a_server(rest: &str) -> bool {
+    let server = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let port = match server.strip_prefix('[') {
+        Some(bracketed) => bracketed
+            .split_once(']')
+            .filter(|(ip, _)| ip.parse::<Ipv6Addr>().is_ok())
+            .map(|(_, port)| port),
+        None => {
+            let (host, port) = server.split_at(server.find(':').unwrap_or(server.len()));
+            let in_a_name = |b: u8| b.is_ascii_alphanumeric() || b"-._".contains(&b);
+            (!host.is_empty() && host.bytes().all(in_a_name)).then_some(port)
+        }
+    };
+    port.is_some_and(|port| port.is_empty() || port.strip_prefix(':').and_then(decimal).is_some())
 }
 
 fn parse(url: &str) -> Result<Uri, Error> {
-    let shown = hidden::address(url);
+    let shown = shown_address(url);
     let uri: Uri = url
         .parse()
         .map_err(|e| fetch_error(format!("bad URL {shown:?}: {e}")))?;
@@ -692,7 +725,7 @@ fn parse(url: &str) -> Result<Uri, Error> {
         Some("https") => Ok(uri),
         Some("http") if is_loopback(host) => Ok(uri),
         Some("http") => Err(fetch_error(format!(
-            "refusing plain http to {host}: only loopback may use http"
+            "refusing plain http to {shown}: only loopback may use http"
         ))),
         _ => Err(fetch_error(format!("unsupported URL scheme in {shown:?}"))),
     }
@@ -715,11 +748,11 @@ fn resolve(current: &Uri, location: &str) -> Result<Uri, Error> {
     if !location.starts_with('/') {
         return Err(fetch_error(format!(
             "unsupported relative redirect {:?}",
-            hidden::address(location)
+            shown_address(location)
         )));
     }
     let (Some(scheme), Some(authority)) = (current.scheme_str(), current.authority()) else {
-        let current = shown(current);
+        let current = shown_address(&current.to_string());
         return Err(fetch_error(format!("bad redirect base {current}")));
     };
     parse(&format!("{scheme}://{authority}{location}"))
