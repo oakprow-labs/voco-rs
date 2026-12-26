@@ -294,3 +294,11 @@ the request and writes them to its debug log, so the address is now refused.
 - `an_address_that_is_not_valid_is_refused_before_the_talk` in
   `crates/voco-cli/tests/backends.rs`: the accepted address with the highest port, 65535,
   no longer has `me:secret@` in it. What the test says about the port is unchanged.
+
+## The credits name the Apache License 2.0
+
+The project's licence changed from the PolyForm Shield License 1.0.0 to the Apache License 2.0.
+`the_built_program_prints_the_credits` in `crates/voco-cli/tests/program.rs` asserted that
+`NOTICE` holds the `Required Notice:` line, which only the earlier licence asks for. It now
+asserts that `NOTICE` names the Apache License, Version 2.0 and says that it covers the code
+only. The assertion that the program prints `NOTICE` unchanged is as it was.
