@@ -18,6 +18,7 @@ The lines for `.github/`, the workflows and the file itself stand last and name 
 ## Consequences
 
 - Nothing changes today, because `*` already names the same owner.
-- On `main` the ruleset asks for a code owner's approval; on `gpullela/dev` it does not. Rulesets are not in the repository, and only an administrator can change them.
+- On `main` the ruleset `protect-main` asks for a code owner's approval of every change. On `main` and `gpullela/dev` the ruleset `lock-codeowners` asks for a review by the maintainers team when this file changes. Other changes on `gpullela/dev` need no approval.
+- Rulesets are not in the repository. Only somebody with administrator rights can change them.
 
 Revisit: when another person should own a part of the code; add a line above the last block.
