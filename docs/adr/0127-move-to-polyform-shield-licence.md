@@ -7,3 +7,5 @@ This replaces the licence chosen in [PR-121](0121-apache-2-0-with-anti-hypocrite
 Rejected: staying on Apache 2.0 with the exclusion, which lets anyone not excluded ship a competing product (the author's own reasoning). PolyForm Small Business 1.0.0 ([text](https://polyformproject.org/licenses/small-business/1.0.0)), which limits use by the size of the company and not by competition (the author's own reasoning; GP named Shield). The exclusion added on top of Shield, which would no longer be the standard text (the author's own reasoning).
 
 Revisit: if GP wants an open source licence again, wants the AI clauses back, or opens outside contributions (the CLA comes first); change `LICENSE`, `NOTICE`, the README badge and licence section and `TRADEMARKS.md` in a new PR. A later change does not reach copies already received.
+
+Edit (2026-12-26): replaced by the move to the Apache License 2.0. `LICENSE` is now the unmodified Apache text ([text](https://www.apache.org/licenses/LICENSE-2.0.txt), sha256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`) and the manifests declare `license = "Apache-2.0"`. Versions published under PolyForm Shield keep it.

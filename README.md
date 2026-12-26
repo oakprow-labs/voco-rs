@@ -5,7 +5,7 @@
 **A full-duplex voice pipeline for AI, written in Rust: connect the speech-to-text, LLM and text-to-speech models of your choice.**
 
 [![CI](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml)
-[![Licence: PolyForm Shield 1.0.0, source available](https://img.shields.io/badge/licence-PolyForm%20Shield%201.0.0-blue.svg)](LICENSE)
+[![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
@@ -214,15 +214,16 @@ Once a week, [scorecard.yml](.github/workflows/scorecard.yml) also runs the
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
 [SECURITY.md](SECURITY.md).
 
-voco-rs is source available under the
-[PolyForm Shield License 1.0.0](LICENSE). In short: anyone may use, change and
-share it for any purpose, including commercial use, except to provide a product
-that competes with voco-rs or with a product the licensor or its affiliates
-provide using it. The [LICENSE](LICENSE) text is what applies. If you pass on
-any part of voco-rs, pass on the licence text or its URL and the
-`Required Notice:` line in [NOTICE](NOTICE). Companies interested in a use the
-licence does not cover can get in touch at <team@oakprow.com>. Earlier commits
-and releases keep the licence they were published under.
+voco-rs is open source under the [Apache License 2.0](LICENSE). In short:
+anyone may use, change and share it, including in closed and commercial
+products. Whoever passes it on includes the licence text, keeps the copyright
+and attribution notices and [NOTICE](NOTICE), and marks the files they changed.
+It includes a patent licence, which ends for anyone who brings a patent lawsuit
+claiming that voco-rs infringes. The [LICENSE](LICENSE) text is what applies.
+
+The licence covers the code only. Speech models and test data belong to others
+and keep their own terms; see [NOTICE](NOTICE). Versions published earlier keep
+the licence they were published under.
 
 The API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
 [M3](docs/api-m3.md), [M3b wire format](docs/api-m3b-wire.md),
