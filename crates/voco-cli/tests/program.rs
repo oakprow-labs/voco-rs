@@ -99,7 +99,8 @@ fn the_built_program_prints_the_credits() {
     let run = binary(&["credits".into()], &[]);
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8(run.stdout).unwrap(), NOTICE);
-    assert!(NOTICE.contains("Required Notice:"));
+    assert!(NOTICE.contains("Apache License, Version 2.0"));
+    assert!(NOTICE.contains("covers the code only"));
 }
 
 #[test]
