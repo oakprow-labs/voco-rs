@@ -107,3 +107,9 @@ Edit (2026-12-24): the first point of "Consequences" now holds only for an error
 detector. If the program is held up at the moment when the turn should end, the audio that has
 waited meanwhile is counted too. The end of the speech is then where it was, and the hold-up is
 part of the total.
+
+Edit (2026-12-26): the Edit of 2026-12-24 holds only for a hold-up that the capture queue can
+take, which is up to 2 s of audio with the default settings
+([engine.rs](../../crates/voco-audio/src/engine.rs)). After a longer one in the middle of a
+turn, audio is lost and the turn fails. No end of speech is marked for it, so it adds nothing
+to the total.

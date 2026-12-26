@@ -270,6 +270,14 @@ async fn a_clip_may_become_several_turns_and_is_a_conversation_of_its_own() {
     assert_eq!(told.collect::<Vec<_>>(), ["one", "history", "two", "three"]);
 }
 
+/// What `voco bench` says when `clips` had no reply.
+fn no_reply(clips: &str) -> String {
+    format!(
+        "{clips} clips played got no reply that was played to its end. The lines above name what \
+         failed. A clip with 0 turns in the table was not heard as speech"
+    )
+}
+
 #[tokio::test(start_paused = true)]
 async fn turns_that_were_not_completed_are_counted_and_named() {
     let clips = clips("bench-incomplete", &[SECOND; 4]);
@@ -281,7 +289,7 @@ async fn turns_that_were_not_completed_are_counted_and_named() {
     let stt = hears(&["one", "", "three", "four"]);
     let run = run_bench(&options(&[]), &clips, stt, mid, Arc::new(Voice(100))).await;
     assert_eq!(run.code(), 1);
-    assert_eq!(run.message(), "3 of the 4 clips played got no whole reply");
+    assert_eq!(run.message(), no_reply("3 of the 4"));
     assert_eq!(
         run.err,
         "voco: clip-1: the turn failed in the middle: backend error: no route to host\n\
@@ -346,7 +354,7 @@ async fn an_empty_reply_is_counted_as_not_completed_and_named() {
     let stt = hears(&["one", "two"]);
     let run = run_bench(&options(&[]), &clips, stt, mid, Arc::new(Voice(100))).await;
     assert_eq!(run.code(), 1);
-    assert_eq!(run.message(), "1 of the 2 clips played got no whole reply");
+    assert_eq!(run.message(), no_reply("1 of the 2"));
     assert_eq!(run.err, "voco: clip-1: the reply was empty\n");
     assert_eq!(
         plays(&run.out),
@@ -360,7 +368,7 @@ async fn a_clip_without_speech_has_no_turn() {
     let clips = clips("bench-silent", &[(500, &[])]);
     let voice = Arc::new(Voice(100));
     let run = run_bench(&options(&[]), &clips, hears(&[]), polite(), voice).await;
-    assert_eq!(run.message(), "1 of the 1 clips played got no whole reply");
+    assert_eq!(run.message(), no_reply("1 of the 1"));
     assert_eq!(plays(&run.out), ["| 1 | clip-1 | 0 | 0 |"]);
     assert!(run.out.ends_with("| Total | 0 | 0 | - | - |\n"));
 }
