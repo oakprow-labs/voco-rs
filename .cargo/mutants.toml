@@ -1,0 +1,9 @@
+# Read by cargo-mutants, which the nightly runs. See "Nightly checks" in CONTRIBUTING.md.
+
+# Some mutants allocate without end. So on Linux, each test program gets at most 1 GiB
+# (RLIMIT_DATA): it then fails, which counts as caught, before the machine runs out of memory.
+# The largest of our tests needs 0.3 GiB.
+additional_cargo_args = [
+    "--config",
+    '''target.'cfg(target_os = "linux")'.runner = ["prlimit", "--data=1073741824"]''',
+]

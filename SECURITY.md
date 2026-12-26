@@ -14,9 +14,9 @@ most useful thing you can send.
 
 ## Supported versions
 
-voco-rs is unreleased and pre-1.0. Only the latest commit of the development
-branch is supported; fixes reach `main` with the next release. There are no
-release numbers to patch.
+voco-rs is pre-1.0. Only the latest commit of the development branch,
+`gpullela/dev`, is supported; fixes reach `main` with the next release.
+Released versions, 0.2.0 included, get no separate patches.
 
 ## What is in scope
 

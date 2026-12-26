@@ -11,7 +11,7 @@ use support::*;
 use tokio::time::{sleep, timeout};
 use voco_audio::{AudioEngine, DeviceConfig, EngineConfig, FakeDevice};
 use voco_core::{
-    AudioFrame, CancelToken, Error, EventStream, MidOutput, OverlapClass, OverlapConfig, Stt,
+    AudioFrame, CancelToken, Error, EventStream, Mark, MidOutput, OverlapClass, OverlapConfig, Stt,
     SttEvent, TextKind, TtsOutput, TurnId,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
@@ -806,7 +806,8 @@ fn mid_with(last: impl Fn() -> EventStream<MidOutput> + Send + Sync + 'static) -
 
 #[tokio::test(start_paused = true)]
 async fn a_turn_that_fails_in_a_pause_ends_like_any_other() {
-    // The pause lasts from 3300 ms to 5800 ms at the longest. The second turn is the check.
+    // The pause lasts from 3300 ms to 5800 ms at the longest. The last turn is the check. If the
+    // reply fails, the sound is a turn before it, whose transcript never comes.
     let quiet = || over(3300, hears_forever());
     let failed = |stage, text| TurnOutcome::Failed {
         stage,
@@ -874,12 +875,204 @@ async fn a_turn_that_fails_in_a_pause_ends_like_any_other() {
         }
         .run(14_000)
         .await;
-        assert_eq!(out.outcomes(), [outcome.clone(), TurnOutcome::Completed]);
+        let mut outcomes = vec![outcome.clone(), TurnOutcome::Completed];
+        if outcome != failed(EngineStage::Stt, "transcript") {
+            outcomes.insert(1, timed_out(EngineStage::Stt, 5000));
+        }
+        assert_eq!(out.outcomes(), outcomes);
         assert_eq!(out.turns()[0].0, at, "{outcome:?}");
         assert_eq!(overlaps(&out, 0), []);
         assert_eq!(out.history(), [&[("hi", false)], &WHOLE[..]].concat());
         // 420 ms until the pause, and the whole second reply.
         assert_eq!(out.loud(), 420 * 16 + 2 * PHRASE, "{outcome:?}");
+    }
+}
+
+/// A voice that says the first phrase of its first run at 2880 ms and then gives `last`.
+fn tts_with_last(
+    last: impl Fn() -> EventStream<TtsOutput> + Send + Sync + 'static,
+) -> Arc<FakeTts> {
+    tts(move |n, input| {
+        let speech = voice(input, 80, PHRASE, RATE);
+        match n {
+            0 => speech.take(1).chain(last()).boxed(),
+            _ => speech,
+        }
+    })
+}
+
+fn fails_after<T: Send + 'static>(delay: u64) -> EventStream<T> {
+    timed(async { TurnId(0) }, vec![(delay, Err(backend("broken")))])
+}
+
+/// The ways in which the first reply can fail at `at`, and how its turn then ends.
+fn failing(at: u64) -> [(Setup, TurnOutcome); 4] {
+    let failed = |stage| TurnOutcome::Failed {
+        stage,
+        error: backend("broken"),
+    };
+    let (mid_wait, tts_wait) = (at - 2800, at - 2880);
+    let errors = |mid, tts| Setup {
+        mid,
+        tts,
+        ..Setup::default()
+    };
+    let limits = |mid, tts, options| Setup {
+        options,
+        ..errors(mid, tts)
+    };
+    let mid_limit = options().with_mid_limit(ms(mid_wait));
+    let tts_limit = options().with_tts_limit(ms(tts_wait));
+    [
+        (
+            errors(mid_with(move || fails_after(mid_wait)), counted_tts(PHRASE)),
+            failed(EngineStage::Mid),
+        ),
+        (
+            limits(mid_with(hang), counted_tts(PHRASE), mid_limit),
+            timed_out(EngineStage::Mid, mid_wait),
+        ),
+        (
+            errors(replying_mid(), tts_with_last(move || fails_after(tts_wait))),
+            failed(EngineStage::Tts),
+        ),
+        (
+            limits(replying_mid(), tts_with_last(hang), tts_limit),
+            timed_out(EngineStage::Tts, tts_wait),
+        ),
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_said_over_a_reply_that_fails_is_the_next_turn() {
+    // The user speaks from 3200 ms to 3500 ms, which is confirmed at 3300 ms. The end is confirmed
+    // at 3820 ms and the turn is over at 4100 ms. The words come 400 ms after the audio has
+    // closed, which is at 3820 ms over a reply and at 4100 ms in a turn.
+    for (at, answered) in [
+        (3290, 4500),
+        (3300, 4500),
+        (3310, 4500),
+        (3490, 4500),
+        (3500, 4500),
+        (3510, 4500),
+        (3810, 4500),
+        (3820, 4220),
+        (3830, 4220),
+        (4210, 4220),
+        (4220, 4230),
+        (4230, 4230),
+    ] {
+        for (setup, failure) in failing(at) {
+            let label = format!("{failure:?} at {at}");
+            let out = Setup {
+                stt: hearing(vec![], vec![(400, Ok(heard("stop")))]),
+                speech: vec![(1000, 2000), (3200, 3500)],
+                ..setup
+            }
+            .run(9000)
+            .await;
+            // At 4220 ms the limits are looked at before the words, and those before an error.
+            let is_error = matches!(failure, TurnOutcome::Failed { .. });
+            let interrupts = at > 4220 || (at == 4220 && is_error);
+            let (first, decided) = if interrupts {
+                (TurnOutcome::Interrupted, vec![(4220, Interruption)])
+            } else {
+                (failure, vec![])
+            };
+            assert_eq!(out.outcomes(), [first, TurnOutcome::Completed], "{label}");
+            assert_eq!(overlaps(&out, 0), decided, "{label}");
+            assert_eq!(out.starts(), [1100, at.clamp(3300, 4220)], "{label}");
+            let (_, turn, _, trace) = out.turns().remove(1);
+            let last = out.transcripts(turn).last().copied();
+            assert_eq!(last, Some((answered, TextKind::Final, "stop")), "{label}");
+            let said = [("hi", false), ("stop", false)];
+            assert_eq!(out.history(), [&said[..], &WHOLE[1..]].concat(), "{label}");
+            assert_eq!(trace.mark(Mark::SpeechEnd), Some(ms(3500)), "{label}");
+            let heard = (at.min(3300) - 2880) as usize * 16;
+            assert_eq!(out.loud(), heard + 2 * PHRASE, "{label}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_user_who_is_speaking_when_the_reply_fails_is_heard_to_the_end() {
+    for (setup, failure) in failing(3400) {
+        let early = vec![(50, Ok(partial("sto")))];
+        let stt = hearing(early, vec![(50, Ok(heard("stop it now")))]);
+        let out = Setup {
+            stt: stt.clone(),
+            speech: vec![(1000, 2000), (3200, 5000)],
+            ..setup
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.outcomes(), [failure, TurnOutcome::Completed]);
+        let transcripts = [
+            (3400, TextKind::Partial, "sto"),
+            (5650, TextKind::Partial, "stop it now"),
+            (5650, TextKind::Final, "stop it now"),
+        ];
+        assert_eq!(out.transcripts(1), transcripts);
+        let at_once: Vec<_> = out.events.iter().filter(|event| event.0 == 3400).collect();
+        assert!(matches!(
+            at_once[..],
+            [
+                (_, EngineEvent::TurnEnded { .. }),
+                (_, EngineEvent::TurnStarted { .. }),
+                (_, EngineEvent::Transcript { .. }),
+            ]
+        ));
+        assert_eq!((stt.runs.started(), stt.runs.live()), (2, 0));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cough_over_a_reply_that_fails_is_a_turn_without_words() {
+    for (setup, failure) in failing(3400) {
+        let out = Setup {
+            stt: hears(""),
+            speech: vec![(1000, 2000), (3200, 3300)],
+            ..setup
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.outcomes(), [failure, TurnOutcome::NoSpeech]);
+        assert_eq!(out.turns()[1].0, 3960);
+        assert_eq!(out.history(), [("hi", false)]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_is_the_next_turn_if_the_reply_fails() {
+    // The reply pauses at 6210 ms, and its middle fails at 6500 ms. The first run gets the speech up
+    // to 5300 ms, 2.5 s after it was confirmed. If its end is not confirmed by then, which takes
+    // 320 ms, a second run hears "hi" in the rest.
+    for (until, said) in [
+        (4000, "stop"),
+        (4980, "stop"),
+        (4990, "stop hi"),
+        (5290, "stop hi"),
+        (5300, "stop hi"),
+        (5310, "stop hi"),
+        (6100, "stop hi"),
+        (7000, "stop hi"),
+    ] {
+        let late = |audio| words(audio, vec![], vec![(1000, Ok(heard("stop")))]);
+        let out = Setup {
+            mid: mid_with(|| fails_after(150)),
+            ..waited(2700, until, late)
+        }
+        .run(12_000)
+        .await;
+        let failed = TurnOutcome::Failed {
+            stage: EngineStage::Mid,
+            error: backend("broken"),
+        };
+        assert_eq!(out.outcomes(), [failed, TurnOutcome::Completed], "{until}");
+        assert_eq!(out.starts(), [1100, 6500]);
+        assert_eq!(out.history()[1], (said, false), "{until}");
+        let trace = out.turns()[1].3;
+        assert_eq!(trace.mark(Mark::SpeechEnd), Some(ms(until)));
     }
 }
 

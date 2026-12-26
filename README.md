@@ -9,7 +9,7 @@
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
-[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md) · [Plan](docs/plan.md) · [Decisions](docs/adr/) · [Enhancements](docs/enhancements.md)
+[Spec](docs/spec.md) · [Status](docs/STATUS.md) · [Live progress](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/README.md#status) · [Plan](docs/plan.md) · [Decisions](docs/adr/) · [Enhancements](docs/enhancements.md)
 
 </div>
 
@@ -97,28 +97,30 @@ from 60%, Partial below that, Missing at 0.
 
 | Area | State | Notes |
 |---|---|---|
-| Core and turns | Works | Traits, `Capabilities`, scripted fakes, the event bus, the turn manager and cancellation |
+| Core and turns | Works | Traits, `Capabilities`, scripted fakes, the event bus, the turn manager, cancellation, the text chunker and the half-duplex engine, on scripted stages |
 | Audio engine | Mostly works | Playback counter, resampling and a ten-minute loopback on the fake device. The `cpal` backend has not run on hardware |
 | VAD | Mostly works | Silence endpointing and `earshot`. Its training data is undocumented, and loud hiss scores as speech |
 | Test data | Works | Manifest, checksums, readers and our own download client. The real clips are fetched only in the nightly job |
-| Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API |
+| Middles | Mostly works | Anthropic and OpenAI-compatible streaming, tested against stdlib Python peers that check the request and replay the documented stream, never a real API. Earlier turns, and refused or filtered replies, were tested only against scripted servers |
 | Bindings | Partial | The JSON wire format and a provisional C ABI. No Python, Node, WASM, Swift or Kotlin package yet |
 | Agent integrations | Partial | An MCP server and AG-UI mapping (partial transcripts and playback progress included), on fake backends. No framework adapter yet |
-| Speech backends | Missing | Not the spec's sherpa-onnx speech-to-text and Kokoro text-to-speech backends (M6). The temporary [WeNet](docs/stt-wenet.md) and the provisional [Phonon](docs/tts-phonon.md) backend are not in the score yet |
-| Demo app | Missing | M6a waits on the first backends |
-| Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
-| Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and no figures on real hardware |
+| Speech backends | Partial | The temporary [WeNet](docs/stt-wenet.md) speech-to-text, held back from releases, and the provisional [Phonon](docs/tts-phonon.md) text-to-speech, not the spec's sherpa-onnx and Kokoro (M6). CI does not run the real models |
+| Command line | Partial | [`voco talk`](docs/cli.md) over recorded files, with stand-ins or the two speech models. No live microphone, and no real language model tried yet |
+| Demo app | Missing | M6a comes after M6 |
+| Full duplex | Mostly works | Barge-in, far-end tap, overlap handling, speculation with speculative TTS, an engine that listens during replies and answers what interrupts, on scripted transcripts, and the optional `sonora` echo canceller on synthetic echo. Double talk is unmeasured, and the speculator is not in the async engine |
+| Turn end and latency | Partial | End-of-turn hold logic, the tracer and a replay benchmark. No turn-end model, and only rough figures from one cloud machine, without a language model |
 | Adapter and transport | Mostly works | Python sample STT, TTS and Mid run as child processes with cancel, and a WebSocket transport and host work on loopback against scripted peers. No client-facing WebSocket, Opus or speech-to-speech crate yet |
 
 [docs/PROGRESS.md](docs/PROGRESS.md) gives the evidence for every tile and how
 the score is weighted.
 
-[docs/STATUS.md](docs/STATUS.md) has the details as of this branch. Work in
-progress lands on `gpullela/dev` first; its
-[STATUS.md](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/docs/STATUS.md)
-is the live view, and [docs/plan.md](docs/plan.md) is the checklist this table
-follows. [docs/known-limits.md](docs/known-limits.md) lists the known limits of
-the next release.
+Work lands on `gpullela/dev` first, and the
+[Status section of its README](https://github.com/oakprow-labs/voco-rs/blob/gpullela/dev/README.md#status)
+is the live view. [docs/STATUS.md](docs/STATUS.md) describes the last release,
+because only the release step updates it. [docs/plan.md](docs/plan.md) is the
+checklist this table follows. [docs/known-limits.md](docs/known-limits.md) lists
+the known limits of each release; those of newer work are in
+[docs/enhancements.md](docs/enhancements.md).
 
 ## How it fits together
 
@@ -180,6 +182,11 @@ and Ubuntu, `alsa-lib-devel` on Fedora, `alsa-lib` on Arch. Without it, leave
 out `--all-features`; only the code for real microphones and speakers is then
 not checked.
 
+The tests also need Python 3 on `PATH` as `python3`. Without it some
+`voco-adapter` tests fail, and the tests that check against a Python program
+skip themselves but still count as passed. `cargo deny` is a separate tool:
+`cargo install --locked cargo-deny` installs it.
+
 CI runs:
 
 ```bash
@@ -217,8 +224,7 @@ any part of voco-rs, pass on the licence text or its URL and the
 licence does not cover can get in touch at <team@oakprow.com>. Earlier commits
 and releases keep the licence they were published under.
 
-[docs/STATUS.md](docs/STATUS.md) is the source of truth for progress, and the
-API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
+The API notes are [M1](docs/api-m1.md), [M2](docs/api-m2.md),
 [M3](docs/api-m3.md), [M3b wire format](docs/api-m3b-wire.md),
 [M3b session facade](docs/api-m3b-ffi.md), [M4](docs/api-m4.md),
 [M4a](docs/api-m4a.md), [M5](docs/api-m5.md), [M5a](docs/api-m5a.md),

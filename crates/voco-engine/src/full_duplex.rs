@@ -18,6 +18,10 @@ use crate::{EngineEvent, EngineOptions};
 /// speech-to-text stage. With headphones there is no echo, and
 /// [`PassthroughAec`](voco_aec::PassthroughAec) leaves the capture as it is.
 ///
+/// Without headphones, the speaker and the microphone should be one device, or share a clock.
+/// Nothing here corrects for two clocks that drift apart: the canceller then leaves some of the
+/// agent's voice in, and the agent may pause or cut off its own reply.
+///
 /// # A sound over the reply
 ///
 /// The reply pauses as soon as the endpointer has confirmed a sound, and the speech-to-text
@@ -54,6 +58,10 @@ use crate::{EngineEvent, EngineOptions};
 ///   has passed if this is later.
 ///
 /// With the default settings, a sound holds the reply for 3 s at most.
+///
+/// If the middle or the voice fails or times out before it is known what a sound is, the reply is
+/// over and the sound is the next turn, whether the user has finished or not. A cough then makes a
+/// turn that ends with [`TurnOutcome::NoSpeech`](crate::TurnOutcome).
 ///
 /// Speech that starts before the reply is over but is confirmed only once all of it has played
 /// is the next turn. There is no [`EngineOptions::listen_delay`].

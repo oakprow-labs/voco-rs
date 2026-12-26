@@ -9,11 +9,19 @@ coding agent.
 
 1. [docs/spec.md](docs/spec.md): the design, component choices and milestones.
 2. [docs/plan.md](docs/plan.md): the milestone checklist.
-3. [docs/STATUS.md](docs/STATUS.md): where the project stands.
+3. The Status section of [README.md](README.md): what works now.
+   [docs/STATUS.md](docs/STATUS.md) describes the last release only.
 4. The `docs/api-m*.md` notes: names and shapes already chosen.
 
 ## Working
 
+- Branch from `gpullela/dev`, not from `main`, and open the pull request into
+  `gpullela/dev`. `main` is GitHub's default branch, but it changes only with a
+  release.
+- [Sign every commit](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
+  Both branches refuse a commit without a verified signature.
+- Leave `docs/STATUS.md` and `CHANGELOG.md` alone: only the release step changes
+  them.
 - One milestone per pull request, and keep pull requests small enough to
   review properly. If a milestone grows, split it.
 - Tick the milestone's box in `docs/plan.md` in the PR that finishes it.
@@ -44,6 +52,11 @@ On Linux, `--all-features` needs the ALSA development package for the optional
 Fedora, `alsa-lib` on Arch. Without it, leave out `--all-features`; only the
 code for real microphones and speakers is then not checked.
 
+The tests also need Python 3 on `PATH` as `python3`. Without it some
+`voco-adapter` tests fail, and the tests that check against a Python program
+skip themselves but still count as passed. `cargo deny` is a separate tool:
+`cargo install --locked cargo-deny` installs it.
+
 ## Code
 
 - Library code returns `Result`. No `unwrap`, `expect` or `panic!` outside
@@ -60,8 +73,10 @@ Everything we depend on must allow commercial use with no royalty and must not
 force source availability or share-alike on voco-rs. This holds for code, model
 weights and training data alike.
 
-- Allowed: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, CC0; CC BY
-  for data and model weights (attribution goes in `NOTICE`).
+- Allowed for dependencies: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
+  Zlib and Unicode-3.0, the list in `deny.toml`.
+- Also allowed for data and model weights: CC0, public domain and CC BY
+  (attribution goes in `NOTICE`).
 - Not allowed: GPL, LGPL, AGPL, MPL, non-commercial (NC), share-alike (SA) and
   custom field-of-use terms.
 - Check the licence before adding anything, and record the licence and its URL.
@@ -73,7 +88,8 @@ weights and training data alike.
 
 Do not create, modify or delete these without asking the maintainer first. They
 govern how work is reviewed, so changing them changes the rules rather than the
-code.
+code. The maintainer is the project owner, the GitHub user `gpullela`; many
+documents write GP for short.
 
 - `docs/spec.md`
 - `docs/plan.md`, except ticking the box of a milestone your PR completes, which

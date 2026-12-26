@@ -1,0 +1,152 @@
+//! Neither `{:?}` nor an error of the fetcher shows the token, or a password in an address.
+#![cfg(feature = "fetch")]
+#![allow(clippy::expect_used, clippy::panic)]
+
+mod common;
+mod http_server;
+
+use std::time::Duration;
+
+use common::*;
+use http_server::{Reply, Server};
+use voco_testdata::{Error, Fetcher, HttpFetcher, Manifest};
+
+const HUNDRED_MS: Duration = Duration::from_millis(100);
+
+#[test]
+fn the_token_is_hidden_but_not_whether_there_is_one() {
+    let shown = |token: &str| {
+        format!(
+            "HttpFetcher {{ base_url: \"https://huggingface.co\", token: {token}, \
+             max_bytes: 67108864, max_redirects: 5, timeout: 60s, idle_timeout: 15s, \
+             header_timeout: None, retries: 0, retry_delay: 3s, max_retry_after: 30s }}"
+        )
+    };
+    let fetcher = HttpFetcher::new();
+    assert_eq!(format!("{fetcher:?}"), shown("None"));
+    let fetcher = fetcher.with_token("hf_secret");
+    assert_eq!(format!("{fetcher:?}"), shown("Some(\"[hidden]\")"));
+}
+
+#[test]
+fn what_may_be_secret_in_the_base_address_is_hidden() {
+    for (address, shown) in [
+        ("https://hub.test/a", "https://hub.test/a"),
+        ("https://me:secret@hub.test", "https://[hidden]@hub.test"),
+        ("https://hub.test?key=secret", "https://hub.test?[hidden]"),
+        ("https://me:secret@x@hub.test", "https://[hidden]@hub.test"),
+        ("https://hub.test?key=secret?x", "https://hub.test?[hidden]"),
+        ("https://me:secret?x@hub.test", "https://[hidden]"),
+    ] {
+        let debug = format!("{:?}", HttpFetcher::new().with_base_url(address));
+        let shown = format!("HttpFetcher {{ base_url: {shown:?}, token: ");
+        assert!(debug.starts_with(&shown), "{debug}");
+    }
+}
+
+fn message(fetched: Result<Vec<u8>, Error>) -> String {
+    match fetched {
+        Err(Error::Fetch(message)) => message,
+        other => panic!("expected a fetch error, got {other:?}"),
+    }
+}
+
+/// The error of fetching a clip from `address`, or from the start of an archive there.
+fn error(fetcher: HttpFetcher, address: &str, archive: bool) -> String {
+    let clip = if archive {
+        archive_clip_toml("u", "a.wav", &"0".repeat(64), address, "./a.wav", 10)
+    } else {
+        url_clip_toml("u", "a.wav", &"0".repeat(64), address)
+    };
+    let manifest = Manifest::parse(&manifest_text(&url_dataset_toml("direct", &clip)));
+    let manifest = manifest.expect("manifest");
+    let (dataset, clip) = manifest.clip("u").expect("clip");
+    message(fetcher.fetch(dataset, clip))
+}
+
+/// Checks the error that starts with `GET`, an address and `why`, where `reply` answers a clip
+/// whose address has two secrets.
+fn hides(why: &str, archive: bool, fetcher: HttpFetcher, reply: fn() -> Reply) {
+    let server = Server::start(move |_| reply());
+    let port = server.port();
+    let address = format!("http://me:secret@127.0.0.1:{port}/a?key=secret");
+    let message = error(fetcher, &address, archive);
+    let expected = format!("GET http://[hidden]@127.0.0.1:{port}/a?[hidden]: {why}");
+    assert!(message.starts_with(&expected), "{message}");
+    assert!(!message.contains("secret"), "{message}");
+}
+
+#[test]
+fn an_error_of_a_download_hides_the_secrets_of_its_address() {
+    let new = HttpFetcher::new;
+    hides("status 404", false, new(), || Reply::Status(404));
+    hides("redirect without", false, new(), || Reply::Status(302));
+    hides("more than 0", false, new().with_max_redirects(0), || {
+        Reply::Redirect(302, "/b".into())
+    });
+    hides("timed out", false, new().with_timeout(HUNDRED_MS), || {
+        Reply::Hang
+    });
+    let impatient = new().with_header_timeout(HUNDRED_MS);
+    hides("no response headers", false, impatient, || Reply::Hang);
+    hides("status 200 to a Range", true, new(), || {
+        Reply::Body(b"x".to_vec())
+    });
+    hides("bad Content-Range", true, new(), || Reply::Partial {
+        content_range: None,
+        body: b"x".to_vec(),
+    });
+    hides("body ended after 1 of 5", true, new(), || Reply::Partial {
+        content_range: Some("bytes 0-4/5".into()),
+        body: b"x".to_vec(),
+    });
+}
+
+#[test]
+fn an_error_without_an_answer_hides_the_secrets_of_the_base_address() {
+    let manifest = good_manifest();
+    let (dataset, clip) = manifest.clip("burst-a").expect("clip");
+    for (address, start) in [
+        (
+            "http://me:secret@127.0.0.1:1",
+            "GET http://[hidden]@127.0.0.1:1/datasets/",
+        ),
+        (
+            "https://me:secret@a b",
+            "bad URL \"https://[hidden]@a b/datasets/",
+        ),
+        (
+            "ftp://me:secret@hub.test",
+            "unsupported URL scheme in \"ftp://[hidden]@hub.test/datasets/",
+        ),
+    ] {
+        let fetcher = HttpFetcher::new().with_base_url(address);
+        let message = message(fetcher.fetch(dataset, clip));
+        assert!(message.starts_with(start), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+    }
+}
+
+/// A hub may answer with an address that is signed, so that it works without the token.
+#[test]
+fn an_error_after_a_redirect_hides_the_secrets_of_the_new_address() {
+    for (location, start) in [
+        ("/b?signature=secret", "GET http://127.0.0.1:"),
+        (
+            "ftp://me:secret@cdn.test/b",
+            "unsupported URL scheme in \"ftp://[hidden]@cdn.test/b\"",
+        ),
+        (
+            "b?signature=secret",
+            "unsupported relative redirect \"b?[hidden]\"",
+        ),
+    ] {
+        let server = Server::start(move |request| match request.path.as_str() {
+            "/a" => Reply::Redirect(302, location.into()),
+            _ => Reply::Status(403),
+        });
+        let message = error(HttpFetcher::new(), &format!("{}/a", server.url()), false);
+        assert!(message.starts_with(start), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+    }
+}

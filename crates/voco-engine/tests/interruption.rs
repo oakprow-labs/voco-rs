@@ -11,6 +11,7 @@ use support::*;
 use tokio::time::{Instant, sleep};
 use voco_core::{
     HistoryEntry, LatencyRow, Mark, OverlapClass, OverlapConfig, SttEvent, TextKind, TurnId,
+    TurnTrace,
 };
 use voco_engine::{EngineEvent, EngineOptions, EngineStage, TurnOutcome};
 
@@ -340,6 +341,105 @@ async fn the_new_turn_is_timed_on_its_own() {
     assert_eq!(row(&trace, LatencyRow::Total), Some(890));
 }
 
+/// When the user stopped speaking and when their turn was over, for each turn with both marks.
+fn ends(out: &Outcome) -> Vec<(u64, u64)> {
+    let ends = |trace: TurnTrace| {
+        let at = |mark| trace.mark(mark).map(|at| at.as_millis() as u64);
+        Some((at(Mark::SpeechEnd)?, at(Mark::EndpointDecision)?))
+    };
+    out.turns()
+        .into_iter()
+        .filter_map(|(.., trace)| ends(trace))
+        .collect()
+}
+
+/// Hears nothing in the first utterance, `delay` ms after its audio has closed, and "hi" in the
+/// others.
+fn slow_at_first(delay: u64) -> Arc<FakeStt> {
+    stt(move |n, audio| {
+        let (delay, text) = if n == 0 { (delay, "") } else { (50, "hi") };
+        timed(drained(audio), vec![(delay, Ok(heard(text)))])
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_ended_when_the_user_stopped_speaking() {
+    // The first turn is over at 2100 ms, and its transcript is there at 4100 ms. What the user has
+    // said meanwhile is listened to at 4110 ms. A turn is over after 600 ms of silence.
+    for (until, over_at) in [
+        (2900, 4110),
+        (3490, 4110),
+        (3500, 4110),
+        (3510, 4110),
+        (3520, 4120),
+        (4110, 4710),
+        (4120, 4720),
+        (5000, 5600),
+    ] {
+        let out = Setup {
+            speech: vec![(1000, 1500), (2600, until)],
+            ..over(0, slow_at_first(2000))
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.outcomes(), [NoSpeech, Completed]);
+        assert_eq!(ends(&out), [(1500, 2100), (until, over_at)], "{until}");
+        let trace = out.turns()[1].3;
+        let reply = trace.mark(Mark::FirstSpeakerSample).unwrap();
+        assert_eq!(trace.row(LatencyRow::Total), Some(reply - ms(until)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_of_several_turns_that_waited_has_its_own_end_of_speech() {
+    // Every transcript takes 2 s, and the user says something every second.
+    let stt = stt(|_, audio| timed(drained(audio), vec![(2000, Ok(heard("")))]));
+    let out = Setup {
+        speech: vec![(1000, 1500), (2600, 2900), (3600, 3900), (4600, 4900)],
+        ..over(0, stt)
+    }
+    .run(12_000)
+    .await;
+    let expected = [(1500, 2100), (2900, 4110), (3900, 6120), (4900, 8130)];
+    assert_eq!(ends(&out), expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_that_waited_ends_where_the_longest_utterance_cuts_it_off() {
+    // The limit ends the first turn too, at 2000 ms.
+    let out = Setup {
+        options: options().with_max_utterance(ms(1000)),
+        speech: vec![(1000, 1500), (2600, 9000)],
+        ..over(0, slow_at_first(2000))
+    }
+    .run(5000)
+    .await;
+    assert_eq!(ends(&out), [(1500, 2000), (3600, 4010)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interruption_that_waited_ended_when_the_user_stopped_speaking() {
+    // The transcript of the first turn comes at 4600 ms, and the reply pauses at 4610 ms. The words
+    // interrupt 50 ms later, and all that still waits is listened to at 4670 ms.
+    for (until, over_at) in [(3400, 4670), (4060, 4670), (4070, 4670), (4080, 4680)] {
+        let stt = stt(move |n, audio| match n {
+            0 => timed(drained(audio), vec![(2000, Ok(heard("hi")))]),
+            _ => {
+                let early = vec![(50, Ok(partial("wait a second")))];
+                words(audio, early, vec![(50, Ok(heard("wait a second")))])
+            }
+        });
+        let out = Setup {
+            speech: vec![(1000, 2000), (3200, until)],
+            ..over(0, stt)
+        }
+        .run(9000)
+        .await;
+        assert_eq!(out.outcomes(), [Interrupted, Completed]);
+        assert_eq!(ends(&out), [(2000, 2600), (until, over_at)], "{until}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_reply_to_an_interruption_can_be_interrupted() {
     let (stt, _audio) = hearing(&[HI, WAIT, WAIT, WAIT]);
@@ -620,4 +720,80 @@ async fn a_pause_does_not_count_as_time_until_the_reply_was_silent() {
     .await;
     let reported: Vec<_> = reports(&out).iter().map(|report| report.3).collect();
     assert_eq!(reported, [0, 10]);
+}
+
+/// As [`over`], but the middle gives the second sentence `gap` ms after the first, which is spoken
+/// once nothing has followed it for 500 ms. The device takes it from 3335 ms to 3525 ms, and it is
+/// noticed at 3530 ms that nothing is left.
+fn halting(gap: u64, sounds: &[(u64, u64)], stt: Arc<FakeStt>) -> Setup {
+    let mid = mid(move |_, input| {
+        let reply = [
+            (100, delta("Hello there. ")),
+            (gap, delta("Bye.")),
+            (0, done()),
+        ];
+        let reply = reply.map(|(delay, event)| (delay, Ok(event)));
+        timed(asked(input), reply.into())
+    });
+    Setup {
+        mid,
+        speech: [&[(1000, 2000)], sounds].concat(),
+        ..over(0, stt)
+    }
+}
+
+/// How long the reply went on after each sound over it had begun.
+fn silent_after(out: &Outcome) -> Vec<u128> {
+    reports(out).iter().map(|report| report.3).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_has_run_out_of_audio_is_silent() {
+    for (from, expected) in [
+        (3420, 100),
+        (3430, 100),
+        (3440, 90),
+        (3520, 10),
+        (3530, 0),
+        (3540, 0),
+        (3900, 0),
+    ] {
+        let (stt, _audio) = hearing(&[HI, (&[], "")]);
+        let out = halting(3000, &[(from, from + 100)], stt).run(5000).await;
+        assert_eq!(silent_after(&out), [expected], "{from}");
+        let after = |at: &&usize| **at >= from as usize * 16;
+        let heard = spoken(&out, 0).iter().filter(after).count() as u128 / 16;
+        assert!(expected >= 100 || heard.abs_diff(expected) <= 10, "{from}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_gap_in_the_reply_does_not_count_as_time_until_it_was_silent() {
+    // The sound begins at 3490 ms and pauses the reply at 3590 ms. With a gap of 700 ms, the voice
+    // has more audio at 3530 ms, which is in time for the device.
+    for (gap, expected) in [
+        (690, 100),
+        (700, 100),
+        (710, 80),
+        (740, 50),
+        (750, 40),
+        (760, 40),
+    ] {
+        let (stt, _audio) = hearing(&[HI, WAIT]);
+        let out = halting(gap, &[(3490, 5500)], stt).run(9000).await;
+        assert_eq!(silent_after(&out), [expected], "{gap}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_that_runs_out_after_a_pause_is_silent_too() {
+    // The first sound pauses the reply from 3440 ms to 3810 ms. The other 90 ms of the sentence
+    // have then played at 3900 ms.
+    for (from, expected) in [(3890, 10), (3900, 0), (3910, 0)] {
+        let (stt, _audio) = hearing(&[HI, (&[], ""), WAIT]);
+        let out = halting(3000, &[(3340, 3440), (from, 6000)], stt)
+            .run(9000)
+            .await;
+        assert_eq!(silent_after(&out), [100, expected], "{from}");
+    }
 }

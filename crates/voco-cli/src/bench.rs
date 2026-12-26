@@ -76,8 +76,9 @@ pub(crate) fn stages(
 ///
 /// Returns [`CliError::Failed`] if there is no clip or one cannot be resampled, `repeat` is 0,
 /// the engine refuses a stage, `out` cannot be written, the time limit is reached, a clip gets
-/// no whole reply, a turn fails or gets an empty reply, or audio is lost. For the last four the
-/// report is written all the same.
+/// no reply that is played to its end, a turn fails or gets an empty reply, or audio is lost.
+/// For the last four the report is written all the same. A reply that the model stopped at its
+/// length limit is no error.
 pub async fn bench<V: Vad>(
     options: &BenchOptions,
     stages: Stages,

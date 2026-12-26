@@ -55,3 +55,60 @@ fn a_temperature_of_zero_or_more_is_accepted() {
         assert!(matches!(error, Error::Backend(_)), "{good}: {error}");
     }
 }
+
+#[cfg(unix)]
+mod not_regular {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A new directory of the test's own in the target directory.
+    fn directory(test: &str) -> PathBuf {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("voco-phonon-{test}"));
+        if path.exists() {
+            fs::remove_dir_all(&path).unwrap();
+        }
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn check_refusal(directory: PathBuf) {
+        let config = directory.join("config.json");
+        let (sender, opened) = channel();
+        let model = directory.clone();
+        std::thread::spawn(move || {
+            let result = PhononTts::open(model, PhononOptions::default());
+            sender.send(result.err())
+        });
+        let error = opened.recv_timeout(Duration::from_secs(10));
+        let Some(Error::Backend(text)) = error.expect("it still reads the file") else {
+            panic!("not a backend error");
+        };
+        let expected = format!("cannot read {}: not a regular file", config.display());
+        assert!(text.contains(&expected), "{text}");
+        // Nothing else that reads the target directory should meet such a file.
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_model_file_that_never_ends_is_refused() {
+        let directory = directory("endless");
+        symlink("/dev/zero", directory.join("config.json")).unwrap();
+        check_refusal(directory);
+    }
+
+    #[test]
+    fn a_model_file_that_is_a_pipe_is_refused() {
+        let directory = directory("pipe");
+        let made = Command::new("mkfifo")
+            .arg(directory.join("config.json"))
+            .status();
+        assert!(made.unwrap().success());
+        check_refusal(directory);
+    }
+}
