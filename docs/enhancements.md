@@ -1688,6 +1688,40 @@ up); or run them on every PR again.
 
 **Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.
 
+### Old or missing build caches on `main` slow the merge queue
+
+**Limit.** A merge-queue run can restore only `main`'s build caches, and `main`
+saves them only in its own CI runs. A new stable Rust, about every six weeks,
+starts a new cache key, so `main` has no usable cache until its next CI run.
+That happened on 24 December 2026 with Rust 1.101: queue runs built everything.
+When the key is the same but a cache does not match exactly, for example after
+almost any change to a crate's `Cargo.toml` or to the outside packages in
+`Cargo.lock`, rust-cache first deletes every build file older than a week, and
+the run builds those crates again. A merge into `main` within a week of the
+last one does not reset the age: the release of 2026-12-23 saved most crates as
+they were built on 2026-12-16, with their old dates. GitHub may also remove
+caches when the store is over its 10 GB limit; no slow run has been traced to
+that.
+
+**When it matters.** On merges into `gpullela/dev`, after a new stable Rust
+until something is merged into `main`, or once part of `main`'s cache is over a
+week old and new dependencies have arrived since. From the evening of
+2026-12-23 to the next morning, in 14 pairs of runs on the same commit, the dev
+gate finished about 200 s later (median) in the queue than on the push.
+
+**Options.** The merge into `main` of 26 December (#165) built these caches
+afresh, so compare the two runs again a week or more after it, and after the
+next stable Rust (recommended); or, if the queue is slow again, rebuild `main`'s
+caches on a schedule without restoring the old ones. That cures a new Rust from
+the next scheduled run on. To cure age it must also replace a cache under the
+same key, and GitHub does not let a saved cache be changed, so that needs
+permission to delete it, or a new cache key. A rebuild does not cover crates that
+`main` does not use yet, which are still built in the queue.
+
+**Source.** The PR that stopped the merge queue from saving caches, 2026-12-24;
+rust-cache's [cache key](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/config.ts)
+and [cleanup](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/cleanup.ts).
+
 ### A very large change does not fit in the nightly mutation run
 
 **Limit.** The nightly splits the mutants over three jobs of at most 120
