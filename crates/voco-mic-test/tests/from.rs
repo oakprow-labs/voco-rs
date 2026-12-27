@@ -137,3 +137,27 @@ fn a_model_that_fails_ends_it_after_the_summary_so_far() {
     assert!(ended.unwrap_err().contains("out of order"));
     assert!(summary(&printed).contains("quiet round: 0 of 7 words wrong"));
 }
+
+/// A damaged header can name a rate at which the sound for the model would not fit in memory.
+#[test]
+fn a_recording_below_8000_hz_is_refused_before_the_model_hears_it() {
+    for (rate, refused) in [(20, true), (1_000, true), (7_992, true), (8_000, false)] {
+        let scratch = Scratch::new();
+        let audio = Audio {
+            sample_rate: rate,
+            samples: spoken(8_000),
+        };
+        fs::write(scratch.0.join("quiet-01.wav"), write_wav(&audio)).unwrap();
+        let stt = hears(&[LINES[0]]);
+        let (ended, _) = run_from(&scratch.0, &stt);
+        if refused {
+            let why = ended.unwrap_err();
+            assert!(why.contains("quiet-01.wav"), "{why}");
+            let reason = format!("its sample rate of {rate} Hz is below 8000 Hz");
+            assert!(why.contains(&reason), "{why}");
+        } else {
+            assert_eq!(ended, Ok(()));
+        }
+        assert_eq!(stt.got.lock().unwrap().is_empty(), refused, "{rate}");
+    }
+}

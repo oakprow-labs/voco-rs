@@ -2,8 +2,8 @@
 
 Thank you for your interest in voco-rs.
 
-For now, pull requests are only accepted from repository collaborators. Pull
-requests from anyone else will be closed without review.
+Outside contributions are not open yet: only collaborators can open pull requests
+here.
 
 Every contributor other than the project owner must agree to the
 [Contributor License Agreement](CLA.md) before a contribution can be merged.

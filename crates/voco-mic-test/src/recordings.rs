@@ -11,6 +11,9 @@ use crate::session::ROUNDS;
 /// Finder leaves it behind in a folder that looks empty.
 const LEFT_BY_FINDER: &str = ".DS_Store";
 
+/// Below this a sample grows into so many for the model that a small file can fill the memory.
+const LOWEST_RATE: u32 = 8_000;
+
 /// A folder to save recordings of a voice in, empty at first.
 ///
 /// Its text says where it is and how to delete it.
@@ -118,7 +121,15 @@ impl SavedRecordings {
     pub(crate) fn load(&self, round: &str, line: usize) -> Result<Option<Audio>, String> {
         let file = file(&self.0, round, line);
         match fs::read(&file) {
-            Ok(bytes) => read_wav(&bytes).map(Some).map_err(|e| unusable(&file, e)),
+            Ok(bytes) => {
+                let sound = read_wav(&bytes).map_err(|e| unusable(&file, e))?;
+                let rate = sound.sample_rate;
+                if rate < LOWEST_RATE {
+                    let why = format!("its sample rate of {rate} Hz is below {LOWEST_RATE} Hz");
+                    return Err(unusable(&file, why));
+                }
+                Ok(Some(sound))
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(unusable(&file, error)),
         }

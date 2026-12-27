@@ -204,7 +204,7 @@ note now says "up to one device buffer"); leave the name.
 **When it matters.** When anyone needs to know what the detector learned from, for commercial use, audits or reproducibility. It is also the open question in M4's acceptance check.
 
 **Options.**
-1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech, MUSAN and AMI (CC BY 4.0) and LJSpeech (public domain). The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights' licence is GP's call (the code is now under the Apache License 2.0); they would ship with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
+1. Train our own small open model, made in the USA, on datasets we fully disclose and have licence-checked (recommended). The data would be LibriSpeech and AMI (CC BY 4.0), LJSpeech (public domain) and the noise recordings of MUSAN. Not MUSAN's music: [its page](https://www.openslr.org/17/) says CC BY 4.0 for the whole corpus, but the `LICENSE` files of the music folders in the archive give a licence for each track, and some are CC BY-SA, as in `musan/music/fma/LICENSE`, or CC BY-ND, as in `musan/music/jamendo/LICENSE`. The model would be a MarbleNet-style network written in PyTorch (BSD-3) and trained from scratch, with NeMo's config (Apache-2.0) as the reference recipe and no NVIDIA checkpoints. Labels would come from our own forced alignment: the Montreal Forced Aligner is MIT, and its English model and dictionary are CC BY 4.0. Its acoustic model's own training corpora are not yet checked, and energy-based labels are the fallback. The model would run in `tract` or `ort`. The weights' licence is GP's call (the code is now under the Apache License 2.0); they would ship with a model card naming every dataset and a NOTICE for attribution. The owner would do the training.
 2. Use FireRedVAD (Apache-2.0 code and weights), whose training data is undocumented.
 3. Keep earshot.
 
@@ -485,6 +485,34 @@ unpublished is cheap); document the limit and leave it.
 
 **Source.** 0.1.0 freeze stress test (WAV and FLAC shard);
 `crates/voco-testdata/src/audio.rs`.
+
+### A mistyped address can still show a user name, a password or a key
+
+**Limit.** `HttpFetcher` cannot tell some mistyped addresses from correct ones, and shows them:
+
+- a user name or a key typed where the server name belongs, as in `http://name#password`, which
+  shows `name`;
+- a user name and a password of digits, as in `http://name:1234`, which reads as a server and a
+  port. Over `https`, or to this host, what follows is shown too, so
+  `https://name:12/rest-of-password.hub.test` is shown whole;
+- over `https`, or to this host, a password after a slash with the `@` missing, as in
+  `https://name/password.hub.test` and `https://na/me:password.hub.test/a`, which are shown
+  whole;
+- over `https`, or to this host, a key whose `@` is missing, as in `https://key.hub.test/a`,
+  or a token whose `?` or `#` is mistyped, as in `https://hub.test/a/token=abc`. Both are
+  shown whole.
+
+The other crates that hide secrets in addresses (the two Mid crates, `voco-adapter` and
+`voco-cli`) still hide only what stands before an `@` and after a `?`, so
+`http://name:password.hub.test` and what follows a `#` are shown there.
+
+**When it matters.** When the `@`, `?` or `#` before or after a secret is left out or mistyped
+and the log or the error is shared.
+
+**Options.** Move the rule of `HttpFetcher` into the shared `hidden.rs`, so that all five crates
+follow it (recommended); keep it.
+
+**Source.** The PR that hid such addresses in `HttpFetcher`, 2026-12-26.
 
 ### Retry-After in the obsolete date forms
 
@@ -1659,6 +1687,40 @@ platform code such as `voco-audio` or `voco-capi` (recommended if breaks turn
 up); or run them on every PR again.
 
 **Source.** The CI change of 2026-12-23 that limited the macOS jobs to `main`.
+
+### Old or missing build caches on `main` slow the merge queue
+
+**Limit.** A merge-queue run can restore only `main`'s build caches, and `main`
+saves them only in its own CI runs. A new stable Rust, about every six weeks,
+starts a new cache key, so `main` has no usable cache until its next CI run.
+That happened on 24 December 2026 with Rust 1.101: queue runs built everything.
+When the key is the same but a cache does not match exactly, for example after
+almost any change to a crate's `Cargo.toml` or to the outside packages in
+`Cargo.lock`, rust-cache first deletes every build file older than a week, and
+the run builds those crates again. A merge into `main` within a week of the
+last one does not reset the age: the release of 2026-12-23 saved most crates as
+they were built on 2026-12-16, with their old dates. GitHub may also remove
+caches when the store is over its 10 GB limit; no slow run has been traced to
+that.
+
+**When it matters.** On merges into `gpullela/dev`, after a new stable Rust
+until something is merged into `main`, or once part of `main`'s cache is over a
+week old and new dependencies have arrived since. From the evening of
+2026-12-23 to the next morning, in 14 pairs of runs on the same commit, the dev
+gate finished about 200 s later (median) in the queue than on the push.
+
+**Options.** The merge into `main` of 26 December (#165) built these caches
+afresh, so compare the two runs again a week or more after it, and after the
+next stable Rust (recommended); or, if the queue is slow again, rebuild `main`'s
+caches on a schedule without restoring the old ones. That cures a new Rust from
+the next scheduled run on. To cure age it must also replace a cache under the
+same key, and GitHub does not let a saved cache be changed, so that needs
+permission to delete it, or a new cache key. A rebuild does not cover crates that
+`main` does not use yet, which are still built in the queue.
+
+**Source.** The PR that stopped the merge queue from saving caches, 2026-12-24;
+rust-cache's [cache key](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/config.ts)
+and [cleanup](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/cleanup.ts).
 
 ### A very large change does not fit in the nightly mutation run
 

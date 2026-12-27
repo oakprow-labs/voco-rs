@@ -61,6 +61,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only the same queue run could restore a cache that a merge-queue run
+          # saves, so queue runs restore and do not save. Same in every job below.
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Install ALSA headers
         run: |
           # apt-get update exits 0 when some index files fail to download, so
@@ -90,10 +94,17 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.gate.outputs.full == 'true') }}
     runs-on: windows-latest
+    # Smaller debug info, for a shorter build; a panic still names file and line.
+    # rust-cache puts the job's CARGO_* variables in its cache key. Set on the
+    # step or in Cargo.toml it would not count, and the old cache would not fit.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }}
       - run: cargo test --workspace --all-features
 
   # Linux on Arm. It runs when windows runs. No gate needs it yet, so a failure
@@ -109,6 +120,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Install ALSA headers
         run: |
           # apt-get update exits 0 when some index files fail to download, so
@@ -141,6 +154,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Install ALSA headers
         run: |
           # apt-get update exits 0 when some index files fail to download, so
@@ -173,6 +188,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Install ALSA headers
         run: |
           # apt-get update exits 0 when some index files fail to download, so
@@ -208,6 +225,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }}
       - run: cargo clippy -p voco-audio --all-targets --features cpal -- -D warnings
       - run: cargo test -p voco-audio --features cpal -- --nocapture
 
@@ -219,6 +238,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }}
       - run: sh crates/voco-capi/tests/c/run.sh
 
   c-abi-macos:
@@ -229,6 +250,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }}
       - run: sh crates/voco-capi/tests/c/run.sh
 
   deny:

@@ -1,13 +1,15 @@
 name: Nightly
 
 # Scaled-up randomised tests and mutation checks on gpullela/dev.
-# - The result lives on the issue whose number is in the repository variable
-#   NIGHTLY_ISSUE: on a red night one status comment (the first line is the
-#   hidden marker <!-- nightly-status -->) is edited in place and the issue is
-#   reopened if it was closed; on a green night a "green at <sha>" comment is
-#   posted and the issue is closed (scheduled runs only; a manual run never
-#   closes it). If the issue was closed, a red night posts a fresh status
-#   comment so the failure is below the "green at" comment. No new comment is added for each red night.
+# - The result lives on the "Nightly CI" issue, which the report job finds by
+#   itself: the oldest issue, open or closed, written by github-actions[bot] with
+#   <!-- nightly-issue --> in its body. A red night (or surviving mutants) opens
+#   that issue if there is none, edits one status comment in place (its first
+#   line is <!-- nightly-status -->) and reopens the issue if it was closed; if it
+#   was closed, a fresh status comment is posted so the failure is below the
+#   "green at" comment. No new comment is added for each red night. A green
+#   scheduled night posts "green at <sha>" and closes the issue if it is open,
+#   and otherwise posts nothing; a manual run never closes it.
 # - A scheduled run (never a manual one) that passes the tests and completes the
 #   mutation run tags the tested commit nightly-good-<date>. The main gate in
 #   ci.yml requires a nightly-good-* tag on exactly the head commit of a PR into
@@ -243,7 +245,6 @@ jobs:
       - name: Comment on the Nightly CI issue
         env:
           GH_TOKEN: ${{ github.token }}
-          NIGHTLY_ISSUE: ${{ vars.NIGHTLY_ISSUE }}
           SHA: ${{ needs.prepare.outputs.sha }}
           SEED: ${{ needs.prepare.outputs.seed }}
           CASES: ${{ needs.prepare.outputs.cases }}
@@ -259,11 +260,6 @@ jobs:
           set -euo pipefail
           zw=$(printf '\342\200\213')
           esc() { sed -e "s/@/@$zw/g" -e "s/\`/'/g"; }
-          case ${NIGHTLY_ISSUE:-} in
-            ''|*[!0-9]*)
-              echo "::error::the repository variable NIGHTLY_ISSUE is not set to the Nightly CI issue number"
-              exit 1;;
-          esac
           repo=$GITHUB_REPOSITORY
           SHA=${SHA:-$(git rev-parse HEAD)}
           LIST_BASE=${LIST_BASE:-$SHA}
@@ -282,13 +278,21 @@ jobs:
             fi
           done
           survivors=$(printf '%s' "$survivors" | sed '/^$/d' | sort -u)
-          state=$(gh issue view "$NIGHTLY_ISSUE" --repo "$repo" --json state --jq .state)
+          if ! found=$(gh api --paginate "repos/$repo/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" \
+                --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | contains("<!-- nightly-issue -->"))) | .number'); then
+            echo "::error::could not look up the Nightly CI issue"; exit 1
+          fi
+          issue=$(printf '%s\n' "$found" | sort -n | sed -n 1p)
+          state=""
+          [ -z "$issue" ] || state=$(gh issue view "$issue" --repo "$repo" --json state --jq .state)
           if [ -z "$failing" ] && [ -z "$survivors" ]; then
             if [ "$GITHUB_EVENT_NAME" != schedule ]; then
               echo "Green at $SHA on a manual run; the issue is left as it is."
+            elif [ -z "$issue" ]; then
+              echo "Green at $SHA; there is no Nightly CI issue."
             elif [ "$state" = OPEN ]; then
-              gh issue comment "$NIGHTLY_ISSUE" --repo "$repo" --body "green at \`$SHA\`. [Run]($RUN_URL)"
-              gh issue close "$NIGHTLY_ISSUE" --repo "$repo" --reason completed
+              gh issue comment "$issue" --repo "$repo" --body "green at \`$SHA\`. [Run]($RUN_URL)"
+              gh issue close "$issue" --repo "$repo" --reason completed
             else
               echo "Green at $SHA; the issue is already closed."
             fi
@@ -356,16 +360,23 @@ jobs:
             if [ "$count" -gt 50 ]; then echo "- and $((count - 50)) more"; fi
           } > "$out"
           head -c 60000 "$out" > "$out.cut"
-          status_id=$(gh api --paginate "repos/$repo/issues/$NIGHTLY_ISSUE/comments?per_page=100" \
+          if [ -z "$issue" ]; then
+            body=$(printf '%s\n' "<!-- nightly-issue -->" \
+              "The nightly run on $DEV reports here, in one status comment that is edited in place." \
+              "A green scheduled night closes this issue; the next bad night reopens it.")
+            issue=$(gh api -X POST "repos/$repo/issues" -f title="Nightly CI" -f body="$body" --jq .number)
+            state=OPEN
+          fi
+          status_id=$(gh api --paginate "repos/$repo/issues/$issue/comments?per_page=100" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- nightly-status -->"))) | .id' \
             | sed -n '$p')
           if [ -n "$status_id" ] && [ "$state" = OPEN ]; then
             gh api -X PATCH "repos/$repo/issues/comments/$status_id" -F body=@"$out.cut" >/dev/null
           else
-            gh issue comment "$NIGHTLY_ISSUE" --repo "$repo" --body-file "$out.cut"
+            gh issue comment "$issue" --repo "$repo" --body-file "$out.cut"
           fi
           if [ "$state" != OPEN ]; then
-            gh issue reopen "$NIGHTLY_ISSUE" --repo "$repo"
+            gh issue reopen "$issue" --repo "$repo"
           fi
 
   # Only a scheduled run creates the markers: a manual run (any seed or case

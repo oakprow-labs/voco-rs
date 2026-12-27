@@ -1,0 +1,148 @@
+# Publishes one brand-new crate to crates.io, by hand. Trusted publishing
+# cannot create a crate, so this once it takes a token. Later versions go out
+# through trusted publishing. Set-up and steps: docs/RELEASING.md.
+name: First publish
+run-name: First publish of ${{ inputs.crate }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      crate:
+        description: "Name of the new crate"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: first-publish
+  cancel-in-progress: false
+
+env:
+  CRATE: ${{ inputs.crate }}
+
+jobs:
+  # Must not name the environment: GitHub creates a missing environment, with
+  # no protection, as soon as a job that names it runs.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The name is a crate name
+        shell: bash
+        run: |
+          LC_ALL=C
+          if ! [[ $CRATE =~ ^[a-z][a-z0-9_-]{0,63}$ ]]; then
+            echo "::error::not a crate name this workflow accepts"
+            exit 1
+          fi
+      - name: This is main
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      # A newer push to main cancels the run of an older commit, so only a
+      # commit whose run finished passes.
+      - name: CI passed on this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq '.total_count')
+          test "$n" -ge 1
+      - name: The environment waits for the owner and allows only main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/environments/crates-io-first-publish"
+          reviewed=$(gh api "$api" | jq '
+            [.protection_rules[] | select(.type == "required_reviewers") | .reviewers[] | [.type, .reviewer.login]] == [["User", "gpullela"]]
+            and .deployment_branch_policy == {protected_branches: false, custom_branch_policies: true}')
+          main_only=$(gh api "$api/deployment-branch-policies" | jq '
+            .total_count == 1 and [.branch_policies[] | [.name, .type]] == [["main", "branch"]]')
+          if [ "$reviewed" != true ] || [ "$main_only" != true ]; then
+            echo "::error::the environment must have gpullela as its only required reviewer and allow only the branch main"
+            exit 1
+          fi
+
+  # Builds the package, so it runs the build scripts of the crate and of its
+  # dependencies. It has no secret.
+  verify:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: The crate is a member that may be published
+        shell: bash
+        run: |
+          member=$(cargo metadata --no-deps --locked --format-version 1 | jq --arg name "$CRATE" '
+            [.packages[] | select(.name == $name) | select(.publish == null or (.publish | index("crates-io")))] | length == 1')
+          if [ "$member" != true ]; then
+            echo "::error::$CRATE is not a member of this workspace that may be published to crates.io"
+            exit 1
+          fi
+      - name: crates.io does not have it
+        run: |
+          status=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -A "first-publish (https://github.com/$GITHUB_REPOSITORY)" "https://crates.io/api/v1/crates/$CRATE")
+          if [ "$status" != 404 ]; then
+            echo "::error::crates.io answered $status for $CRATE; only 404 means it is not there yet"
+            exit 1
+          fi
+      - name: Dry run
+        run: cargo publish -p "$CRATE" --dry-run --locked
+
+  # Waits for the owner. No build and no cache here; only the last step sees
+  # the token.
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: crates-io-first-publish
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # Again: "Re-run failed jobs" skips the guard.
+      - name: The environment is still protected
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/environments/crates-io-first-publish"
+          reviewed=$(gh api "$api" | jq '
+            [.protection_rules[] | select(.type == "required_reviewers") | .reviewers[] | [.type, .reviewer.login]] == [["User", "gpullela"]]
+            and .deployment_branch_policy == {protected_branches: false, custom_branch_policies: true}')
+          main_only=$(gh api "$api/deployment-branch-policies" | jq '
+            .total_count == 1 and [.branch_policies[] | [.name, .type]] == [["main", "branch"]]')
+          if [ "$reviewed" != true ] || [ "$main_only" != true ]; then
+            echo "::error::the environment must have gpullela as its only required reviewer and allow only the branch main"
+            exit 1
+          fi
+      - name: crates.io still does not have it
+        run: |
+          status=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -A "first-publish (https://github.com/$GITHUB_REPOSITORY)" "https://crates.io/api/v1/crates/$CRATE")
+          if [ "$status" != 404 ]; then
+            echo "::error::crates.io answered $status for $CRATE; only 404 means it is not there yet"
+            exit 1
+          fi
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish -p "$CRATE" --no-verify --locked

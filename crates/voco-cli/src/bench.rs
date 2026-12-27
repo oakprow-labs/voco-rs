@@ -151,7 +151,9 @@ pub async fn bench<V: Vad>(
     }
     if unanswered > 0 {
         return Err(failed(format!(
-            "{unanswered} of the {played} clips played got no whole reply"
+            "{unanswered} of the {played} clips played got no reply that was played to its end. \
+             The lines above name what failed. A clip with 0 turns in the table was not heard as \
+             speech"
         )));
     }
     if went_wrong {

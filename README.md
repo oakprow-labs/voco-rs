@@ -5,6 +5,7 @@
 **A full-duplex voice pipeline for AI, written in Rust: connect the speech-to-text, LLM and text-to-speech models of your choice.**
 
 [![CI](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18861/badge)](https://www.bestpractices.dev/projects/18861)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
@@ -211,8 +212,10 @@ Once a week, [scorecard.yml](.github/workflows/scorecard.yml) also runs the
 
 ## Contributing and licence
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Security reports:
-[SECURITY.md](SECURITY.md).
+Report bugs and ask for features in the
+[GitHub issues](https://github.com/oakprow-labs/voco-rs/issues). Report security
+problems privately, as [SECURITY.md](SECURITY.md) says. To contribute, see
+[CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md).
 
 voco-rs is open source under the [Apache License 2.0](LICENSE). In short:
 anyone may use, change and share it, including in closed and commercial
