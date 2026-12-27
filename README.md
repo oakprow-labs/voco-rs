@@ -5,6 +5,7 @@
 **A full-duplex voice pipeline for AI, written in Rust: connect the speech-to-text, LLM and text-to-speech models of your choice.**
 
 [![CI](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakprow-labs/voco-rs/actions/workflows/ci.yml)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18861/badge)](https://www.bestpractices.dev/projects/18861)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 ![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
