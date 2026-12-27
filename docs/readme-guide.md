@@ -16,7 +16,8 @@ Link to them rather than copy them.
 ## Sections, in order
 
 1. **Header.** Centred block: the name, a one-line description, badges (CI,
-   licence, Rust edition, status) and a row of doc links.
+   OpenSSF Best Practices, licence, Rust edition, status) and a row of doc
+   links.
 2. **Warning callout** (`> [!WARNING]`) saying the project is pre-alpha. Remove
    it only when the owner says voco-rs is ready for use.
 3. **Pitch.** One paragraph on what voco-rs is, then a short bold-led list of
